@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kotoba · 言葉</title>
+  <link rel="stylesheet" href="styles.css" />
+<link rel="stylesheet" href="setup.css"><link rel="stylesheet" href="decks.css"></head>
+<body>
+  <div id="app"></div>
+  <div id="shortcuts-modal" class="modal-backdrop hidden">
+    <div class="modal-card shortcuts-card" role="dialog" aria-modal="true" aria-label="快捷键速查">
+      <div class="modal-header">
+        <h3>键盘快捷键速查</h3>
+        <button class="btn btn-ghost btn-xs" id="shortcuts-close-btn" aria-label="关闭快捷键速查">✕</button>
+      </div>
+      <div class="shortcuts-grid">
+        <div class="sc-group">
+          <div class="sc-title">全局导航</div>
+          <div class="sc-row"><span>切换五大模块</span><kbd>⌘1</kbd>–<kbd>⌘5</kbd></div>
+          <div class="sc-row"><span>全局查词与命令</span><kbd>⌘K</kbd></div>
+          <div class="sc-row"><span>切换深空灰 / 瓷白</span><kbd>⌘⇧L</kbd></div>
+          <div class="sc-row"><span>侧边栏 / 今日队列</span><kbd>⌘\</kbd> / <kbd>⌘.</kbd></div>
+          <div class="sc-row"><span>新建词条</span><kbd>⌘N</kbd></div>
+          <div class="sc-row"><span>打开快捷键速查</span><kbd>?</kbd></div>
+        </div>
+        <div class="sc-group">
+          <div class="sc-title">高速刷词 (⌘1)</div>
+          <div class="sc-row"><span>翻卡 / 快速标记良好</span><kbd>Space</kbd></div>
+          <div class="sc-row"><span>FSRS 四档评分</span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></div>
+          <div class="sc-row"><span>重听词音 / 听例句</span><kbd>R</kbd> / <kbd>S</kbd></div>
+          <div class="sc-row"><span>撤销 / 星标 / 笔记 / AI</span><kbd>Z</kbd> <kbd>F</kbd> <kbd>N</kbd> <kbd>A</kbd></div>
+        </div>
+        <div class="sc-group">
+          <div class="sc-title">日语输入法听写 (⌘2)</div>
+          <div class="sc-row"><span>重听单词原声</span><kbd>Tab</kbd></div>
+          <div class="sc-row"><span>听例句语境</span><kbd>⇧Tab</kbd></div>
+          <div class="sc-row"><span>三级渐进提示</span><kbd>⌘H</kbd></div>
+          <div class="sc-row"><span>核对 / 看答案</span><kbd>↵</kbd> / <kbd>⌘↵</kbd></div>
+        </div>
+        <div class="sc-group">
+          <div class="sc-title">阅读与词库 (⌘3–4)</div>
+          <div class="sc-row"><span>切换上 / 下一章节</span><kbd>[</kbd> / <kbd>]</kbd></div>
+          <div class="sc-row"><span>词库上下切换词条</span><kbd>↑</kbd> / <kbd>↓</kbd></div>
+          <div class="sc-row"><span>词库试听当前词音</span><kbd>Space</kbd></div>
+          <div class="sc-row"><span>关闭浮层 / 侧栏</span><kbd>Esc</kbd></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

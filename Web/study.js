@@ -1,0 +1,725 @@
+import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js';
+// ⌘1 High-Speed FSRS-5 Study Stage — Editorial clarity, guided flow, and inline IME dictation mode.
+
+import { icon, publishToolbar } from './chrome.js';
+import { modifierLabel, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import {
+  ICON_SPEAKER,
+  escapeHtml,
+  renderFurigana,
+  renderPitchDiagram,
+  splitMorae,
+  normalizeKanaForCompare,
+  maskTargetInSentence,
+} from './japanese.js';
+
+const MODES = [
+  { id: 'meaning', label: '看词记义' },
+  { id: 'listening', label: '听音辨词' },
+  { id: 'cloze', label: '例句完形' },
+];
+
+export class StudyView {
+  constructor({ container, getState, onStatsUpdated, onCardsChanged, onGoDictation, aiDrawer }) {
+    this.container = container;
+    this.getState = getState;
+    this.onStatsUpdated = onStatsUpdated;
+    this.onGoDictation = onGoDictation;
+    this.aiDrawer = aiDrawer;
+
+    this.queue = [];
+    this.completed = [];
+    this.requestId = 0;
+    this.onCardsChanged = onCardsChanged;
+    this.counts = { intraday: 0, due: 0, newAvailable: 0, completedToday: 0 };
+    this.revealed = false;
+    this.cardShownAt = 0;
+    this.extraNew = 0;
+    this.cramMode = false;
+    this.editingNote = false;
+    this.recallResult = null; // { typed, status: 'perfect'|'kana_only'|'miss' }
+    this.busyRating = false;
+  }
+
+  get mode() {
+    const m = this.getState().settings.reviewMode || 'meaning';
+    return MODES.some((x) => x.id === m) ? m : 'meaning';
+  }
+
+  get currentCard() {
+    return this.queue[0] || null;
+  }
+
+  async loadQueue({ resetExtra = false, cram = false, overrideDeckId = null } = {}) {
+    const requestId = ++this.requestId;
+    if (resetExtra) this.extraNew = 0;
+    this.cramMode = cram;
+    const st = this.getState();
+    const deckId = overrideDeckId || st.settings.activeDeckId || 'all';
+    try {
+      const res = await rpc('getStudyQueue', {
+        deckId,
+        mode: cram ? 'cram' : 'srs',
+        extraNew: this.extraNew,
+      });
+      if (requestId !== this.requestId) return;
+      this.completed = res.completed || [];
+      this.queue = Array.isArray(res?.cards) ? res.cards : [];
+      this.counts = res?.counts || { intraday: 0, due: 0, newAvailable: 0, completedToday: 0 };
+      this.revealed = false;
+      this.recallResult = null;
+      this.editingNote = false;
+      this.cardShownAt = performance.now();
+      this.render();
+      this.onCardPresented();
+    } catch (err) {
+      this.container.innerHTML = `<div class="empty-stage">加载学习队列失败：${escapeHtml(err.message || err)}</div>`;
+    }
+  }
+
+  onCardPresented() {
+    const card = this.currentCard;
+    if (!card) return;
+    this.cardShownAt = performance.now();
+    if (this.mode === 'listening' || this.mode === 'recall') {
+      playCardAudio(card);
+    }
+    if (this.mode === 'recall') {
+      setTimeout(() => {
+        this.container.querySelector('#study-recall-input')?.focus();
+      }, 25);
+    }
+  }
+
+  async setMode(modeId) {
+    const st = this.getState();
+    st.settings.reviewMode = modeId;
+    this.revealed = false;
+    this.recallResult = null;
+    this.render();
+    this.onCardPresented();
+    try {
+      await rpc('saveSettings', { settings: { reviewMode: modeId } });
+    } catch (_) {}
+  }
+
+  cycleMode() {
+    const idx = MODES.findIndex((m) => m.id === this.mode);
+    const next = MODES[(idx + 1) % MODES.length];
+    this.setMode(next.id);
+    showToast(`刷词模式：${next.label}`, 'info', 1200);
+  }
+
+  reveal() {
+    const card = this.currentCard;
+    if (!card || this.revealed) return;
+    this.revealed = true;
+    this.render();
+    const settings = this.getState().settings;
+    if (settings.autoPlayWord !== 'false') {
+      playCardAudio(card);
+    } else if (settings.autoPlaySentence === 'true' && card.examples?.[0]) {
+      playExampleAudio(card.examples[0]);
+    }
+  }
+
+  submitRecallInput() {
+    const card = this.currentCard;
+    if (!card) return;
+    const input = this.container.querySelector('#study-recall-input');
+    const typed = (input?.value || '').trim();
+    if (!typed) {
+      this.reveal();
+      return;
+    }
+    const normInput = typed.normalize('NFKC');
+    const normWord = String(card.word || '').normalize('NFKC').trim();
+    const cleanWord = normWord.replace(/^[〜～]|(\([^)]*\))|（[^）]*）$/g, '').trim();
+    const variants = String(card.variants || '')
+      .split(/[,，;；/／・\s]+/)
+      .map((s) => s.normalize('NFKC').trim())
+      .filter(Boolean);
+    const normTypedKana = normalizeKanaForCompare(normInput);
+    const targetKana = normalizeKanaForCompare(card.reading || cleanWord);
+
+    let status = 'miss';
+    if (card.lang === 'en') status = gradeEnglish(typed, card.word, card.variants);
+    else if (normInput === normWord || normInput === cleanWord || variants.includes(normInput)) {
+      status = 'perfect';
+    } else if (normTypedKana && normTypedKana === targetKana) {
+      status = /[一-龯々ヶ〆〇]/.test(cleanWord) ? 'kana_only' : 'perfect';
+    }
+    this.recallResult = { typed, status };
+    this.reveal();
+  }
+
+  async rate(rating) {
+    const card = this.currentCard;
+    if (!card || !this.revealed || this.busyRating) return;
+    this.busyRating = true;
+    const durationMs = Math.min(60000, Math.max(200, Math.round(performance.now() - this.cardShownAt)));
+    try {
+      const res = await rpc('rateCard', {
+        cardId: card.id,
+        rating,
+        durationMs,
+        mode: this.cramMode ? 'cram' : 'srs',
+      });
+      this.completed.unshift({ cardId: card.id, word: card.word, rating });
+      this.queue.shift();
+      const updated = res?.card;
+      const shouldRequeue = !this.cramMode && Boolean(res?.requeueIntraday);
+      if (shouldRequeue && updated) {
+        const offset = rating === 1 ? Math.min(this.queue.length, 3) : Math.min(this.queue.length, 7);
+        this.queue.splice(offset, 0, updated);
+      }
+      if (res?.todayStats) {
+        this.onStatsUpdated?.(res.todayStats, res.decks);
+      }
+      this.revealed = false;
+      this.recallResult = null;
+      this.editingNote = false;
+      this.render();
+      this.onCardPresented();
+    } catch (err) {
+      showToast(`评分保存失败：${err.message || err}`, 'error');
+    } finally {
+      this.busyRating = false;
+    }
+  }
+
+  async undo() {
+    if (this.busyRating) return;
+    try {
+      const res = await rpc('undoReview', {});
+      if (!res?.restoredCard) {
+        showToast('没有可撤销的今日记录', 'info', 1400);
+        return;
+      }
+      const restored = res.restoredCard;
+      const logIndex = this.completed.findIndex(c => c.cardId === restored.id);
+      if (logIndex >= 0) this.completed.splice(logIndex, 1);
+      this.queue = this.queue.filter((c) => c.id !== restored.id);
+      this.queue.unshift(restored);
+      this.revealed = false;
+      this.recallResult = null;
+      if (res.todayStats) this.onStatsUpdated?.(res.todayStats, res.decks);
+      this.render();
+      showToast(`已撤销：${restored.word}`, 'info', 1400);
+    } catch (err) {
+      showToast(`无法撤销：${err.message || err}`, 'warn');
+    }
+  }
+
+  async toggleStar() {
+    const card = this.currentCard;
+    if (!card) return;
+    const next = card.starred ? 0 : 1;
+    try {
+      await rpc('updateCardMeta', { cardId: card.id, starred: Boolean(next) });
+      card.starred = next;
+      this.render();
+      await this.onCardsChanged();
+    } catch (err) {
+      showToast(`星标更新失败：${err.message || err}`, 'error');
+    }
+  }
+
+  async saveNote(text) {
+    const card = this.currentCard;
+    if (!card) return;
+    card.note = text.trim();
+    this.editingNote = false;
+    this.render();
+    try {
+      await rpc('updateCardMeta', { cardId: card.id, note: card.note });
+      showToast('助记笔记已保存', 'success', 1200);
+    } catch (err) {
+      showToast(`保存笔记失败：${err.message || err}`, 'error');
+    }
+  }
+
+  handleKeydown(e) {
+    if (isImeComposing(e)) return false;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') {
+      if (e.key === 'Tab' && this.currentCard) {
+        e.preventDefault();
+        if (e.shiftKey && this.currentCard.examples?.[0]) {
+          playExampleAudio(this.currentCard.examples[0], { fallbackTts: true });
+        } else {
+          playCardAudio(this.currentCard);
+        }
+        return true;
+      }
+      return false;
+    }
+
+    if (e.key === 'z' || e.key === 'Z') {
+      if (!e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        this.undo();
+        return true;
+      }
+    }
+    const card = this.currentCard;
+    if (!card) {
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        this.extraNew += 20;
+        this.loadQueue({ cram: false });
+        return true;
+      }
+      return false;
+    }
+
+    if (e.key === 'm' || e.key === 'M') {
+      e.preventDefault();
+      this.cycleMode();
+      return true;
+    }
+    if (e.key === 'r' || e.key === 'R') {
+      e.preventDefault();
+      playCardAudio(card);
+      return true;
+    }
+    if (e.key === 's' || e.key === 'S') {
+      e.preventDefault();
+      if (card.examples?.[0]) playExampleAudio(card.examples[0], { fallbackTts: true });
+      return true;
+    }
+    if (e.key === 'f' || e.key === 'F') {
+      e.preventDefault();
+      this.toggleStar();
+      return true;
+    }
+    if (e.key === 'a' || e.key === 'A') {
+      if (!e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        this.aiDrawer.openForCard(card);
+        return true;
+      }
+    }
+    if (e.key === 'n' || e.key === 'N') {
+      if (this.revealed) {
+        e.preventDefault();
+        this.editingNote = true;
+        this.render();
+        setTimeout(() => this.container.querySelector('#card-note-textarea')?.focus(), 20);
+        return true;
+      }
+    }
+
+    if (!this.revealed) {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        this.reveal();
+        return true;
+      }
+      return false;
+    }
+
+    if (e.key === '1' || e.key === 'j' || e.key === 'J') {
+      e.preventDefault();
+      this.rate(1);
+      return true;
+    }
+    if (e.key === '2' || e.key === 'k' || e.key === 'K') {
+      e.preventDefault();
+      this.rate(2);
+      return true;
+    }
+    if (e.key === '3' || e.key === 'l' || e.key === 'L' || e.key === ' ') {
+      e.preventDefault();
+      this.rate(3);
+      return true;
+    }
+    if (e.key === '4' || e.key === ';') {
+      e.preventDefault();
+      this.rate(4);
+      return true;
+    }
+    return false;
+  }
+
+  renderFront(card) {
+    const ex0 = card.examples?.find(ex => !['関', '変'].includes(ex.type));
+    const mode = this.mode;
+
+    if (mode === 'listening') {
+      const morae = card.lang === 'en' ? [] : splitMorae(card.reading || card.word);
+      return `
+        <div class="card-front-stage card-front-listen" id="card-flip-zone">
+          <button class="wave-audio-btn is-playing" id="front-replay-btn" title="重播发音 (R)">
+            ${ICON_SPEAKER}
+            <span class="wave-bars"><i></i><i></i><i></i><i></i></span>
+            <span>点击或按 R 重听原声</span>
+          </button>
+          ${card.lang === 'en' ? lengthHint(card) : morae.length ? `<div class="mora-rhythm"><span class="mora-dots">${morae.map(() => '<span class="mora-dot"></span>').join('')}</span><span class="mora-count">${morae.length} 拍</span></div>` : ''}
+          <div class="front-sub-hint">先靠听觉辨认词形与含义，准备好了按 <kbd>Space</kbd></div>
+        </div>
+      `;
+    }
+
+    if (mode === 'cloze') {
+      const masked = maskTargetInSentence(
+        exampleText(card, ex0, { hideRt: true }),
+        card.word,
+        card.reading,
+      );
+      return `
+        <div class="card-front-stage" id="card-flip-zone">
+          <div class="cloze-sentence">${masked.includes('class="cloze-blank"') ? masked : escapeHtml(card.meaning || '请回想这个词')}</div>
+          ${masked.includes('class="cloze-blank"') && ex0?.meaning ? `<div class="cloze-translation">${escapeHtml(ex0.meaning)}</div>` : ''}
+          <div class="front-meta-pills">
+            ${card.pos ? `<span class="tag-subtle">${escapeHtml(card.pos)}</span>` : ''}
+          </div>
+          <div class="front-sub-hint">${masked.includes('class="cloze-blank"') ? '补全句中的词，回想它的读音。' : '根据释义，回想对应的词。'}</div>
+        </div>
+      `;
+    }
+
+    if (mode === 'recall') {
+      const morae = card.lang === 'en' ? [] : splitMorae(card.reading || card.word);
+      return `
+        <div class="card-front-stage">
+          <div class="wave-row">
+            <button class="wave-audio-btn" id="front-replay-btn" title="重听发音 (Tab)">
+              ${ICON_SPEAKER}
+              <span>重听单词</span>
+              <kbd>Tab</kbd>
+            </button>
+            ${ex0 ? `<button class="ghost-action-btn" id="front-sent-btn" title="听例句 (Shift+Tab)">▶ 例句 <kbd>⇧Tab</kbd></button>` : ''}
+          </div>
+          <div class="front-meta-pills">
+            ${card.pos ? `<span class="tag-subtle">${escapeHtml(card.pos)}</span>` : ''}
+            <span class="muted-hint">${escapeHtml(card.meaning)}</span>
+          </div>
+          ${card.lang === 'en' ? lengthHint(card) : morae.length ? `<div class="mora-rhythm"><span class="mora-dots">${morae.map(() => '<span class="mora-dot"></span>').join('')}</span><span class="mora-count">${morae.length} 拍</span></div>` : ''}
+          <div class="ime-typing-zone ime-typing-compact">
+            <input id="study-recall-input" class="ime-underline-input" type="text"
+              placeholder="输入单词（Enter 核对，空按 Space 跳过）"
+              autocomplete="off" spellcheck="false" lang="${card.lang}" />
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="card-front-stage" id="card-flip-zone">
+        <div class="hero-line"><h1 class="word-hero" lang="${card.lang}">${escapeHtml(card.word)}</h1>
+          <button class="round glass" id="front-replay-btn" title="朗读单词 R">${ICON_SPEAKER}</button></div>
+        <div class="front-meta-pills">
+          ${card.pos ? `<span class="tag-subtle">${escapeHtml(card.pos)}</span>` : ''}
+          ${card.pitch ? `<span class="tag-subtle">${card.lang === "en" ? "级别" : "声调"} ${escapeHtml(card.pitch)}</span>` : ''}
+          ${card.cardType === 'grammar' ? `<span class="tag-accent">语法</span>` : ''}
+        </div>
+        <div class="front-sub-hint">试着读出这个词，回想它的中文释义。</div>
+      </div>
+    `;
+  }
+
+  renderBack(card) {
+    const exList = Array.isArray(card.examples) ? card.examples : [];
+    const regularExamples = exList.filter((e) => e.type !== '関' && e.type !== '変');
+    const relatedExamples = exList.filter((e) => e.type === '関');
+    const conjugations = exList.filter((e) => e.type === '変');
+    const originList = Array.isArray(card.origins) ? card.origins : [];
+
+    return `
+      <div class="card-back-stage anim-fade-up">
+        <div class="back-top-row">
+          <div class="back-word-block">
+            <div class="word-hero-back">
+              ${card.furigana && card.furigana.includes('[')
+                ? renderFurigana(card.furigana)
+                : escapeHtml(card.word)}
+            </div>
+            <div class="back-phonetics">
+              ${phonetics(card)}
+              ${card.pos ? `<span class="tag-subtle">${escapeHtml(card.pos)}</span>` : ''}
+              ${card.variants ? `<span class="tag-subtle" title="异体/别写">${card.lang === "en" ? "拼写变体" : "別表記"}：${escapeHtml(card.variants)}</span>` : ''}
+            </div>
+          </div>
+
+        </div>
+
+        ${this.recallResult ? `
+          <div class="recall-feedback ${this.recallResult.status === 'perfect' ? 'ok' : this.recallResult.status === 'kana_only' ? 'soft' : 'miss'}">
+            <span>
+              ${this.recallResult.status === 'perfect'
+                ? '✓ 听写完全命中：'
+                : this.recallResult.status === 'kana_only'
+                  ? '◐ 读音准确（未转汉字）：'
+                  : '✕ 你的输入：'}
+              <strong>${escapeHtml(this.recallResult.typed)}</strong>
+            </span>
+            ${this.recallResult.status !== 'perfect' ? `<span>标准词形：<strong>${escapeHtml(card.word)}（${escapeHtml(card.reading)}）</strong></span>` : ''}
+          </div>
+        ` : ''}
+
+        <div class="meaning-editorial">${escapeHtml(card.meaning)}</div>
+
+        ${conjugations.length ? `
+          <div class="conj-section">
+            <div class="conj-head">${card.lang === "en" ? "词形与派生" : "活用变形"}</div>
+            <div class="conj-grid">
+              ${conjugations.map((cf) => `
+                <div class="conj-pill">
+                  <span class="conj-label">${escapeHtml(cf.label || '')}</span>
+                  <strong class="conj-form">${escapeHtml(cf.kanji)}</strong>
+                  ${cf.reading && cf.reading !== cf.kanji ? `<span class="conj-kana">${escapeHtml(cf.reading)}</span>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${regularExamples.length ? `
+          <div class="examples-list"><h3 class="section-label">例句</h3>
+            ${regularExamples.map((ex, idx) => `
+              <div class="example-item" data-ex-idx="${idx}" title="点击朗读此例句${idx === 0 ? ' (S)' : ''}">
+                <div class="example-jp">
+                  <span class="ex-play-dot">▶</span>
+                  <span>${exampleText(card, ex)}</span>
+                </div>
+                ${ex.meaning ? `<div class="example-zh">${escapeHtml(ex.meaning)}</div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        ${relatedExamples.length ? `
+          <div class="related-strip">
+            <span class="related-badge">关联词</span>
+            ${relatedExamples.map((rel, rIdx) => `
+              <button class="related-chip" data-rel-idx="${rIdx}">
+                <span class="related-jp">${exampleText(card, rel)}</span>
+                <span class="related-zh">${escapeHtml(rel.meaning)}</span>
+                ${rel.audioUrl ? `<span class="ex-play-dot">${ICON_SPEAKER}</span>` : ''}
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div class="note-section">
+          ${this.editingNote ? `
+            <div class="note-editor">
+              <textarea id="card-note-textarea" rows="2" placeholder="写下你的谐音助记、易混词对比或语法要点（Enter 保存，Esc 取消）…">${escapeHtml(card.note || '')}</textarea>
+            </div>
+          ` : card.note ? `
+            <div class="note-display" id="note-click-edit" title="点击或按 N 编辑笔记">
+              <span class="note-label">笔记</span>
+              <span>${escapeHtml(card.note)}</span>
+            </div>
+          ` : `
+            <button class="btn-subtle-note" id="note-add-btn">＋ 添加个人助记笔记 <kbd>N</kbd></button>
+          `}
+        </div>
+
+        ${originList.length ? `
+          <div class="origins-foot">
+            来源：${originList.slice(0, 2).map((o) => escapeHtml(o.source || o.bookTitle || '收藏')).join(' · ')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  renderEmptyStage() {
+    const st = this.getState();
+    const todayDone = st.todayStats?.reviewedCount || 0;
+    return `
+      <div class="study-done-card">
+        <div class="done-check">✓</div>
+        <h2>${this.completed.length ? '今日队列已完成' : '当前词书暂无待学词条'}</h2>
+        <p class="muted-hint">今天已复习 <strong>${todayDone}</strong> 次。可以切换词书，或继续加练。</p>
+        <div class="done-actions">
+          <button class="btn btn-primary" id="btn-go-dictation">开始听写 <kbd>${modifierLabel}2</kbd></button>
+          <button class="btn btn-secondary" id="btn-extra-new">＋ 加练 20 个新词 <kbd>+</kbd></button>
+          <button class="btn btn-ghost" id="btn-mistakes-today">只刷今日错词</button>
+        </div>
+      </div>
+    `;
+  }
+
+  render() {
+    const card = this.currentCard;
+    const st = this.getState();
+    const canUndo = Boolean(st.todayStats?.canUndo);
+
+    const stateLabels = ['新词', '巩固中', '复习', '重学'];
+    const stateClasses = ['st-new', 'st-learn', 'st-rev', 'st-relearn'];
+
+    this.container.innerHTML = `
+      <div class="study-shell">
+        <div class="mode-seg" data-toolbar="modes" aria-label="刷词模式">
+          ${MODES.map(m => `<button class="seg-btn ${this.mode === m.id ? 'active' : ''}" aria-pressed="${this.mode === m.id}" data-mode="${m.id}">${m.label}</button>`).join('')}
+        </div>
+        ${card ? `<div class="action-group" data-toolbar="actions">
+          <button id="btn-play-word" title="朗读单词 R">${ICON_SPEAKER}</button>
+          <button id="btn-star-card" aria-pressed="${!!card.starred}" title="重点星标 F">${icon('star')}</button>
+          <button id="btn-ai-card" title="AI 助教 A">${icon('tutor')}<span>AI 助教</span></button>
+        </div>` : ''}
+        <div class="study-stage-center">
+          ${!card ? this.renderEmptyStage() : `
+            <article lang="${card.lang}" class="flashcard ${this.revealed ? 'is-revealed' : 'is-front anim-card-enter'}">
+              <div class="card-top-quiet">
+                <span class="card-state-dot ${stateClasses[card.state] || 'st-new'}">${stateLabels[card.state] || '新词'}</span>
+                <span class="card-order-meta">${card.freqOrder && card.freqOrder < 900000 ? `词序 ${card.freqOrder}` : escapeHtml(card.deckId)}</span>
+              </div>
+              ${this.revealed ? this.renderBack(card) : this.renderFront(card)}
+            </article>
+          `}
+        </div>
+
+        ${card ? `
+          <div class="study-dock">
+            ${!this.revealed ? `
+              <button class="btn-reveal-wide" id="btn-reveal-main">
+                <span>${this.mode === 'recall' ? '跳过输入，查看答案' : '显示答案'}</span>
+                <span class="key-whisper">Space</span>
+              </button>
+            ` : `
+              <div class="rating-grid">
+                <button class="rate-btn rate-again" data-rate="1">
+                  <span class="rate-top"><span class="sem-dot dot-again"></span>重来</span>
+                  <span class="rate-ivl">${escapeHtml(card.intervals?.['1'] || '1m')} · 1</span>
+                </button>
+                <button class="rate-btn rate-hard" data-rate="2">
+                  <span class="rate-top"><span class="sem-dot dot-hard"></span>困难</span>
+                  <span class="rate-ivl">${escapeHtml(card.intervals?.['2'] || '6m')} · 2</span>
+                </button>
+                <button class="rate-btn rate-good is-primary-choice" data-rate="3">
+                  <span class="rate-top"><span class="sem-dot dot-good"></span>良好</span>
+                  <span class="rate-ivl">${escapeHtml(card.intervals?.['3'] || '1d')} · 3</span>
+                </button>
+                <button class="rate-btn rate-easy" data-rate="4">
+                  <span class="rate-top"><span class="sem-dot dot-easy"></span>简单</span>
+                  <span class="rate-ivl">${escapeHtml(card.intervals?.['4'] || '4d')} · 4</span>
+                </button>
+                <button class="dock-undo" id="study-undo-btn" ${canUndo ? '' : 'disabled'} title="撤销上一张评分 Z">撤销<small>Z</small></button>
+              </div>
+            `}
+          </div>
+        ` : ''}
+      </div>
+    `;
+
+    this.bindEvents();
+    publishToolbar(this.container);
+  }
+
+  bindEvents() {
+    this.container.querySelectorAll('.seg-btn[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setMode(btn.dataset.mode));
+    });
+    this.container.querySelector('#study-undo-btn')?.addEventListener('click', () => this.undo());
+
+    const card = this.currentCard;
+    if (!card) {
+      this.container.querySelector('#btn-go-dictation')?.addEventListener('click', () => this.onGoDictation?.());
+      this.container.querySelector('#btn-extra-new')?.addEventListener('click', () => {
+        this.extraNew += 20;
+        this.loadQueue({ cram: false });
+      });
+      this.container.querySelector('#btn-mistakes-today')?.addEventListener('click', () => {
+        this.loadQueue({ cram: false, overrideDeckId: 'mistakes-today' });
+      });
+      return;
+    }
+
+    this.container.querySelector('#btn-reveal-main')?.addEventListener('click', () => this.reveal());
+    this.container.querySelector('#card-flip-zone')?.addEventListener('click', (e) => {
+      if (e.target.closest('#front-replay-btn') || e.target.closest('#front-sent-btn')) return;
+      this.reveal();
+    });
+    this.container.querySelector('#front-replay-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playCardAudio(card);
+      this.container.querySelector('#study-recall-input')?.focus();
+    });
+    this.container.querySelector('#front-sent-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (card.examples?.[0]) playExampleAudio(card.examples[0], { fallbackTts: true });
+      this.container.querySelector('#study-recall-input')?.focus();
+    });
+
+    const recallInput = this.container.querySelector('#study-recall-input');
+    if (recallInput) {
+      recallInput.addEventListener('keydown', (e) => {
+        if (isImeComposing(e)) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          this.submitRecallInput();
+        } else if (e.key === ' ' && !recallInput.value.trim()) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.reveal();
+        }
+      });
+    }
+
+    this.container.querySelectorAll('.rate-btn[data-rate]').forEach((btn) => {
+      btn.addEventListener('click', () => this.rate(Number(btn.dataset.rate)));
+    });
+
+    this.container.querySelector('#btn-play-word')?.addEventListener('click', () => playCardAudio(card));
+    this.container.querySelector('#btn-star-card')?.addEventListener('click', () => this.toggleStar());
+    this.container.querySelector('#btn-ai-card')?.addEventListener('click', () => this.aiDrawer.openForCard(card));
+
+    const exList = Array.isArray(card.examples) ? card.examples : [];
+    const regularExamples = exList.filter((e) => e.type !== '関' && e.type !== '変');
+    const relatedExamples = exList.filter((e) => e.type === '関');
+
+    this.container.querySelectorAll('.example-item[data-ex-idx]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const ex = regularExamples[Number(el.dataset.exIdx)];
+        if (!ex) return;
+        this.container.querySelectorAll('.example-item.is-playing-ex').forEach((x) => x.classList.remove('is-playing-ex'));
+        el.classList.add('is-playing-ex');
+        await playExampleAudio(ex, { fallbackTts: true });
+        setTimeout(() => el.classList.remove('is-playing-ex'), 1200);
+      });
+    });
+
+    this.container.querySelectorAll('.related-chip[data-rel-idx]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const rel = relatedExamples[Number(el.dataset.relIdx)];
+        if (rel) playExampleAudio(rel, { fallbackTts: true });
+      });
+    });
+
+    this.container.querySelector('#note-add-btn')?.addEventListener('click', () => {
+      this.editingNote = true;
+      this.render();
+      setTimeout(() => this.container.querySelector('#card-note-textarea')?.focus(), 20);
+    });
+    this.container.querySelector('#note-click-edit')?.addEventListener('click', () => {
+      this.editingNote = true;
+      this.render();
+      setTimeout(() => this.container.querySelector('#card-note-textarea')?.focus(), 20);
+    });
+
+    const noteTa = this.container.querySelector('#card-note-textarea');
+    if (noteTa) {
+      noteTa.addEventListener('keydown', (e) => {
+        if (isImeComposing(e)) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          this.editingNote = false;
+          this.render();
+        } else if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.saveNote(noteTa.value);
+        }
+      });
+      noteTa.addEventListener('blur', () => {
+        if (this.editingNote) this.saveNote(noteTa.value);
+      });
+    }
+  }
+}

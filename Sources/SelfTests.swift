@@ -1,0 +1,232 @@
+import Foundation
+
+private func check(_ condition: Bool, _ message: String) throws {
+    if !condition { throw fail(message) }
+}
+private func expectFailure(_ name: String, _ body: () throws -> Void) throws {
+    do { try body() } catch { return }
+    throw fail("Expected rejection: " + name)
+}
+private func testScheduler() throws {
+    let now: Int64 = 1_700_000_000
+    // Published FSRS-5 equations at S=t=10, D=5, retrievability=0.90.
+    let reference = FSRS.outcomes(
+        ["state": 2, "stability": 10.0, "difficulty": 5.0, "last_review_at": now - 864000], now: now)
+    let expected = [2.107696257677866, 15.31391211425268, 32.95426399245219, 78.62865848463356]
+    for (outcome, target) in zip(reference, expected) {
+        try check(abs(outcome.double("stability") - target) < 1e-8, "FSRS-5 stability vector")
+    }
+    let capped = FSRS.outcomes(
+        ["state": 2, "stability": 0.4, "difficulty": 5.0, "last_review_at": now - 864000], now: now)
+    try check(abs(capped[0].double("stability") - 0.28413707839208396) < 1e-8, "Delayed lapse ceiling")
+    let new = FSRS.outcomes([:], now: now)
+    try check(new.map { $0.int("state") } == [1, 1, 2, 2], "New state transitions")
+    try check(new.map { $0.int("due_at") - Int(now) } == [60, 360, 3 * 86400, 16 * 86400], "New intervals")
+    let learning = FSRS.outcomes(new[0], now: now + 60)
+    try check(
+        learning.map { $0.int("state") } == [1, 1, 2, 2] && learning[2].int("scheduled_days") == 1,
+        "Learning graduation")
+    let review = FSRS.outcomes(new[2], now: now + 86400 * 3)
+    try check(
+        review[0].int("state") == 3 && review[0].int("lapses") == 1
+            && review[0].int("due_at") == Int(now) + 3 * 86400 + 120, "Review lapse")
+    try check(
+        review[2].int("state") == 2 && review[2].double("stability") > new[2].double("stability"), "Successful recall")
+    try check(
+        review[1].int("scheduled_days") < review[2].int("scheduled_days")
+            && review[2].int("scheduled_days") < review[3].int("scheduled_days"), "Monotonic intervals")
+    let relearn = FSRS.outcomes(review[0], now: now + 3 * 86400 + 120)
+    try check(relearn.map { $0.int("state") } == [3, 3, 2, 2], "Relearning transitions")
+    let labels = FSRS.previewIntervals(["state": 2, "stability": 88, "difficulty": 6, "last_review_at": now], now: now)
+    try check(Set(labels.values).count == 4, "Ambiguous preview labels")
+}
+private func testStore(_ store: Database) throws {
+    let bootstrap = try store.bootstrap(seedExamples: false)
+    try check((bootstrap["decks"] as? [Row])?.count == 1 && (try store.listBooks()).count == 2, "Starter content")
+    try store.insertDeck("qa-ja", title:"日语", group:"练习",lang:"ja",order:0)
+    let saved = try store.saveCard(["word": "ガラス", "reading": "がらす", "deckId": "qa-ja", "meaning": "玻璃"])
+    let id = (saved["card"] as! Row).str("id")
+    _ = try store.batchSaveCards(
+        [["word": "ｶﾞﾗｽ", "reading": "がらす", "pitch": "⓪"], ["word": "雨", "reading": "あめ"]], origin: ["bookId": "rain"])
+    try check(try store.sql.count("SELECT count(*) FROM cards") == 2, "NFKC deduplication")
+    try expectFailure("invalid batch") { _ = try store.batchSaveCards([["word": "途中"], ["word": " "]], origin: nil) }
+    try check(try store.sql.count("SELECT count(*) FROM cards") == 2, "Atomic batch rollback")
+    let queue = try store.getStudyQueue(deckId: "qa-ja", mode: "srs", extraNew: 0)
+    try check((queue["cards"] as? [Row])?.first?.str("id") == id, "Virtual deck queue")
+    let before = try jsonString(store.rawCard(id))
+    _ = try store.rateCard(["cardId": id, "rating": 1, "durationMs": 2345])
+    try check(try store.rawCard(id).int("state") == 1, "Persisted learning state")
+    let mistakes = try store.getStudyQueue(deckId: "mistakes-today", mode: "cram", extraNew: 0)
+    try check((mistakes["cards"] as? [Row])?.count == 1, "Mistakes scope")
+    let history = mistakes["completed"] as? [Row]
+    try check(history?.count == 1 && history?.first?.str("cardId") == id && history?.first?.int("rating") == 1,
+              "Completed queue row with its original rating")
+    try check(try store.getTodayStats().int("mistakesCount") == 1, "Mistakes sidebar count")
+    let analytics = try store.getAnalytics("qa-ja")
+    try check(
+        analytics.int("totalReviews") == 1 && analytics.int("avgDurationMs") == 2345
+            && analytics.double("retentionRate") == 0, "Review analytics")
+    try check(
+        (analytics["heatmap"] as? [Row])?.count == 180 && (analytics["forecast"] as? [Row])?.count == 14, "Date series")
+    _ = try store.undoReview()
+    try check(try jsonString(store.rawCard(id)) == before, "Exact undo round trip")
+    try check(try store.sql.count("SELECT count(*) FROM revlog") == 0, "Undo log deletion")
+    let undone = try store.getStudyQueue(deckId: "qa-ja", mode: "srs", extraNew: 0)
+    try check((undone["completed"] as? [Row])?.isEmpty == true, "Undo removes completed queue entry")
+    try check(try store.searchCards(["query": "玻璃"]).int("total") == 1, "Definition search")
+    _ = try store.rateCard(["cardId": id, "rating": 3])
+    _ = try store.saveSettings(["dailyNewLimit": 0])
+    let limited = try store.getStudyQueue(deckId: "all", mode: "srs", extraNew: 0)
+    try check((limited["cards"] as? [Row])?.isEmpty == true, "Daily new limit")
+    let cram = try store.getStudyQueue(deckId: "all", mode: "cram", extraNew: 0)
+    try check((cram["cards"] as? [Row])?.count == 2, "Cram bypasses due date and daily limit")
+    _ = try store.updateCardMeta(["cardId": id, "starred": true, "note": "自分のメモ"])
+    try check(try store.searchCards(["deckId": "starred"]).int("total") == 1, "Starred scope")
+    try check(try store.getTodayStats().int("starredCount") == 1, "Starred sidebar count")
+    let book = try store.saveBook(["title": "test", "chapters": [Importers.chapter("a", "日本語")]])
+    _ = try store.saveBookProgress(["bookId": book.str("id"), "chapter": 0, "scroll": 0.42])
+    try check(try store.getBook(book.str("id")).double("readingScroll") == 0.42, "Book progress")
+    _ = try store.saveChat("book:" + book.str("id"), messages: [["role": "user", "content": "日本語"]])
+    try check(try store.getChat("book:" + book.str("id")).count == 1, "Chat round trip")
+    _ = try store.deleteBook(book.str("id"))
+    try check(try store.lookupLocal(term: "雨だった", lemmas: ["雨"]).count == 1, "Lemma lookup")
+    let reopen = try Database(directory: store.directory)
+    try check(try reopen.rawCard(id).str("note") == "自分のメモ", "Durable metadata")
+}
+private func testImporters() throws {
+    let fixtures = Bundle.main.resourceURL!.appendingPathComponent("Fixtures")
+    func read(_ filename: String) throws -> [Row] {
+        try Importers.read(fixtures.appendingPathComponent(filename))["chapters"] as? [Row] ?? []
+    }
+    let epub = try read("test.epub")
+    try check(
+        epub.count == 2 && (epub[0]["paragraphs"] as? [String]) == ["傘[かさ]を閉じた。"],
+        "EPUB ruby, spine or script filtering")
+    try check(try read("test.docx").first?["paragraphs"] as? [String] == ["日语学习资料。"], "DOCX text")
+    try check(try read("test.md").count == 2, "Markdown headings")
+    for name in ["unsafe.epub", "encrypted.epub"] { try expectFailure(name) { _ = try read(name) } }
+    try check(
+        AnkiImporter.stripHtml(#"<span>近\[ちか\]</span><b>づく</b>"#, bold: true) == "近[ちか]<b>づく</b>",
+        "Anki ruby/highlight sanitization")
+    try check(AnkiImporter.furiganaToPlainKana("近[ちか]づく") == "ちかづく", "Plain reading")
+}
+@MainActor func runSelfTests() async throws {
+    let build = FileManager.default.temporaryDirectory
+    let root = build.appendingPathComponent("self-test-tmp").appendingPathComponent(UUID().uuidString)
+    try testScheduler()
+    try testStore(Database(directory: root))
+    try testImporters()
+    try testWAL(root.appendingPathComponent("wal"))
+    try await testAudio(root.appendingPathComponent("audio"))
+    try await runProviderSelfTests(in: root.appendingPathComponent("providers"))
+    try testBilingual(root.appendingPathComponent("v2"))
+    try FileManager.default.removeItem(at: root)
+    // Other concurrent test runs may still own siblings.
+    let parent = root.deletingLastPathComponent()
+    _ = rmdir(parent.path)
+}
+
+private func testWAL(_ root: URL) throws {
+    let store = try Database(directory: root.appendingPathComponent("kotoba"))
+    try store.bootstrap(seedExamples: false)
+    let source = root.appendingPathComponent("anki")
+    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+    let writer = try SQL(path: source.appendingPathComponent("collection.anki2").path)
+    try writer.script(
+        """
+        PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+        CREATE TABLE decks(id INTEGER PRIMARY KEY,name TEXT);
+        CREATE TABLE cards(nid INTEGER,did INTEGER);
+        CREATE TABLE notes(id INTEGER PRIMARY KEY,mid INTEGER,flds TEXT);
+        CREATE TABLE fields(ntid INTEGER,ord INTEGER,name TEXT);
+        INSERT INTO decks VALUES(7,'语法体验词书');
+        INSERT INTO fields VALUES(4,0,'GrammarPattern'),(4,1,'ExplanationChinese');
+        INSERT INTO cards VALUES(1,7);
+        """)
+    try writer.execute("INSERT INTO notes VALUES(1,4,?)", ["～際に\u{1f}在……时"])
+    let importedID = "anki-" + digest(source.lastPathComponent) + "-7-anki-1"
+    let wal = source.appendingPathComponent("collection.anki2-wal")
+    let before = try Data(contentsOf: wal)
+    try check(!before.isEmpty, "Fixture contains WAL frames")
+    _ = try AnkiImporter.sync(store, source: source, selected:[7])
+    try check(try store.rawCard(importedID).str("note") == "在……时", "Uncheckpointed Anki note")
+    try check(try Data(contentsOf: wal) == before, "Source WAL changed")
+    try writer.execute("UPDATE notes SET flds=?", ["～際に\u{1f}书面语"])
+    _ = try AnkiImporter.sync(store, source: source, selected:[7])
+    try check(try store.rawCard(importedID).str("note") == "书面语", "Source grammar revision")
+    _ = try store.updateCardMeta(["cardId": importedID, "note": ""])
+    try writer.execute("UPDATE notes SET flds=?", ["～際に\u{1f}正式场合"])
+    _ = try AnkiImporter.sync(store, source: source, selected:[7])
+    try check(try store.rawCard(importedID).str("note").isEmpty, "Cleared user note overwritten")
+    let remaining = try FileManager.default.contentsOfDirectory(atPath: store.directory.path)
+    try check(!remaining.contains(where: { $0.hasPrefix("tmp-anki-") }), "Anki snapshot leaked")
+}
+@MainActor private func testAudio(_ root: URL) async throws {
+    let provider = Providers(resources: Bundle.main.resourceURL!, loadProfile: false)
+    let text = "日本語"
+    let file = digest(text) + ".mp3"
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let destination = root.appendingPathComponent(file)
+    try Data([0x49, 0x44, 0x33]).write(to: destination)
+    let response = try await provider.speech(text, cacheDir: root)
+    let url = response.str("audioUrl")
+    try check(response.flag("cached") && url == "kotoba://cache/" + file, "Offline audio cache hit")
+    let media = root.appendingPathComponent("media")
+    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+    let name = "ガラス #1%.mp3"
+    try Data([0x49, 0x44, 0x33]).write(to: media.appendingPathComponent(name.decomposedStringWithCanonicalMapping))
+    let assets = Assets(Bundle.main.resourceURL!, cache: root, media: media)
+    let cached = try assets.resource(URL(string: url)!)
+    try check(cached.0.standardizedFileURL == destination.standardizedFileURL, "Cache route")
+    let encoded = try assets.resource(URL(string: Database.audioURL(name))!)
+    try check(FileManager.default.fileExists(atPath: encoded.0.path), "Unicode media URL round trip")
+    try expectFailure("media path escaping") {
+        _ = try assets.resource(URL(string: "kotoba://media/%2e%2e%2fprivate")!)
+    }
+}
+
+private func testBilingual(_ root: URL) throws {
+    let db = try Database(directory:root)
+    let boot = try db.bootstrap(seedExamples:true)
+    try check((boot["decks"] as? [Row])?.count == 3, "Starter deck registry")
+    try check(try db.sql.count("SELECT count(*) FROM cards WHERE lang='en' AND furigana=''") == 12, "English samples")
+    try check(try db.sql.count("SELECT count(*) FROM cards WHERE lang='ja'") == 16, "Japanese samples")
+    let deck = try db.saveDeck(["title":"初稿", "groupName":"阅读", "lang":"en"])
+    _ = try db.saveDeck(["id":deck, "title":"练习", "groupName":"归档", "lang":"en"])
+    let rows = try DeckFiles.csv("\u{feff}word,meaning\r\n\"take part\",\"参,加\"\r\n\"say \"\"yes\"\"\",\"多\n行\"",separator:",")
+    try check(rows.count == 3 && rows[2] == ["say \"yes\"","多\n行"], "Quoted CSV")
+    let tsv = try DeckFiles.csv("begin\t开始\n窓\t窗",separator:"\t")
+    let cards = tsv.map { ["word":$0[0],"meaning":$0[1],"lang":"auto"] }
+    _ = try db.importDeck(["deckId":deck,"cards":cards])
+    _ = try db.importDeck(["deckId":deck,"cards":cards])
+    try check(try db.sql.count("SELECT count(*) FROM cards WHERE deck_id=? AND lang='en'",[deck]) == 1, "Deck-scoped import and LATIN detection")
+    try check(try db.sql.count("SELECT count(*) FROM cards WHERE deck_id=? AND lang='ja'",[deck]) == 1, "Japanese detection")
+    let exported = try db.sharedDeck(deck)
+    let file = root.appendingPathComponent("share.json")
+    try jsonData(exported).write(to:file)
+    let reimport = try DeckFiles.read(file, vision:false, staging:root)
+    try check((reimport["cards"] as? [Row])?.count == 2 && reimport.str("name") == "练习", "Single deck JSON")
+    try expectFailure("keys in settings") { _ = try db.saveSettings(["chatKey":"invalid"]) }
+    for fixture in ["legacy","modern"] {
+        let path = Bundle.main.resourceURL!.appendingPathComponent("Fixtures/" + fixture + ".apkg")
+        let items = try DeckFiles.apkg(path,staging:root)
+        try check(items.count == 1 && items[0].str("word") == "begin" && items[0].str("meaning") == "开始", "APKG fields " + fixture)
+        let audio = items[0].str("audioFile")
+        try check(audio.hasPrefix("cache:anki-") && FileManager.default.fileExists(atPath:root.appendingPathComponent(String(audio.dropFirst(6))).path), "APKG embedded audio")
+    }
+    _ = try db.removeDeck(deck)
+    try check(try db.sql.count("SELECT count(*) FROM cards WHERE deck_id=?",[deck]) == 0, "Deck cascade")
+    let old = root.appendingPathComponent("old")
+    try FileManager.default.createDirectory(at:old, withIntermediateDirectories:true)
+    do {
+        let legacy = try SQL(path:old.appendingPathComponent("kotoba.db").path)
+        try legacy.script(databaseSchema.replacingOccurrences(of:"  lang TEXT NOT NULL DEFAULT 'ja',",with:""))
+        try legacy.execute("INSERT INTO decks(id,title,group_name) VALUES('legacy','旧词书','个人')")
+        try legacy.execute("INSERT INTO cards(id,deck_id,word,reps,audio_file) VALUES('old','legacy','雨',7,'cache:original.mp3')")
+    }
+    let migrated = try Database(directory:old)
+    _ = try migrated.bootstrap(seedExamples:true)
+    let card = try migrated.rawCard("old")
+    try check(card.str("lang") == "ja" && card.int("reps") == 7 && card.str("audio_file") == "cache:original.mp3", "Legacy migration preserved audio and FSRS")
+    try check(try migrated.sql.count("SELECT count(*) FROM cards") == 1, "No starter rows in existing library")
+}

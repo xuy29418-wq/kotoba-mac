@@ -1,0 +1,21 @@
+.deck-actions,.deck-buttons,.deck-preview-head{display:flex;gap:9px;align-items:center}
+.deck-actions{padding:12px 10px 6px}.deck-actions button:first-child{flex:1}
+.lang-badge,.ipa{font-family:ui-monospace,Menlo,monospace}
+.lang-badge{font-size:9px;letter-spacing:.06em;color:var(--accent);min-width:20px}
+.ipa{padding:4px 10px;border-radius:9px;background:color-mix(in srgb,currentColor 8%,transparent);font-size:16px}
+.flashcard[lang=en] .word-hero,.flashcard[lang=en] .word-hero-back{font-family:"New York",Georgia,serif;letter-spacing:-.025em}
+.deck-sheet{margin:auto;color:var(--fg-primary);background:var(--sheet);backdrop-filter:blur(30px);color-scheme:dark;width:min(780px,85vw);max-height:85vh;overflow:auto;border:1px solid #8886;border-radius:20px;padding:25px;box-shadow:0 24px 80px #0005}
+[data-theme=paper] .deck-sheet{color-scheme:light;background:#faf9f6;color:#222}
+.deck-sheet::backdrop{background:#10141d66;backdrop-filter:blur(6px)}
+.deck-sheet header,.deck-preview-head{display:flex;align-items:center;justify-content:space-between}
+.deck-sheet header h2{font-size:24px;font-weight:650}.deck-content{display:grid;gap:16px;margin-top:18px}
+.deck-sheet label{display:grid;gap:6px;font-size:13px}.deck-sheet :is(input,select,textarea){border:1px solid #8885;border-radius:7px;color:inherit;background:color-mix(in srgb,Canvas 93%,currentColor);padding:7px;font:inherit;min-width:0}
+.deck-sheet :is(.check-line,.anki-row){display:flex;align-items:center;gap:8px}
+.deck-sheet textarea{resize:vertical}.deck-fields{display:grid;grid-template-columns:2fr 1.5fr 1fr;gap:12px}
+.deck-buttons{justify-content:flex-end}.deck-sheet .import-tabs{width:max-content}
+.drop-area{border:1px dashed #8889;border-radius:12px;padding:18px;display:grid;gap:9px;justify-items:start}
+.drop-area small,.deck-preview-head small{opacity:.7}.deck-status{display:block;margin-top:12px;font-size:13px}
+.preview-scroll{overflow:auto;max-height:36vh}.preview-scroll table{width:100%;border-collapse:collapse;text-align:left;font-size:12px}
+.preview-scroll :is(th,td){padding:5px;border-bottom:1px solid #8883}.preview-scroll td input:not([type=checkbox]){width:100%}
+.preview-scroll th{white-space:nowrap}.hint-skeleton{font:17px ui-monospace,monospace;letter-spacing:.05em}
+.deck-sheet [hidden]{display:none!important}

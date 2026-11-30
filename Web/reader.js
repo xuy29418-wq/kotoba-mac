@@ -1,0 +1,477 @@
+import { phonetics } from './language.js';
+// ⌘3 Immersion Reader & Bookshelf — EPUB/PDF/DOCX/MD/OCR + Instant JLPT/macOS Lookup + AI Companion.
+
+import { icon, publishToolbar } from './chrome.js';
+import { windowsShell, rpc, playCardAudio, showToast } from './bridge.js';
+import { ICON_SPEAKER, escapeHtml, renderPitchDiagram } from './japanese.js';
+
+export class ReaderView {
+  constructor({ container, aiDrawer, onCardsChanged }) {
+    this.container = container;
+    this.aiDrawer = aiDrawer;
+    this.onCardsChanged = onCardsChanged;
+
+    this.books = [];
+    this.activeBook = null;
+    this.chapterIdx = 0;
+    this.shelfCollapsed = false;
+    this.useSerif = true;
+    this.fontSize = 18;
+    this.lookupState = null; // { text, sentence, localMatches, systemDefinition, lemmas }
+    this.pasteModalOpen = false;
+  }
+
+  async loadBooks(selectId = null) {
+    try {
+      const res = await rpc('listBooks', {});
+      this.books = Array.isArray(res?.books) ? res.books : [];
+      const targetId = selectId || this.activeBook?.id || this.books[0]?.id;
+      if (targetId) {
+        await this.openBook(targetId, false);
+      } else {
+        this.activeBook = null;
+      }
+      this.render();
+    } catch (err) {
+      this.container.innerHTML = `<div class="empty-stage">加载书架失败：${escapeHtml(err.message || err)}</div>`;
+    }
+  }
+
+  async openBook(bookId, doRender = true) {
+    try {
+      const res = await rpc('getBook', { bookId });
+      if (res?.book) {
+        this.activeBook = res.book;
+        this.chapterIdx = Math.min(
+          Math.max(0, Number(res.book.readingChapter || 0)),
+          Math.max(0, (res.book.chapters?.length || 1) - 1),
+        );
+        this.readingScroll = Number(res.book.readingScroll || 0);
+        this.lookupState = null;
+        if (doRender) this.render();
+      }
+    } catch (err) {
+      showToast(`打开文档失败：${err.message || err}`, 'error');
+    }
+  }
+
+  async setChapter(idx) {
+    if (!this.activeBook) return;
+    const total = this.activeBook.chapters?.length || 0;
+    if (idx < 0 || idx >= total) return;
+    this.chapterIdx = idx;
+    this.activeBook.readingChapter = idx;
+    this.readingScroll = 0;
+    this.lookupState = null;
+    this.render();
+    try {
+      await rpc('saveBookProgress', { bookId: this.activeBook.id, chapter: idx, scroll: 0 });
+    } catch (_) {}
+  }
+
+  async handleImportFiles(folder = false) {
+    try {
+      const res = await rpc('importFiles', { folder });
+      if (res?.cancelled) return;
+      const imported = res?.books || [];
+      if (res?.errors?.length) {
+        showToast(`部分导入提示：${res.errors[0]}`, 'warn', 3500);
+      }
+      if (imported.length) {
+        showToast(`已导入 ${imported.length} 份阅读材料`, 'success');
+        await this.loadBooks(imported[0].id);
+      }
+    } catch (err) {
+      showToast(`导入失败：${err.message || err}`, 'error', 3200);
+    }
+  }
+
+  async handlePasteOcr() {
+    try {
+      showToast(windowsShell ? '正在用 Windows OCR 识别剪贴板图片文字…' : '正在用 macOS Vision 识别剪贴板图片文字…', 'info', 2500);
+      const res = await rpc('pasteImage', {});
+      const book = res?.book || res;
+      if (book?.id) {
+        showToast('截图 OCR 导入成功', 'success');
+        await this.loadBooks(book.id);
+      }
+    } catch (err) {
+      showToast(`${err.message || err}`, 'warn', 3000);
+    }
+  }
+
+  async lookupSelection(rawText, sentenceContext = '') {
+    const clean = String(rawText || '').trim().slice(0, 80);
+    if (!clean) return;
+    try {
+      const res = await rpc('lookup', { text: clean });
+      this.lookupState = {
+        text: clean,
+        sentence: sentenceContext || clean,
+        localMatches: res?.localMatches || [],
+        systemDefinition: res?.systemDefinition || res?.definition || '',
+        lemmas: res?.lemmas || [],
+      };
+      this.renderLookupDock();
+    } catch (err) {
+      showToast(`查词失败：${err.message || err}`, 'error');
+    }
+  }
+
+  handleKeydown(e) {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return false;
+    if (e.key === '[') {
+      e.preventDefault();
+      this.setChapter(this.chapterIdx - 1);
+      return true;
+    }
+    if (e.key === ']') {
+      e.preventDefault();
+      this.setChapter(this.chapterIdx + 1);
+      return true;
+    }
+    return false;
+  }
+
+  renderLookupDock() {
+    const dock = this.container.querySelector('#reader-lookup-dock');
+    if (!dock) return;
+    const st = this.lookupState;
+    dock.hidden = !st;
+    if (!st) {
+      dock.replaceChildren();
+      return;
+    }
+
+    const topMatch = st.localMatches[0];
+    const defaultWord = topMatch?.word || st.lemmas[0] || st.text;
+    const defaultReading = topMatch?.reading || '';
+    const defaultMeaning = topMatch?.meaning || (st.systemDefinition ? st.systemDefinition.split('\n')[0].slice(0, 80) : '');
+
+    dock.innerHTML = `
+      <div class="lookup-panel">
+        <div class="lookup-head">
+          <div>
+            <span class="lookup-term">${escapeHtml(st.text)}</span>
+            ${st.lemmas.length && st.lemmas[0] !== st.text ? `<span class="tag-subtle">原形 ${escapeHtml(st.lemmas.join(' / '))}</span>` : ''}
+          </div>
+          <button class="btn btn-ghost btn-xs" id="lookup-close-btn">✕</button>
+        </div>
+
+        <div class="lookup-actions-row">
+          <button class="btn btn-secondary btn-xs" id="lookup-speak-btn">${ICON_SPEAKER} 朗读</button>
+          <button class="btn btn-secondary btn-xs" id="lookup-ask-ai-btn">✦ AI 解释本句</button>
+        </div>
+
+        ${st.localMatches.length ? `
+          <div class="lookup-section">
+            <div class="lookup-sec-label">本机 词库命中</div>
+            ${st.localMatches.slice(0, 3).map((m, i) => `
+              <div class="local-hit-card" data-hit="${i}">
+                <div class="row-between">
+                  <strong>${escapeHtml(m.word)}</strong>
+                  <span class="tag-deck">${escapeHtml(m.deckId)}</span>
+                </div>
+                <div class="hit-pitch-row">
+                  ${phonetics(m)}
+                  ${m.pos ? `<span class="tag-subtle">${escapeHtml(m.pos)}</span>` : ''}
+                  <button class="btn-link hit-audio-btn" data-hit="${i}">${ICON_SPEAKER}</button>
+                </div>
+                <div class="hit-meaning">${escapeHtml(m.meaning)}</div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div class="lookup-section">
+          <div class="lookup-sec-label">阅读生词</div>
+          <div class="quick-collect-form">
+            <div class="row-gap-xs">
+              <input id="qc-word" class="input-sm" value="${escapeHtml(defaultWord)}" placeholder="单词原形" />
+              <input id="qc-reading" class="input-sm" value="${escapeHtml(defaultReading)}" placeholder="假名 / IPA" />
+            </div>
+            <input id="qc-meaning" class="input-sm" value="${escapeHtml(defaultMeaning)}" placeholder="中文释义" />
+            <button class="btn btn-primary btn-sm" id="qc-save-btn">收藏到阅读生词</button>
+          </div>
+        </div>
+
+        <div class="lookup-section" ${windowsShell ? 'hidden' : ''}>
+          <div class="lookup-sec-label">macOS 系统词典</div>
+          <div class="sys-dict-box">${st.systemDefinition ? escapeHtml(st.systemDefinition) : '<span class="muted-hint">系统词典无直接词条，可点上方「AI 解释本句」拆解活用。</span>'}</div>
+        </div>
+      </div>
+    `;
+
+    dock.querySelector('#lookup-close-btn')?.addEventListener('click', () => {
+      this.lookupState = null;
+      this.renderLookupDock();
+    });
+    dock.querySelector('#lookup-speak-btn')?.addEventListener('click', () => {
+      if (topMatch) playCardAudio(topMatch);
+      else playCardAudio({ word: st.text, reading: st.text });
+    });
+    dock.querySelectorAll('.hit-audio-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hit = st.localMatches[Number(btn.dataset.hit)];
+        if (hit) playCardAudio(hit);
+      });
+    });
+    dock.querySelector('#lookup-ask-ai-btn')?.addEventListener('click', () => {
+      this.aiDrawer.openForReading({
+        book: this.activeBook,
+        chapterIndex: this.chapterIdx,
+        selectedText: st.text,
+        paragraphText: st.sentence,
+        autoPrompt: `请解释「${st.text}」在这句话（${st.sentence}）中的原形、读音和本句含义；英语请讲词根、搭配与近义辨析。`,
+      });
+    });
+    dock.querySelector('#qc-save-btn')?.addEventListener('click', async () => {
+      const word = dock.querySelector('#qc-word').value.trim();
+      const reading = dock.querySelector('#qc-reading').value.trim();
+      const meaning = dock.querySelector('#qc-meaning').value.trim();
+      if (!word || !meaning) {
+        showToast('请填写单词原形与中文释义', 'warn');
+        return;
+      }
+      try {
+        const chTitle = this.activeBook?.chapters?.[this.chapterIdx]?.title || '';
+        await rpc('saveCard', {
+          card: {
+            deckId: 'inbox',
+            word,
+            reading,
+            furigana: reading && word !== reading ? `${word}[${reading}]` : word,
+            pitch: topMatch?.pitch || '',
+            pos: topMatch?.pos || '',
+            meaning,
+            audioFile: topMatch?.audioFile || '',
+            examples: st.sentence ? [{ type: '源', kanji: st.sentence, furigana: '', meaning: '', audio: '' }] : [],
+            origin: {
+              bookId: this.activeBook?.id || '',
+              bookTitle: this.activeBook?.title || '阅读收藏',
+              chapter: this.chapterIdx,
+              chapterTitle: chTitle,
+              sentence: st.sentence,
+              source: this.activeBook?.title ? `${this.activeBook.title} · ${chTitle}` : '阅读收藏',
+              at: new Date().toISOString(),
+            },
+          },
+        });
+        showToast(`已收藏「${word}」并加入复习队列`, 'success');
+        this.onCardsChanged?.();
+      } catch (err) {
+        showToast(`收藏失败：${err.message || err}`, 'error');
+      }
+    });
+  }
+
+  render() {
+    const book = this.activeBook;
+    const chapters = book?.chapters || [];
+    const currentChapter = chapters[this.chapterIdx] || null;
+
+    this.container.innerHTML = `
+      <div class="reader-layout ${this.shelfCollapsed ? 'shelf-collapsed' : ''}">
+        <aside class="reader-shelf">
+          <div class="shelf-head">
+            <span class="sec-title">书架 (${this.books.length})</span>
+            <div class="row-gap-xs">
+              <button class="btn btn-primary btn-xs" id="btn-import-file" title="导入 EPUB/PDF/DOCX/TXT/MD/图片OCR">＋ 导入</button>
+              <button class="btn btn-ghost btn-xs" id="btn-paste-text" title="直接粘贴文章">粘贴</button>
+              <button class="btn btn-ghost btn-xs" id="btn-ocr-clip" title="剪贴板截图 OCR">OCR</button>
+            </div>
+          </div>
+          <div class="shelf-sub-actions">
+            <button class="btn-link" id="btn-import-folder">导入 Markdown 目录 (Obsidian)</button>
+          </div>
+          <div class="shelf-list">
+            ${this.books.map((b) => `
+              <div class="shelf-item ${book?.id === b.id ? 'active' : ''}" data-book-id="${escapeHtml(b.id)}">
+                <div class="shelf-item-title">${escapeHtml(b.title)}</div>
+                <div class="shelf-item-meta">
+                  <span>${escapeHtml((b.format || 'txt').toUpperCase())} · ${b.chapterCount ?? b.chapters?.length ?? 1} 节</span>
+                  ${b.id && !String(b.id).startsWith('seed-') ? `<button class="shelf-del-btn" data-del-book="${escapeHtml(b.id)}" title="移除书籍">✕</button>` : ''}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </aside>
+
+        <section class="reader-main">
+          <div class="action-group reader-controls" data-toolbar="modes">
+            <button id="btn-toggle-shelf" aria-expanded="${!this.shelfCollapsed}" title="显示或收起书架">${icon('reader')} 书架</button>
+            ${chapters.length ? `
+              <button id="btn-prev-ch" title="上一章 [" ${this.chapterIdx <= 0 ? 'disabled' : ''}>‹</button>
+              <select id="reader-ch-select" aria-label="当前章节">
+                ${chapters.map((ch, idx) => `<option value="${idx}" ${idx === this.chapterIdx ? 'selected' : ''}>${escapeHtml(ch.title || `第 ${idx + 1} 节`)}</option>`).join('')}
+              </select>
+              <button id="btn-next-ch" title="下一章 ]" ${this.chapterIdx >= chapters.length - 1 ? 'disabled' : ''}>›</button>` : ''}
+          </div>
+          <div class="action-group" data-toolbar="actions">
+            <button id="btn-font-dec" title="缩小字号">A−</button><button id="btn-font-inc" title="放大字号">A+</button>
+            <button id="btn-font-style">${this.useSerif ? '明朝体' : '黑体'}</button>
+            <button id="btn-reader-ai" title="AI 伴读">${icon('tutor')}</button>
+          </div>
+          <div class="reader-paper ${this.useSerif ? 'jp-serif' : 'jp-sans'}" id="reader-paper" style="--reader-fs:${this.fontSize}px">
+            ${!currentChapter ? `
+              <div class="empty-inline">从左侧选择读物，或导入 EPUB / PDF / TXT / 截图开始沉浸阅读。</div>
+            ` : `
+              <h2 class="chapter-heading">${escapeHtml(currentChapter.title || '')}</h2>
+              <div class="chapter-paragraphs">
+                ${(currentChapter.paragraphs || []).map((p, pIdx) => `
+                  <p class="reader-para" data-pidx="${pIdx}">${escapeHtml(p)}</p>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </section>
+
+        <aside class="reader-lookup-col" id="reader-lookup-dock"></aside>
+      </div>
+
+      ${this.pasteModalOpen ? `
+        <div class="modal-backdrop" id="paste-text-modal">
+          <div class="modal-card">
+            <div class="modal-header">
+              <h3>粘贴文本新建读物</h3>
+              <button class="btn btn-ghost btn-xs" id="paste-close-btn">✕</button>
+            </div>
+            <div class="modal-body col-gap-sm">
+              <input id="paste-title-input" class="input-sm" placeholder="标题（如：NHK 新闻 / 歌词 / 小说节选）" />
+              <textarea id="paste-body-input" rows="9" placeholder="粘贴日文正文（支持用 # 标题自动分章节）…"></textarea>
+            </div>
+            <div class="modal-footer">
+              <span></span>
+              <div class="row-gap-sm">
+                <button class="btn btn-ghost" id="paste-cancel-btn">取消</button>
+                <button class="btn btn-primary" id="paste-save-btn">创建并打开</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+    `;
+
+    this.renderLookupDock();
+    this.bindEvents();
+    publishToolbar(this.container);
+  }
+
+  bindEvents() {
+    this.container.querySelector('#btn-import-file')?.addEventListener('click', () => this.handleImportFiles(false));
+    this.container.querySelector('#btn-import-folder')?.addEventListener('click', () => this.handleImportFiles(true));
+    this.container.querySelector('#btn-ocr-clip')?.addEventListener('click', () => this.handlePasteOcr());
+    this.container.querySelector('#btn-paste-text')?.addEventListener('click', () => {
+      this.pasteModalOpen = true;
+      this.render();
+      setTimeout(() => this.container.querySelector('#paste-title-input')?.focus(), 20);
+    });
+    this.container.querySelector('#btn-toggle-shelf')?.addEventListener('click', () => {
+      this.shelfCollapsed = !this.shelfCollapsed;
+      this.render();
+    });
+    this.container.querySelector('#btn-font-dec')?.addEventListener('click', () => {
+      this.fontSize = Math.max(14, this.fontSize - 2);
+      const paperEl = this.container.querySelector('#reader-paper');
+      if (paperEl) paperEl.style.setProperty('--reader-fs', `${this.fontSize}px`);
+    });
+    this.container.querySelector('#btn-font-inc')?.addEventListener('click', () => {
+      this.fontSize = Math.min(26, this.fontSize + 2);
+      const paperEl = this.container.querySelector('#reader-paper');
+      if (paperEl) paperEl.style.setProperty('--reader-fs', `${this.fontSize}px`);
+    });
+    this.container.querySelector('#btn-font-style')?.addEventListener('click', () => {
+      this.useSerif = !this.useSerif;
+      this.render();
+    });
+    this.container.querySelector('#btn-prev-ch')?.addEventListener('click', () => this.setChapter(this.chapterIdx - 1));
+    this.container.querySelector('#btn-next-ch')?.addEventListener('click', () => this.setChapter(this.chapterIdx + 1));
+    this.container.querySelector('#reader-ch-select')?.addEventListener('change', (e) => this.setChapter(Number(e.target.value)));
+
+    this.container.querySelector('#btn-reader-ai')?.addEventListener('click', () => {
+      const ch = this.activeBook?.chapters?.[this.chapterIdx];
+      const paraText = (ch?.paragraphs || []).slice(0, 12).join('\n');
+      this.aiDrawer.openForReading({
+        book: this.activeBook,
+        chapterIndex: this.chapterIdx,
+        selectedText: '',
+        paragraphText: paraText,
+      });
+    });
+
+    this.container.querySelectorAll('.shelf-item[data-book-id]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('.shelf-del-btn')) return;
+        this.openBook(el.dataset.bookId);
+      });
+    });
+    this.container.querySelectorAll('.shelf-del-btn[data-del-book]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.delBook;
+        try {
+          await rpc('deleteBook', { bookId: id });
+          if (this.activeBook?.id === id) this.activeBook = null;
+          await this.loadBooks();
+          showToast('已从书架移除（已收藏单词保留）', 'info');
+        } catch (err) {
+          showToast(`删除失败：${err.message || err}`, 'error');
+        }
+      });
+    });
+
+    const paper = this.container.querySelector('#reader-paper');
+    if (paper && this.readingScroll > 0) {
+      paper.scrollTop = this.readingScroll;
+    }
+    let scrollSaveTimer = null;
+    paper?.addEventListener('scroll', () => {
+      this.readingScroll = paper.scrollTop;
+      clearTimeout(scrollSaveTimer);
+      scrollSaveTimer = setTimeout(() => {
+        if (this.activeBook?.id) {
+          rpc('saveBookProgress', {
+            bookId: this.activeBook.id,
+            chapter: this.chapterIdx,
+            scroll: Math.round(this.readingScroll),
+          }).catch(() => {});
+        }
+      }, 250);
+    });
+    paper?.addEventListener('mouseup', () => {
+      const sel = window.getSelection();
+      const text = sel?.toString()?.trim() || '';
+      if (!text || text.length > 80) return;
+      const anchorPara = sel?.anchorNode?.parentElement?.closest?.('.reader-para');
+      const sentenceContext = anchorPara?.textContent?.trim() || text;
+      this.lookupSelection(text, sentenceContext);
+    });
+
+    if (this.pasteModalOpen) {
+      const closePaste = () => {
+        this.pasteModalOpen = false;
+        this.render();
+      };
+      this.container.querySelector('#paste-close-btn')?.addEventListener('click', closePaste);
+      this.container.querySelector('#paste-cancel-btn')?.addEventListener('click', closePaste);
+      this.container.querySelector('#paste-save-btn')?.addEventListener('click', async () => {
+        const title = this.container.querySelector('#paste-title-input').value.trim() || '未命名日文笔记';
+        const text = this.container.querySelector('#paste-body-input').value.trim();
+        if (!text) {
+          showToast('请先粘贴日文正文', 'warn');
+          return;
+        }
+        try {
+          const res = await rpc('importText', { title, text });
+          this.pasteModalOpen = false;
+          const book = res?.book || res;
+          await this.loadBooks(book?.id);
+          showToast('已创建阅读材料', 'success');
+        } catch (err) {
+          showToast(`创建失败：${err.message || err}`, 'error');
+        }
+      });
+    }
+  }
+}

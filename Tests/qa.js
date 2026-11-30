@@ -1,0 +1,435 @@
+// Automated End-to-End WKWebView Verification Suite (invoked ONLY under --qa <dir>).
+(async function runKotobaQA() {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const callNative = (method, args = {}) => window.webkit.messageHandlers.native.postMessage({ method, args });
+
+  const $ = (selector) => document.querySelector(selector);
+  const rect = (element) => element?.getBoundingClientRect();
+  const key = (key, options = {}, target = window) => target.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }),
+  );
+  const captures = {};
+  const snapshot = async (name) => {
+    await document.fonts.ready;
+    // Wait for transient toast messages and entry transitions, excluding looping audio indicators.
+    for (let i = 0; i < 100 && $('#kotoba-toast.show'); i += 1) await sleep(50);
+    const transitions = document.getAnimations().filter(animation =>
+      animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime),
+    );
+    await Promise.allSettled(transitions.map(animation => animation.finished));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const result = await callNative('qaSnapshot', { name });
+    captures[name] = result.capture;
+    assert("full_window_" + name, result.capture === "window", result.capture);
+  };
+  const checks = [];
+  const assert = (name, cond, detail = '') => {
+    checks.push({ name, ok: Boolean(cond), detail });
+  };
+  const eventually = async (name, predicate) => {
+    for (let i = 0; i < 60; i += 1) {
+      if (predicate()) return assert(name, true);
+      await sleep(50);
+    }
+    assert(name, false, 'Timed out waiting for the interface');
+  };
+  const buttonFor = (label) => [...document.querySelectorAll('button')].find((el) =>
+    rect(el).width > 0 && label.test([el.title, el.getAttribute('aria-label'), el.textContent].join(' ')),
+  );
+  const controlled = (button) => document.getElementById(button?.getAttribute('aria-controls'));
+  const closestColumn = (el, width) => {
+    for (let node = el; node && node !== document.body; node = node.parentElement) {
+      if (Math.abs(rect(node).width - width) <= 1 && rect(node).height > innerHeight * 0.8) return node;
+    }
+    return null;
+  };
+
+  try {
+    for (let i = 0; i < 60 && !window.__kotobaApp; i += 1) await sleep(100);
+    const app = window.__kotobaApp;
+    assert('app_bootstrapped', Boolean(app), 'KotobaApp attached');
+
+    await eventually('onboarding_shown', () => !!$('#kotoba-setup[open]'));
+    assert('byok_key_masked_input_and_presets', $('#kotoba-setup input[name=chatKey]').type === 'password' && $('#kotoba-setup select[name=preset]').options.length === 6);
+    await snapshot('onboarding-ai.png');
+    $('#setup-next').click();
+    assert('free_voice_default_and_jp_en_previews', $('#setup-speech input[value=system]').checked && !!$('#setup-preview-en') && !!$('#setup-preview'));
+    $('#setup-speech input[value=ai]').click();
+    assert('three_ai_speech_backends', !$('#setup-remote').hidden && $('#setup-remote select').options.length === 3);
+    await snapshot('onboarding-speech.png');
+    $('#setup-skip').click();
+    await eventually('skip_onboarding', () => !$('#kotoba-setup[open]'));
+
+    await callNative('qaSeed', {
+      cards: [
+        {
+          id: 'qa-1',
+          deckId: 'qa-ja',
+          word: '近づく',
+          reading: 'ちかづく',
+          furigana: '近[ちか]づく',
+          pitch: '③',
+          pos: '自動1',
+          meaning: '靠近；临近；亲近',
+          variants: '近付く',
+          freqOrder: 1,
+          examples: [
+            { type: '', kanji: '目的地に近づいた', furigana: '目的地[もくてきち]に <b>近[ちか]づい</b>た', meaning: '接近目的地了', audio: '' },
+            { type: '', kanji: '夏休みが近づく', furigana: '夏休[なつやす]みが <b>近[ちか]づく</b>', meaning: '暑假快到了', audio: '' },
+            { type: '関', kanji: '近づける', furigana: '近[ちか]づける', meaning: '［他動］让……靠近', audio: '' },
+            { type: '変', label: 'て形', kanji: '近づいて', reading: 'ちかづいて', meaning: 'て形（ちかづいて）', alt: '', audio: '' },
+            { type: '変', label: 'ない形', kanji: '近づかない', reading: 'ちかづかない', meaning: 'ない形（ちかづかない）', alt: '', audio: '' },
+            { type: '変', label: '可能形', kanji: '近づける', reading: 'ちかづける', meaning: '可能形（ちかづける）', alt: '', audio: '' },
+          ],
+        },
+        {
+          id: 'qa-2',
+          deckId: 'qa-ja',
+          word: '手掛かり',
+          reading: 'てがかり',
+          furigana: '手掛[てが]かり',
+          pitch: '②',
+          pos: '名',
+          meaning: '线索，头绪',
+          freqOrder: 2,
+          examples: [
+            { type: '', kanji: '事件の手掛かりをつかむ', furigana: '事件[じけん]の <b>手掛[てが]かり</b>をつかむ', meaning: '抓住案件的线索', audio: '' },
+          ],
+        },
+      ],
+    });
+
+    await callNative('saveSettings', { settings: {
+      theme: 'dark', activeDeckId: 'qa-ja', reviewMode: 'meaning', autoPlayWord: 'false',
+    } });
+    for (const cardId of ['qa-1', 'qa-2']) await callNative('updateCardMeta', { cardId, resetFsrs: true });
+    await app.bootstrapData();
+    await sleep(140);
+
+    // Measure the visible split and use its controls, including when the sidebar is gone.
+    const guide = $('#onboarding-strip');
+    const sidebarToggle = buttonFor(/侧[边栏]|側[邊欄]|⌘\\/);
+    const sidebar = controlled(sidebarToggle) || closestColumn($('[data-tab="study"]'), 228);
+    const queueToggle = buttonFor(/队列|⌘\./);
+    const queue = controlled(queueToggle) || closestColumn(
+      [...document.querySelectorAll('h2, h3, header, span, strong')].find(el => el.textContent.startsWith('今日队列')), 256,
+    );
+    const card = $('.flashcard');
+    assert('onboarding_overlay_removed', !guide || !rect(guide).width || sidebar?.contains(guide));
+    assert('study_queue_loaded', app.views.study.queue.length === 2);
+    assert('front_word_visible', $('.word-hero')?.textContent.includes('近づく'));
+    const sr = rect(sidebar), qr = rect(queue), cr = rect(card);
+    assert('three_visible_columns', sr && qr && cr && Math.abs(sr.width - 228) <= 1 &&
+      Math.abs(qr.width - 256) <= 1 && sr.right <= qr.left + 1 && qr.right <= cr.left + 1);
+    assert('inset_glass_sidebar', sidebar && sr.left >= 7 && sr.top >= 7 &&
+      parseFloat(getComputedStyle(sidebar).borderTopLeftRadius) >= 15);
+    assert('front_is_editorial_canvas', card && cr.top < innerHeight * 0.28 &&
+      getComputedStyle(card).boxShadow === 'none');
+    await snapshot('study-front.png');
+
+    if (sidebarToggle && sidebar) {
+      sidebarToggle.click();
+      await eventually('sidebar_collapses', () => rect(sidebar).width <= 1);
+      const expand = buttonFor(/侧[边栏]|側[邊欄]|⌘\\/);
+      const er = rect(expand);
+      assert('expand_control_reachable', er && er.left >= 76 && er.width > 0 &&
+        expand.contains(document.elementFromPoint(er.x + er.width / 2, er.y + er.height / 2)));
+      if (rect(sidebar).width <= 1) await snapshot('study-collapsed.png');
+      key('\\', { metaKey: true });
+      await eventually('sidebar_shortcut_restores_width', () => Math.abs(rect(sidebar).width - 228) <= 1);
+    } else {
+      assert('sidebar_toggle_available', false);
+    }
+    if (queue && queueToggle) {
+      key('.', { metaKey: true });
+      await eventually('queue_shortcut_collapses', () => rect(queue).width <= 1);
+      queueToggle.click();
+      await eventually('queue_button_restores_width', () => Math.abs(rect(queue).width - 256) <= 1);
+      for (const mode of ['listening', 'cloze', 'meaning']) {
+        const control = document.querySelector(`[data-mode="${mode}"]`);
+        control?.click();
+        await eventually(`study_mode_${mode}`, () => app.views.study.mode === mode);
+        if (mode !== 'meaning') {
+          const visibleQueue = controlled(buttonFor(/队列|⌘\./)) || queue;
+          assert(`${mode}_queue_hides_answers`, visibleQueue.innerText.includes('拍') &&
+            !/近づく|手掛かり|ちかづく|てがかり/.test(visibleQueue.innerText));
+        }
+      }
+    } else {
+      assert('queue_toggle_available', false);
+    }
+
+    // 2. Space Reveal + Pitch Contour + Ruby Furigana
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    await sleep(140);
+    assert('card_revealed_by_space', app.views.study.revealed === true);
+    assert('pitch_diagram_rendered', Boolean(document.querySelector('.mora-track')) && Boolean(document.querySelector('.mora-drop')));
+    assert('ruby_furigana_rendered', Boolean(document.querySelector('ruby rt')));
+    await snapshot('study-back.png');
+
+    // 3. FSRS Rating (Good = 3) & Undo (Z)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', bubbles: true }));
+    await sleep(150);
+    assert('next_card_advanced', app.views.study.currentCard?.id === 'qa-2');
+    assert('rated_card_in_completed_queue', queue.innerText.includes('今日已完成') && queue.innerText.includes('近づく'));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true }));
+    await sleep(150);
+    assert('undo_restored_card', app.views.study.currentCard?.id === 'qa-1');
+
+    assert('undo_removes_completed_row', !queue.innerText.includes('今日已完成'));
+
+    // 4. Japanese IME dictation (⌘2)
+    await app.switchTab('dictation');
+    await sleep(150);
+    const blindQueue = () => queue.innerText.includes('拍') && !/近づく|手掛かり|ちかづく|てがかり/.test(queue.innerText);
+    assert('word_dictation_queue_is_blind', blindQueue());
+    const dictInput = document.getElementById('dict-input');
+    assert('dictation_ime_input_mounted', Boolean(dictInput));
+    assert('mora_rhythm_dots_rendered', document.querySelectorAll('.mora-dot').length === 4, 'ち・か・づ・く = 4 morae');
+
+    // Advance 1 hint level so snapshot shows progressive hint cleanly
+    key('h', { metaKey: true });
+    await sleep(100);
+    key('h', { metaKey: true });
+    assert('progressive_hint_rendered', Boolean(document.querySelector('.hint-meaning')));
+    await snapshot('dictation-listen.png');
+
+    // Verify Japanese IME composition Enter protection
+    const dictInput2 = document.getElementById('dict-input');
+    dictInput2.value = 'ちかづく';
+    window.dispatchEvent(new CompositionEvent('compositionstart'));
+    dictInput2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+    window.dispatchEvent(new CompositionEvent('compositionend'));
+    await sleep(90);
+    assert('ime_enter_protected', app.views.dictation.checked === null);
+
+    // Submit kana-only reading -> should get 'kana_only' tier and show retype box!
+    await app.views.dictation.submitAnswer();
+    await sleep(120);
+    assert('kana_only_tier_graded', app.views.dictation.checked?.status === 'kana_only');
+    assert('retype_box_visible', Boolean(document.getElementById('dict-retype-input')));
+    await snapshot('dictation-checked.png');
+
+    // Retype full Kanji word '近づく' -> should advance to qa-2!
+    const retype = document.getElementById('dict-retype-input');
+    retype.value = '近づく';
+    app.views.dictation.checkRetype();
+    await sleep(120);
+    assert('retype_advanced_to_next', app.views.dictation.currentCard?.id === 'qa-2');
+
+    // Exact Kanji answer on qa-2 -> 'perfect' tier!
+    const dictInput3 = document.getElementById('dict-input');
+    dictInput3.value = '手掛かり';
+    await app.views.dictation.submitAnswer();
+    await sleep(100);
+    assert('perfect_kanji_graded', app.views.dictation.checked?.status === 'perfect');
+
+    // 4b. Test Final-Exam Conjugation Dictation Mode
+    $('[data-drill="conjugation"]').click();
+    await sleep(120);
+    assert('conj_drill_loaded', app.views.dictation.items.length === 1 && Boolean(app.views.dictation.currentTargetConj));
+    assert('conjugation_queue_is_blind', blindQueue());
+    await snapshot('dictation-conj.png');
+    const targetForm = app.views.dictation.currentTargetConj.kanji;
+    document.getElementById('dict-input').value = targetForm;
+    await app.views.dictation.submitAnswer();
+    await sleep(100);
+    assert('conj_drill_perfect', app.views.dictation.checked?.status === 'perfect');
+
+    // 4c. Test 10-word Mock Quiz mode
+    $('[data-drill="mock"]').click();
+    await sleep(120);
+    assert('mock_quiz_mounted', document.querySelectorAll('.mock-input').length === 2);
+    assert('ungraded_exam_queue_is_blind', blindQueue());
+    await snapshot('mock-quiz.png');
+    const firstAnswer = $('.mock-input');
+    firstAnswer.value = '近づく';
+    firstAnswer.dispatchEvent(new Event('input', { bubbles: true }));
+    key('Enter', { metaKey: true }, firstAnswer);
+    await sleep(100);
+    assert('mock_two_item_score', /^50\s*\/\s*100$/.test($('.mock-score-num')?.textContent.trim()));
+    assert('mock_two_graded_rows', document.querySelectorAll('.mock-res-row').length === 2 &&
+      Boolean($('.mock-st-perfect') && $('.mock-st-miss')));
+    const sheet = $('.mock-quiz-card');
+    assert('mock_results_on_canvas', sheet && rect(sheet).top < innerHeight * 0.28 &&
+      getComputedStyle(sheet).boxShadow === 'none' && rect($('.mock-result-list')).width > rect(sheet).width * 0.72);
+    await snapshot('mock-graded.png');
+
+    // 4d. Test ? Shortcuts Modal
+    document.activeElement?.blur();
+    key('?');
+    await sleep(100);
+    assert('shortcuts_modal_open', !document.getElementById('shortcuts-modal').classList.contains('hidden'));
+    await snapshot('shortcuts.png');
+    key('Escape');
+    assert('shortcuts_esc_closes', !rect($('#shortcuts-modal')).width);
+
+    // 5. Reader & Command Palette smoke check
+    await app.switchTab('reader');
+    await sleep(100);
+    await app.views.reader.lookupSelection('近づく', '駅に近づく。');
+    await sleep(120);
+    assert('reader_local_hit', (app.views.reader.lookupState?.localMatches?.length || 0) >= 1);
+    await snapshot('reader.png');
+    $('#btn-reader-ai').click();
+    await eventually('reader_tutor_opens', () => app.aiDrawer.isOpen);
+    await snapshot('reader-tutor.png');
+    key('Escape');
+
+    await app.switchTab('lexicon');
+    await sleep(140);
+    const lexSearch = $('#lex-search-input');
+    lexSearch.value = '近づく';
+    lexSearch.dispatchEvent(new Event('input', { bubbles: true }));
+    await eventually('lexicon_search_selects_match', () => document.querySelectorAll('.lex-row').length === 1 &&
+      $('.lex-row.active .lex-word')?.textContent === '近づく');
+    assert('lexicon_list_and_inspector', $('#lex-inspector')?.innerText.includes('靠近') && !!$('#lex-edit-btn'));
+    assert('lexicon_preserves_search_input', lexSearch === $('#lex-search-input') && !rect(queue).width);
+    await snapshot('lexicon.png');
+    $('#lex-edit-btn').click();
+    assert('lexicon_editor_opens_selected_word', $('#ed-word')?.value === '近づく');
+    $('#lex-cancel-edit').click();
+
+    await callNative('qaStudyHistory');
+    await app.refreshSummary();
+    await app.switchTab('analytics');
+    await sleep(140);
+    assert('analytics_heatmap_20_weeks', document.querySelectorAll('.heatmap-grid .hm-cell').length === 140 &&
+      !!$('.heatmap-legend'));
+    assert('analytics_forecast_14_days', app.views.analytics.data?.forecast.length === 14);
+    assert('analytics_settings_and_deck_mastery', !!$('.apple-switch input') && !!$('.deck-prog-row'));
+    await snapshot('analytics.png');
+
+    // Capture Apple Porcelain Light theme snapshot on Study Back!
+    await app.switchTab('study');
+    app.views.study.reveal();
+    key('l', { metaKey: true, shiftKey: true });
+    await eventually('study_light_appearance', () => document.documentElement.dataset.theme === 'paper');
+    await sleep(1200);
+    await snapshot('study-light.png');
+    await app.toggleTheme();
+    await sleep(80);
+
+    key('k', { metaKey: true });
+    assert('palette_opens_with_keyboard', app.palette.isOpen);
+    $('#palette-input').value = '手掛';
+    $('#palette-input').dispatchEvent(new Event('input', { bubbles: true }));
+    await sleep(160);
+    assert('palette_found_card', app.palette.items.some((it) => it.type === 'card' && it.card.word === '手掛かり'));
+    await snapshot('palette.png');
+    app.palette.close();
+
+    // A separate fixture deck exercises a full exam without changing the two-item screenshot.
+    const fullExam = [
+      ['雨', 'あめ'], ['窓', 'まど'], ['春', 'はる'], ['空', 'そら'], ['風', 'かぜ'],
+      ['本', 'ほん'], ['紙', 'かみ'], ['山', 'やま'], ['花', 'はな'], ['森', 'もり'],
+    ].map(([word, reading], i) => ({ id: `qa-full-${i}`, deckId: 'qa-ten', word, reading, freqOrder: i + 1 }));
+    await callNative('qaSeed', { cards: fullExam });
+    await callNative('saveSettings', { settings: { activeDeckId: 'qa-ten' } });
+    await app.bootstrapData();
+    await app.switchTab('dictation');
+    $('[data-drill="mock"]').click();
+    const answers = [...document.querySelectorAll('.mock-input')];
+    assert('mock_full_ten_items', answers.length === 10);
+    for (const [index, input] of answers.entries()) {
+      input.value = app.views.dictation.mockItems[index].word;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    $('#mock-grade-btn').click();
+    assert('mock_full_score', $('.mock-score-num')?.textContent.trim().match(/^100\s*\/\s*100$/) &&
+      document.querySelectorAll('.mock-st-perfect').length === 10);
+    await snapshot('mock-graded-ten.png');
+    await callNative('qaSeed');
+    await app.refreshSummary();
+    await app.switchTab('study');
+    await app.selectDeck('qa-en');
+    const english = app.views.study.currentCard;
+    assert('english_front', english.lang === 'en' && $('.flashcard .word-hero').textContent === 'ephemeral');
+    app.views.study.reveal();
+    assert('english_ipa', $('.flashcard .ipa')?.innerText === english.reading);
+    assert('english_derivations', $('.flashcard .conj-head')?.innerText.includes('词形与派生') && $('.flashcard .conj-grid')?.innerText.includes('ephemerality'));
+    assert('english_example_highlight', $('.flashcard mark')?.textContent === english.word);
+    assert('english_has_no_japanese_phonetics', !$('.flashcard .mora-track, .flashcard .mora-count, .flashcard ruby') &&
+      !$('.flashcard .back-phonetics').innerText.includes('拍'));
+    await snapshot('english-study.png');
+    await app.switchTab('dictation');
+    $('[data-drill="word"]').click();
+    assert('english_blind_queue_letters_and_phrase', $('#queue-list').innerText.includes('9 字母') &&
+      $('#queue-list').innerText.includes('2 词 · 8 字母') && !/ephemeral|take part|拍/.test($('#queue-list').innerText));
+    key('h',{metaKey:true});
+    assert('english_skeleton_hint', $('.hint-skeleton')?.innerText.includes('e _') && $('.hint-skeleton').innerText.endsWith('l'));
+    await snapshot('english-dictation.png');
+    $('#dict-input').value = ' EpHeMeRaL ';
+    await app.views.dictation.submitAnswer();
+    assert('english_case_grading', app.views.dictation.checked.status === 'perfect');
+    $('[data-drill="conjugation"]').click();
+    const dict = app.views.dictation;
+    while (dict.currentCard && dict.currentCard.word !== 'begin' && dict.index < dict.items.length - 1) dict.nextCard();
+    dict.conjIndex = dict.getCardConjugations(dict.currentCard).findIndex(f => f.label === '过去分词');
+    dict.render();
+    assert('english_participle_prompt', $('.conj-target-label')?.innerText.includes('过去分词') && $('.conj-base-word')?.innerText === 'begin');
+    $('#dict-input').value='BEGUN';
+    await dict.submitAnswer();
+    assert('english_irregular_form_graded', dict.checked.status === 'perfect');
+    $('[data-drill="mock"]').click();
+    for (const [i,input] of [...document.querySelectorAll('.mock-input')].entries()) {
+      const word = dict.mockItems[i].word;
+      input.value=word === 'color' ? 'Colour' : word.toUpperCase();
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    $('#mock-grade-btn').click();
+    assert('english_mock_variant_and_score', dict.mockResults.length === 10 && dict.mockResults.some(r=>r.typed === 'Colour' && r.status === 'perfect') && dict.mockResults.every(r=>r.status==='perfect'));
+    assert('english_phrase_normalization',dict.evaluateInput('  TAKE   part ',{word:'take part',lang:'en'}).status === 'perfect');
+    await snapshot('english-mock.png');
+
+    $('#open-importer').click();
+    $('#import-lang').value='en'; $('#import-lang').dispatchEvent(new Event('change'));
+    $('#material').value='ephemeral, begin, color, observe'; $('#material').dispatchEvent(new Event('input'));
+    $('#extract').click();
+    await eventually('ai_import_preview_rows',()=>$('#import-preview tbody')?.rows.length === 4);
+    $('#deck-name').value='English field notes'; $('#deck-name').dispatchEvent(new Event('input'));
+    const edit=$('#import-preview input[data-field=meaning]');
+    edit.value='转瞬即逝的'; edit.dispatchEvent(new Event('input',{bubbles:true}));
+    $('#import-preview tbody tr:last-child input[type=checkbox]').click();
+    assert('ai_preview_edit_and_selection',$('#commit-import').textContent.includes('3'));
+    await snapshot('import-preview.png');
+    $('#commit-import').click();
+    await eventually('ai_preview_confirmed',()=>!!$('#start-study'));
+    $('#start-study').click();
+    await eventually('ai_import_deck_in_sidebar',()=>app.views.study.currentCard?.meaning === '转瞬即逝的' || (app.state.decks.some(d=>d.title==='English field notes' && d.total===3) && !$('#import-center[open]')));
+    const imported=app.state.decks.find(d=>d.title==='English field notes');
+    const search=await callNative('searchCards',{deckId:imported.id,query:'转瞬即逝的'});
+    assert('ai_edited_row_persisted',search.total === 1 && imported.total === 3);
+
+    // Submit an actual synthetic page through native Vision and ImageIO.
+    const canvas=document.createElement('canvas');
+    canvas.width=1080; canvas.height=260;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='white';ctx.fillRect(0,0,1080,260);ctx.fillStyle='black';ctx.font='52px Georgia';
+    ctx.fillText('begin   observe   ephemeral',40,120);
+    const bytes=canvas.toDataURL('image/png').split(',')[1];
+    const material={name:'page.png',bytes};
+    const ocr=(await callNative('readDeckFile',{...material,vision:false})).files[0];
+    assert('offline_photo_ocr_recognizes_source',ocr.pages.join(' ').toLowerCase().includes('ephemeral'));
+    const photo=(await callNative('readDeckFile',{...material,vision:true})).files[0];
+    assert('multimodal_photo_compressed',photo.image.startsWith('data:image/jpeg;base64,'));
+    const imageCards=await callNative('extractBatch',{id:'qa-photo',text:'',images:[photo.image],lang:'en'});
+    assert('multimodal_photo_to_canonical_ipa',imageCards.cards.some(c=>c.lang==='en' && c.reading.includes('/') && c.furigana===''));
+
+    $('#open-importer').click();
+    $('#tab-file').click();
+    const transfer=new DataTransfer();
+    transfer.items.add(new File(['meaning,word,reading\r\n开始,begin,/bɪˈɡɪn/\r\n参加,take part,/teɪk pɑːrt/'],'Mapped.csv',{type:'text/csv'}));
+    $('.deck-content').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+    await eventually('csv_drop_column_preview',()=>!!$('#map-preview'));
+    assert('csv_header_fields_mapped', $('[data-col="0"]').value === 'meaning' && $('[data-col="1"]').value === 'word');
+    $('#map-preview').click();
+    await eventually('csv_mapped_words_ready',()=>$('#import-preview tbody')?.rows.length===2 && $('#import-preview [data-field=word]').value === 'begin');
+    $('#import-center').close();
+
+    await callNative('saveSettings', { settings: { activeDeckId: 'qa-ja' } });
+    await callNative('qaReport', { ok: checks.every(check => check.ok), failed:checks.filter(check=>!check.ok).length, checks, captures });
+  } catch (err) {
+    await callNative('qaReport', { ok: false, error: String(err?.stack || err), checks, captures });
+  }
+})();

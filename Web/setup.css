@@ -1,0 +1,47 @@
+#kotoba-setup {
+  width: min(530px, 92vw);
+  max-height: min(86vh, 760px);
+  padding: 0;
+  margin: auto;
+  border: .5px solid var(--glass-rim);
+  border-radius: 23px;
+  background: var(--sheet);
+  color: var(--fg-primary);
+  box-shadow: var(--rim-top), var(--shadow-modal);
+  -webkit-backdrop-filter: blur(32px) saturate(1.3);
+  backdrop-filter: blur(32px) saturate(1.3);
+}
+#kotoba-setup[open], #kotoba-setup form { display: flex; flex-direction: column; overflow: hidden; }
+#kotoba-setup::backdrop { background: rgba(15, 15, 17, .36); }
+#kotoba-setup [hidden] { display: none !important; }
+.setup-head, .setup-foot { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+.setup-head { padding: 20px 24px 16px; border-bottom: .5px solid var(--hairline); }
+#setup-step { font-size: 11px; color: var(--fg-muted); margin: 0 0 4px; }
+#setup-title { font-size: 21px; letter-spacing: -.035em; margin: 0; }
+.setup-body { padding: 18px 24px 14px; overflow: auto; min-height: 0; }
+#kotoba-setup section, #setup-remote { display: grid; gap: 13px; }
+#kotoba-setup label { display: grid; gap: 5px; font-size: 12px; font-weight: 550; color: var(--fg-secondary); }
+#kotoba-setup input:not([type=radio],[type=checkbox],[type=range]), #kotoba-setup select, #kotoba-setup textarea {
+  width: 100%; min-width: 0; font: inherit; font-weight: 450; color: var(--fg-primary);
+  background: var(--bg-subtle); border: .5px solid var(--border-strong); border-radius: 8px; padding: 7px 10px;
+}
+#kotoba-setup select option { color: var(--fg-primary); background: var(--bg-card); }
+#kotoba-setup input, #kotoba-setup button, #kotoba-setup select, #kotoba-setup textarea { -webkit-app-region: no-drag; }
+#kotoba-setup textarea { resize: vertical; min-height: 46px; max-height: 120px; }
+#kotoba-setup .setup-clear { display: flex; align-items: center; font-weight: 400; }
+#kotoba-setup .setup-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; border: 0; padding: 0; margin: 0; }
+.setup-options legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#kotoba-setup .setup-options label { display: flex; align-items: center; gap: 9px; border: .5px solid var(--border-strong);
+  border-radius: 12px; padding: 11px; cursor: pointer; }
+.setup-options label:has(:checked) { background: var(--accent-soft); outline: 1px solid var(--accent); }
+.setup-options small { display: block; color: var(--fg-muted); font-weight: 400; margin-top: 3px; }
+.setup-pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 9px; }
+#kotoba-setup .setup-rate { grid-template-columns: 1fr auto; align-items: center; }
+.setup-rate input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+.setup-sample { display: flex; align-items: center; gap: 12px; padding-top: 8px; border-top: .5px solid var(--hairline); }
+.setup-sample p { font-size: 13px; line-height: 1.6; color: var(--fg-secondary); flex: 1; }
+#setup-test { justify-self: start; }
+#setup-feedback { font-size: 12px; color: var(--fg-secondary); margin: 10px 0 0; overflow-wrap: anywhere; }
+#setup-feedback:empty { display: none; }
+.setup-foot { gap: 12px; padding: 12px 24px; border-top: .5px solid var(--hairline); }
+.setup-foot .btn-primary { margin-inline-start: auto; }

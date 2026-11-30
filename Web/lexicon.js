@@ -1,0 +1,511 @@
+import { phonetics, exampleText } from './language.js';
+// ⌘4 Lexicon & Deck Workbench — Millisecond SQLite search, inspector, inline edit & export.
+
+import { icon, publishToolbar } from './chrome.js';
+import { modifierLabel, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { ICON_SPEAKER, ICON_SEARCH, escapeHtml, renderFurigana, renderPitchDiagram } from './japanese.js';
+
+export class LexiconView {
+  constructor({ container, getState, onCardsChanged, aiDrawer }) {
+    this.container = container;
+    this.getState = getState;
+    this.onCardsChanged = onCardsChanged;
+    this.aiDrawer = aiDrawer;
+
+    this.query = '';
+    this.deckFilter = 'all';
+    this.stateFilter = 'all'; // 'all' | 'new' | 'learning' | 'review' | 'mastered' | 'starred'
+    this.cards = [];
+    this.total = 0;
+    this.selectedCard = null;
+    this.editing = false;
+    this.creatingNew = false;
+    this.debounceTimer = null;
+    this.requestId = 0;
+  }
+
+  async loadAndSelect(cardToSelect = null) {
+    if (cardToSelect) {
+      this.selectedCard = cardToSelect;
+      this.query = cardToSelect.word || '';
+      this.deckFilter = 'all';
+      this.stateFilter = 'all';
+      this.creatingNew = false;
+      this.editing = false;
+    }
+    this.ensureShell();
+    const input = this.container.querySelector('#lex-search-input');
+    if (input && input.value !== this.query) input.value = this.query;
+    this.container.querySelector('#lex-search-clear')?.classList.toggle('hidden', !this.query);
+    await this.search();
+  }
+
+  async search() {
+    const requestId = ++this.requestId;
+    try {
+      const res = await rpc('searchCards', {
+        query: this.query,
+        deckId: this.deckFilter === 'all' ? '' : this.deckFilter,
+        stateFilter: this.stateFilter === 'starred' || this.stateFilter === 'all' ? '' : this.stateFilter,
+        starredOnly: this.stateFilter === 'starred',
+        limit: 120,
+        offset: 0,
+      });
+      if (requestId !== this.requestId) return;
+      this.cards = Array.isArray(res?.cards) ? res.cards : [];
+      this.total = res?.total ?? this.cards.length;
+      if (this.selectedCard) {
+        const refreshed = this.cards.find((c) => c.id === this.selectedCard.id);
+        this.selectedCard = refreshed || this.cards[0] || null;
+      } else if (!this.creatingNew) {
+        this.selectedCard = this.cards[0] || null;
+      }
+      this.render();
+    } catch (err) {
+      this.container.innerHTML = `<div class="empty-stage">检索词库失败：${escapeHtml(err.message || err)}</div>`;
+    }
+  }
+
+  handleKeydown(e) {
+    if (isImeComposing(e)) return false;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return false;
+    if (!this.cards.length) return false;
+    const idx = this.cards.findIndex((c) => c.id === this.selectedCard?.id);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = this.cards[Math.min(this.cards.length - 1, idx + 1)] || this.cards[0];
+      this.selectedCard = next;
+      this.editing = false;
+      this.creatingNew = false;
+      this.render();
+      return true;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = this.cards[Math.max(0, idx - 1)] || this.cards[0];
+      this.selectedCard = prev;
+      this.editing = false;
+      this.creatingNew = false;
+      this.render();
+      return true;
+    }
+    if (e.key === ' ' && this.selectedCard) {
+      e.preventDefault();
+      playCardAudio(this.selectedCard);
+      return true;
+    }
+    return false;
+  }
+
+  renderInspector() {
+    if (this.creatingNew || this.editing) {
+      const c = this.creatingNew
+        ? { deckId: 'inbox', word: '', reading: '', furigana: '', pitch: '', pos: '', meaning: '', note: '', examples: [] }
+        : this.selectedCard;
+      const ex0 = c.examples?.find(e => !['変','関'].includes(e.type)) || { kanji: '', meaning: '' };
+      return `
+        <div class="inspector-panel">
+          <div class="row-between">
+            <h3>${this.creatingNew ? '新建自定义词条' : '编辑词条'}</h3>
+            <button class="btn btn-ghost btn-xs" id="lex-cancel-edit">取消</button>
+          </div>
+          <div class="form-stack">
+            <label>语言<select id="ed-lang" class="select-sm"><option value="auto">自动识别</option><option value="ja" ${c.lang === 'ja' ? 'selected' : ''}>日语</option><option value="en" ${c.lang === 'en' ? 'selected' : ''}>英语</option></select></label>
+            <label>所属词书
+              <select id="ed-deck" class="select-sm">
+                ${(this.getState().decks || []).map((d) => `<option value="${escapeHtml(d.id)}" ${d.id === c.deckId ? 'selected' : ''}>${escapeHtml(d.title)}</option>`).join('')}
+              </select>
+            </label>
+            <div class="row-gap-sm">
+              <label class="flex-1">单词原形
+                <input id="ed-word" class="input-sm" value="${escapeHtml(c.word || '')}" placeholder="如：近づく" />
+              </label>
+              <label class="flex-1">读音 / IPA
+                <input id="ed-reading" class="input-sm" value="${escapeHtml(c.reading || '')}" placeholder="如：ちかづく" />
+              </label>
+            </div>
+            <div class="row-gap-sm">
+              <label class="flex-1">振假名格式 (可选)
+                <input id="ed-furigana" class="input-sm" value="${escapeHtml(c.furigana || '')}" placeholder="如：近[ちか]づく" />
+              </label>
+              <label style="width:92px">声调 / 级别
+                <input id="ed-pitch" class="input-sm" value="${escapeHtml(c.pitch || '')}" placeholder="③ / ⓪" />
+              </label>
+              <label style="width:120px">词性
+                <input id="ed-pos" class="input-sm" value="${escapeHtml(c.pos || '')}" placeholder="自動1 / 名" />
+              </label>
+            </div>
+            <label>中文释义
+              <input id="ed-meaning" class="input-sm" value="${escapeHtml(c.meaning || '')}" placeholder="核心中文释义" />
+            </label>
+            <label>代表例句
+              <input id="ed-ex-jp" class="input-sm" value="${escapeHtml(ex0.kanji || '')}" placeholder="例：目的地に近づいた" />
+            </label>
+            <label>例句翻译 (中文)
+              <input id="ed-ex-zh" class="input-sm" value="${escapeHtml(ex0.meaning || '')}" placeholder="例：接近目的地了" />
+            </label>
+            <label>词形变化（每行「标签 = 词形」）<textarea id="ed-forms" rows="3">${escapeHtml((c.examples || []).filter(e => e.type === '変').map(e => (e.label || e.meaning) + ' = ' + e.kanji).join('\n'))}</textarea></label>
+            <label>拼写变体<input id="ed-variants" class="input-sm" value="${escapeHtml(c.variants || '')}"></label>
+            <label>个人助记笔记
+              <textarea id="ed-note" rows="2" placeholder="助记、辨析或语法备注">${escapeHtml(c.note || '')}</textarea>
+            </label>
+            <div class="row-between">
+              ${!this.creatingNew && String(c.id).startsWith('usr-') ? `<button class="btn btn-ghost text-danger btn-sm" id="ed-delete-btn">删除词条</button>` : '<span></span>'}
+              <button class="btn btn-primary btn-sm" id="ed-save-btn">保存更改</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const c = this.selectedCard;
+    if (!c) {
+      return `<div class="empty-inline">选择左侧词条查看完整声调、例句与 FSRS 记忆参数</div>`;
+    }
+    const stateNames = ['未学新词', '学习中', '复习巩固', '重学中'];
+    const exList = Array.isArray(c.examples) ? c.examples : [];
+    const regularExamples = exList.filter((e) => e.type !== '変');
+    const conjugations = exList.filter((e) => e.type === '変');
+
+    return `
+      <div class="inspector-panel">
+        <div class="row-between">
+          <span class="tag-deck">${escapeHtml(this.getState().decks.find(d => d.id === c.deckId)?.title || c.deckId)}</span>
+          <div class="row-gap-xs">
+            <button class="btn btn-ghost btn-xs" id="lex-star-btn">${c.starred ? '★ 已星标' : '☆ 星标'}</button>
+            <button class="btn btn-ghost btn-xs" id="lex-ai-btn">✦ AI 解析</button>
+            <button class="btn btn-secondary btn-xs" id="lex-edit-btn">编辑</button>
+          </div>
+        </div>
+
+        <div class="inspector-hero">
+          <div class="word-hero-back">${c.furigana?.includes('[') ? renderFurigana(c.furigana) : escapeHtml(c.word)}</div>
+          <div class="row-gap-sm wrap-row">
+            ${phonetics(c)}
+            ${c.pos ? `<span class="tag-subtle">${escapeHtml(c.pos)}</span>` : ''}
+            <button class="icon-btn" id="lex-play-word">${ICON_SPEAKER} 朗读</button>
+          </div>
+        </div>
+
+        <div class="meaning-banner">${escapeHtml(c.meaning)}</div>
+
+        ${conjugations.length ? `
+          <div class="conj-section">
+            <div class="conj-head">${c.lang === "en" ? "词形与派生" : "活用变形"}</div>
+            <div class="conj-grid">
+              ${conjugations.map((cf) => `
+                <div class="conj-pill">
+                  <span class="conj-label">${escapeHtml(cf.label || '')}</span>
+                  <strong class="conj-form">${escapeHtml(cf.kanji)}</strong>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${regularExamples.length ? `
+          <div class="examples-list">
+            ${regularExamples.map((ex, i) => `
+              <div class="example-item lex-ex-item" data-idx="${i}">
+                <div class="example-jp">
+                  <span class="ex-play-dot">▶</span>
+                  ${ex.type ? `<span class="tag-subtle">${escapeHtml(ex.type)}</span>` : ''}
+                  <span>${exampleText(c, ex)}</span>
+                </div>
+                ${ex.meaning ? `<div class="example-zh">${escapeHtml(ex.meaning)}</div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        ${c.note ? `<div class="note-display"><span class="note-label">笔记</span><span>${escapeHtml(c.note)}</span></div>` : ''}
+
+        <div class="fsrs-meta-card">
+          <div class="lookup-sec-label">FSRS-5 记忆状态</div>
+          <div class="fsrs-kv-grid">
+            <div><span>状态</span><strong>${stateNames[c.state] || '未学'}${c.suspended ? ' (已挂起)' : ''}</strong></div>
+            <div><span>稳定性 S</span><strong>${c.stability ? `${Number(c.stability).toFixed(1)}d` : '—'}</strong></div>
+            <div><span>难度 D</span><strong>${c.difficulty ? Number(c.difficulty).toFixed(1) : '—'}</strong></div>
+            <div><span>复习 / 遗忘</span><strong>${c.reps || 0} 次 / ${c.lapses || 0} 次</strong></div>
+          </div>
+          <div class="row-gap-sm" style="margin-top:8px">
+            <button class="btn btn-ghost btn-xs" id="lex-suspend-btn">${c.suspended ? '恢复学习' : '挂起跳过'}</button>
+            <button class="btn btn-ghost btn-xs" id="lex-reset-fsrs">重置为新词</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  ensureShell() {
+    if (this.container.querySelector('.lexicon-layout')) return;
+    this.container.innerHTML = `
+      <div class="lexicon-layout">
+        <div class="lexicon-left"><h2 class="list-heading">词条列表</h2>
+          <div class="lex-toolbar">
+            <div class="apple-search-wrap flex-1">
+              <span class="apple-search-ico">${ICON_SEARCH}</span>
+              <input id="lex-search-input" class="apple-search-input" type="text" value="${escapeHtml(this.query)}" placeholder="搜索词条" autocomplete="off" />
+              <button class="apple-search-clear ${this.query ? '' : 'hidden'}" id="lex-search-clear" title="清空">✕</button>
+            </div>
+            <select id="lex-deck-select" class="select-sm" aria-label="筛选词书"></select>
+          </div>
+          <div class="lex-filter-bar" id="lex-filter-bar"></div>
+          <div class="lex-list" id="lex-list"></div>
+        </div>
+        <aside class="lexicon-right" id="lex-inspector"></aside>
+      </div>
+    `;
+    const searchInput = this.container.querySelector('#lex-search-input');
+    const clearBtn = this.container.querySelector('#lex-search-clear');
+    searchInput?.addEventListener('input', () => {
+      this.query = searchInput.value;
+      clearBtn?.classList.toggle('hidden', !this.query);
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = setTimeout(() => this.search(), 120);
+    });
+    clearBtn?.addEventListener('click', () => {
+      this.query = '';
+      if (searchInput) {
+        searchInput.value = '';
+        searchInput.focus();
+      }
+      clearBtn.classList.add('hidden');
+      this.search();
+    });
+    this.container.querySelector('#lex-deck-select')?.addEventListener('change', (e) => {
+      this.deckFilter = e.target.value;
+      this.search();
+    });
+  }
+
+  newWord() {
+    this.creatingNew = true;
+    this.editing = false;
+    this.render();
+    this.container.querySelector('#ed-word')?.focus();
+  }
+
+  render() {
+    this.ensureShell();
+    const decks = this.getState().decks || [];
+    const states = [
+      { id: 'all', label: '全部状态' },
+      { id: 'new', label: '未学' },
+      { id: 'learning', label: '学习中' },
+      { id: 'review', label: '复习中' },
+      { id: 'mastered', label: '已掌握' },
+      { id: 'starred', label: '★ 星标' },
+    ];
+
+    const deckSelect = this.container.querySelector('#lex-deck-select');
+    if (deckSelect) {
+      const extraScopes = { starred: '重点星标', 'mistakes-today': '今日错词' };
+      const currentScope = extraScopes[this.deckFilter];
+      deckSelect.innerHTML = `
+        <option value="all" ${this.deckFilter === 'all' ? 'selected' : ''}>全部词书</option>
+        ${currentScope ? `<option selected value="${escapeHtml(this.deckFilter)}">${currentScope}</option>` : ''}
+        ${decks.map((d) => `<option value="${escapeHtml(d.id)}" ${this.deckFilter === d.id ? 'selected' : ''}>${escapeHtml(d.title)} (${d.total})</option>`).join('')}
+      `;
+    }
+
+    const filterBar = this.container.querySelector('#lex-filter-bar');
+    if (filterBar) {
+      filterBar.innerHTML = `
+        <div class="mode-seg" data-toolbar="modes">
+          ${states.map((s) => `<button class="seg-btn ${this.stateFilter === s.id ? 'active' : ''}" data-st="${s.id}">${s.label}</button>`).join('')}
+        </div>
+        <div class="action-group" data-toolbar="actions">
+          <button id="lex-new-btn" title="新建词条 ${modifierLabel}N">${icon('add')} 新建</button>
+          <button id="lex-export-tsv">导出 TSV</button>
+        </div>
+      `;
+    }
+
+    const listEl = this.container.querySelector('#lex-list');
+    if (listEl) {
+      listEl.innerHTML = !this.cards.length
+        ? `<div class="empty-inline">没有符合筛选条件的词条</div>`
+        : this.cards.map((c) => {
+          const dotCls = c.state === 0 ? 'dot-easy' : (c.state === 1 || c.state === 3) ? 'dot-hard' : 'dot-good';
+          return `
+          <div class="lex-row ${this.selectedCard?.id === c.id && !this.creatingNew ? 'active' : ''}" data-cid="${escapeHtml(c.id)}">
+            <div class="lex-row-main">
+              <span class="sem-dot ${dotCls}" title="${c.state === 0 ? '未学' : c.state === 2 ? '复习/掌握' : '学习中'}"></span>
+              <span class="lex-word">${escapeHtml(c.word)}</span>
+              <span class="lex-reading">${escapeHtml(c.reading)}</span>
+              ${c.pitch ? `<span class="pitch-mini">${escapeHtml(c.pitch)}</span>` : ''}
+              ${c.starred ? '<span class="star-mark">★</span>' : ''}
+            </div>
+            <div class="lex-row-meaning">${escapeHtml(c.meaning)}</div>
+          </div>
+        `;
+        }).join('');
+    }
+
+    const inspectorEl = this.container.querySelector('#lex-inspector');
+    if (inspectorEl) {
+      inspectorEl.innerHTML = this.renderInspector();
+    }
+
+    this.bindEvents();
+    publishToolbar(this.container);
+  }
+
+  bindEvents() {
+    this.container.querySelector('#lex-new-btn').onclick = () => this.newWord();
+    this.container.querySelectorAll('.seg-btn[data-st]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.stateFilter = b.dataset.st;
+        this.search();
+      });
+    });
+
+    this.container.querySelectorAll('.lex-row[data-cid]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const found = this.cards.find((c) => c.id === row.dataset.cid);
+        if (found) {
+          this.selectedCard = found;
+          this.creatingNew = false;
+          this.editing = false;
+          this.render();
+        }
+      });
+      row.addEventListener('dblclick', () => {
+        const found = this.cards.find((c) => c.id === row.dataset.cid);
+        if (found) playCardAudio(found);
+      });
+    });
+
+    this.container.querySelector('#lex-export-tsv')?.addEventListener('click', async () => {
+      try {
+        const res = await rpc('exportBackup', { format: 'tsv' });
+        if (res?.saved) showToast('TSV 词表已导出', 'success');
+      } catch (err) {
+        showToast(`导出失败：${err.message || err}`, 'error');
+      }
+    });
+
+    // Inspector actions
+    const c = this.selectedCard;
+    this.container.querySelector('#lex-play-word')?.addEventListener('click', () => playCardAudio(c));
+    this.container.querySelector('#lex-ai-btn')?.addEventListener('click', () => this.aiDrawer.openForCard(c));
+    this.container.querySelector('#lex-edit-btn')?.addEventListener('click', () => {
+      this.editing = true;
+      this.render();
+    });
+    this.container.querySelector('#lex-star-btn')?.addEventListener('click', async () => {
+      if (!c) return;
+      c.starred = c.starred ? 0 : 1;
+      await rpc('updateCardMeta', { cardId: c.id, starred: Boolean(c.starred) });
+      this.onCardsChanged?.();
+      this.render();
+    });
+    this.container.querySelector('#lex-suspend-btn')?.addEventListener('click', async () => {
+      if (!c) return;
+      c.suspended = c.suspended ? 0 : 1;
+      await rpc('updateCardMeta', { cardId: c.id, suspended: Boolean(c.suspended) });
+      showToast(c.suspended ? '已挂起该词' : '已恢复学习', 'info');
+      this.onCardsChanged?.();
+      this.render();
+    });
+    this.container.querySelector('#lex-reset-fsrs')?.addEventListener('click', async () => {
+      if (!c) return;
+      await rpc('updateCardMeta', { cardId: c.id, resetFsrs: true });
+      showToast('已重置为新词状态', 'success');
+      this.onCardsChanged?.();
+      await this.search();
+    });
+
+    const regularEx = (c?.examples || []).filter((e) => e.type !== '変');
+    this.container.querySelectorAll('.lex-ex-item[data-idx]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const ex = regularEx[Number(el.dataset.idx)];
+        if (ex) playExampleAudio(ex, { fallbackTts: true });
+      });
+    });
+
+    // Edit/Create form
+    this.container.querySelector('#lex-cancel-edit')?.addEventListener('click', () => {
+      this.editing = false;
+      this.creatingNew = false;
+      this.render();
+    });
+
+    this.container.querySelector('#ed-save-btn')?.addEventListener('click', async () => {
+      const deckId = this.container.querySelector('#ed-deck').value;
+      const word = this.container.querySelector('#ed-word').value.trim();
+      const reading = this.container.querySelector('#ed-reading').value.trim();
+      const furigana = this.container.querySelector('#ed-furigana').value.trim();
+      const pitch = this.container.querySelector('#ed-pitch').value.trim();
+      const pos = this.container.querySelector('#ed-pos').value.trim();
+      const meaning = this.container.querySelector('#ed-meaning').value.trim();
+      const exJp = this.container.querySelector('#ed-ex-jp').value.trim();
+      const exZh = this.container.querySelector('#ed-ex-zh').value.trim();
+      const note = this.container.querySelector('#ed-note').value.trim();
+
+      if (!word || !meaning) {
+        showToast('请填写单词原形与中文释义', 'warn');
+        return;
+      }
+
+      const original = !this.creatingNew ? c?.examples || [] : [];
+      const existingExamples = original.filter(e => e.type !== '変');
+      const i = existingExamples.findIndex(e => e.type !== '関');
+      if (exJp) {
+        const prev = existingExamples[i] || {};
+        const ex = { ...prev, type:prev.type || '', kanji:exJp, meaning:exZh, furigana:prev.kanji === exJp ? prev.furigana || '' : '' };
+        if (i < 0) existingExamples.push(ex); else existingExamples[i] = ex;
+      } else if (i >= 0) existingExamples.splice(i, 1);
+      for (const line of this.container.querySelector('#ed-forms').value.split('\n').filter(s => s.trim())) {
+        const [label, ...rest] = line.split('=');
+        const kanji = rest.join('=').trim();
+        if (!label.trim() || !kanji) return showToast('词形请按「标签 = 词形」填写', 'warn');
+        const old = original.find(e => e.type === '変' && (e.label || e.meaning) === label.trim() && e.kanji === kanji);
+        existingExamples.push(old || { type:'変', label:label.trim(), kanji, meaning:label.trim() });
+      }
+
+      try {
+        const res = await rpc('saveCard', {
+          card: {
+            id: this.creatingNew ? undefined : c.id,
+            deckId,
+            lang:this.container.querySelector("#ed-lang").value,
+            variants:this.container.querySelector("#ed-variants").value,
+            word,
+            reading,
+            furigana: furigana || (reading && word !== reading ? `${word}[${reading}]` : word),
+            pitch,
+            pos,
+            meaning,
+            note,
+            examples: existingExamples,
+          },
+        });
+        this.creatingNew = false;
+        this.editing = false;
+        if (res?.card) this.selectedCard = res.card;
+        showToast('词条已保存', 'success');
+        this.onCardsChanged?.();
+        await this.search();
+      } catch (err) {
+        showToast(`保存失败：${err.message || err}`, 'error');
+      }
+    });
+
+    this.container.querySelector('#ed-delete-btn')?.addEventListener('click', async () => {
+      if (!c) return;
+      try {
+        await rpc('deleteCard', { cardId: c.id });
+        this.selectedCard = null;
+        this.editing = false;
+        showToast('词条已删除', 'info');
+        this.onCardsChanged?.();
+        await this.search();
+      } catch (err) {
+        showToast(`删除失败：${err.message || err}`, 'error');
+      }
+    });
+  }
+}

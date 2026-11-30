@@ -1,0 +1,733 @@
+use crate::{fsrs, *};
+use anyhow::{bail, ensure, Context, Result};
+use chrono::{Duration, Local};
+use rusqlite::{functions::FunctionFlags, params, types::ValueRef, Connection, Params};
+use serde_json::json;
+use unicode_normalization::UnicodeNormalization;
+
+pub fn register(db: &Connection) -> Result<()> {
+    db.create_scalar_function(
+        "nfkc",
+        1,
+        FunctionFlags::SQLITE_UTF8
+            | FunctionFlags::SQLITE_DETERMINISTIC
+            | FunctionFlags::SQLITE_INNOCUOUS,
+        |ctx| {
+            Ok(ctx
+                .get::<Option<String>>(0)?
+                .map(|s| s.nfkc().collect::<String>()))
+        },
+    )?;
+    db.create_collation("unicase", |a, b| {
+        unicase::UniCase::new(a).cmp(&unicase::UniCase::new(b))
+    })?;
+    Ok(())
+}
+pub fn open(path: &std::path::Path) -> Result<Connection> {
+    let db = Connection::open(path)?;
+    register(&db)?;
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+    db.execute_batch(include_str!("schema.sql"))?;
+    for (table, col, def) in [
+        ("decks", "lang", "TEXT NOT NULL DEFAULT 'ja'"),
+        ("cards", "lang", "TEXT NOT NULL DEFAULT 'ja'"),
+        ("cards", "user_edited", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        if !rows(&db, &format!("PRAGMA table_info({table})"), [])?
+            .iter()
+            .any(|r| s(r, "name") == col)
+        {
+            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"))?;
+        }
+    }
+    db.execute_batch(
+        "CREATE INDEX IF NOT EXISTS card_identity ON cards(nfkc(word),nfkc(reading));",
+    )?;
+    Ok(db)
+}
+pub fn rows(db: &Connection, sql: &str, p: impl Params) -> Result<Vec<J>> {
+    let mut stmt = db.prepare(sql)?;
+    let keys: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+    let mut cursor = stmt.query(p)?;
+    let mut out = Vec::new();
+    while let Some(r) = cursor.next()? {
+        let mut obj = json!({});
+        for (i, k) in keys.iter().enumerate() {
+            obj[k] = match r.get_ref(i)? {
+                ValueRef::Integer(v) => json!(v),
+                ValueRef::Real(v) => json!(v),
+                ValueRef::Text(v) => json!(std::str::from_utf8(v)?),
+                ValueRef::Null => J::Null,
+                ValueRef::Blob(_) => bail!("Unexpected binary field"),
+            }
+        }
+        out.push(obj);
+    }
+    Ok(out)
+}
+pub fn one(db: &Connection, sql: &str, p: impl Params) -> Result<J> {
+    rows(db, sql, p)?.into_iter().next().context("找不到记录")
+}
+const PREFS: &[(&str, &str)] = &[
+    ("activeDeckId", "starter-ja"),
+    ("dailyNewLimit", "25"),
+    ("dailyReviewLimit", "200"),
+    ("theme", "dark"),
+    ("autoPlayWord", "true"),
+    ("autoPlaySentence", "false"),
+    ("reviewMode", "meaning"),
+];
+fn prefs(db: &Connection) -> Result<J> {
+    let mut out = json!({});
+    for r in rows(db, "SELECT * FROM settings", [])? {
+        let k = s(&r, "key");
+        if PREFS.iter().any(|x| x.0 == k) {
+            out[k] = r["value"].clone()
+        }
+    }
+    Ok(out)
+}
+pub fn decks(db: &Connection) -> Result<Vec<J>> {
+    rows(db,"SELECT d.id,d.title,d.lang,d.group_name groupName,d.sort_order sortOrder,count(c.id) total,
+    count(*) FILTER(WHERE state=0 AND suspended=0) newCount,count(*) FILTER(WHERE state IN(1,3) AND suspended=0) learningCount,
+    count(*) FILTER(WHERE state=2 AND due_at<unixepoch('now','localtime','start of day','+1 day','utc') AND suspended=0) dueCount,
+    count(*) FILTER(WHERE state=2 AND stability>=21) masteredCount FROM decks d LEFT JOIN cards c ON c.deck_id=d.id GROUP BY d.id ORDER BY d.sort_order",[])
+}
+fn stats(db: &Connection) -> Result<J> {
+    let mut r=one(db,"SELECT count(*) reviewedCount,count(*) FILTER(WHERE json_extract(prev_state_json,'$.state')=0) newLearnedCount,
+        count(DISTINCT card_id) FILTER(WHERE rating<=2) mistakesCount,(SELECT count(*) FROM cards WHERE starred=1) starredCount,
+        coalesce(avg(rating>1),1.0) correctRate,coalesce(sum(duration_ms),0) totalDurationMs FROM revlog WHERE date(reviewed_at,'unixepoch','localtime')=date('now','localtime')",[])?;
+    let dates: std::collections::HashSet<_> = rows(
+        db,
+        "SELECT DISTINCT date(reviewed_at,'unixepoch','localtime') d FROM revlog",
+        [],
+    )?
+    .iter()
+    .map(|v| s(v, "d").to_owned())
+    .collect();
+    let mut day = Local::now().date_naive();
+    if !dates.contains(&day.to_string()) {
+        day -= Duration::days(1)
+    }
+    let mut streak = 0;
+    while dates.contains(&day.to_string()) {
+        streak += 1;
+        day -= Duration::days(1)
+    }
+    r["streakDays"] = json!(streak);
+    r["canUndo"] = json!(int(&r, "reviewedCount") > 0);
+    Ok(r)
+}
+pub fn audio_url(val: &str) -> String {
+    let (kind, name) = val
+        .strip_prefix("cache:")
+        .map(|n| ("cache", n))
+        .unwrap_or(("media", val));
+    if !safe_name(name) {
+        return String::new();
+    }
+    format!("kotoba://{kind}/{}", urlencoding::encode(name))
+}
+const CONTENT: &[(&str, &str)] = &[
+    ("deck_id", "deckId"),
+    ("card_type", "cardType"),
+    ("word", "word"),
+    ("reading", "reading"),
+    ("furigana", "furigana"),
+    ("pitch", "pitch"),
+    ("pos", "pos"),
+    ("meaning", "meaning"),
+    ("variants", "variants"),
+    ("audio_file", "audioFile"),
+    ("note", "note"),
+    ("freq_order", "freqOrder"),
+];
+fn card(r: &J) -> Result<J> {
+    let mut out =
+        json!({"intervals":fsrs::intervals(r,now()),"audioUrl":audio_url(s(r,"audio_file"))});
+    for &(k, v) in CONTENT.iter().chain(
+        [
+            ("id", "id"),
+            ("lang", "lang"),
+            ("state", "state"),
+            ("due_at", "dueAt"),
+            ("stability", "stability"),
+            ("difficulty", "difficulty"),
+            ("reps", "reps"),
+            ("lapses", "lapses"),
+            ("elapsed_days", "elapsedDays"),
+            ("scheduled_days", "scheduledDays"),
+            ("learning_step", "learningStep"),
+            ("last_review_at", "lastReviewAt"),
+            ("created_at", "createdAt"),
+            ("updated_at", "updatedAt"),
+        ]
+        .iter(),
+    ) {
+        out[v] = r[k].clone()
+    }
+    for k in ["starred", "suspended"] {
+        out[k] = json!(int(r, k) != 0)
+    }
+    let mut ex: Vec<J> = serde_json::from_str(s(r, "examples_json"))?;
+    for e in &mut ex {
+        e["audioUrl"] = json!(audio_url(s(e, "audio")));
+        e["lang"] = r["lang"].clone()
+    }
+    out["examples"] = json!(ex);
+    out["origins"] = serde_json::from_str(s(r, "origins_json"))?;
+    Ok(out)
+}
+fn cards(raw: Vec<J>) -> Result<Vec<J>> {
+    raw.iter().map(card).collect()
+}
+fn raw(db: &Connection, id: &str) -> Result<J> {
+    one(db, "SELECT * FROM cards WHERE id=?", [id])
+}
+pub fn merge(db: &Connection, input: &J, origin: &J, scope: Option<&str>) -> Result<J> {
+    let word = s(input, "word").trim();
+    ensure!(!word.is_empty(), "单词不能为空");
+    let reading = s(input, "reading").trim();
+    let id = s(input, "id");
+    let mut old = rows(db, "SELECT * FROM cards WHERE id=?", [id])?.pop();
+    let editing = old.is_some();
+    let lang = language(
+        input["lang"]
+            .as_str()
+            .or_else(|| old.as_ref()?.get("lang")?.as_str())
+            .unwrap_or(""),
+        word,
+    );
+    if old.is_none() && (id.is_empty() || scope.is_none()) {
+        old=rows(db,"SELECT * FROM cards WHERE nfkc(word)=nfkc(?) AND nfkc(reading)=nfkc(?) AND lang=? AND (?4 IS NULL OR deck_id=?4) ORDER BY freq_order,id LIMIT 1",params![word,reading,lang,scope])?.pop()
+    }
+    let fresh = old.is_none();
+    let old = old.unwrap_or(J::Null);
+    let id = if fresh && id.is_empty() {
+        uid("usr")
+    } else {
+        old["id"].as_str().unwrap_or(id).to_owned()
+    };
+    let deck = if fresh || editing {
+        input["deckId"]
+            .as_str()
+            .or(old["deck_id"].as_str())
+            .unwrap_or("inbox")
+    } else {
+        s(&old, "deck_id")
+    };
+    if deck == "inbox" {
+        db.execute("INSERT OR IGNORE INTO decks(id,title,lang,group_name,sort_order) VALUES('inbox','阅读生词',?,'我的词书',50)",[lang])?;
+    }
+    one(db, "SELECT id FROM decks WHERE id=?", [deck])?;
+    if fresh {
+        db.execute(
+            "INSERT INTO cards(id,deck_id,word,lang,created_at) VALUES(?,?,?,?,?)",
+            params![id, deck, word, lang, now()],
+        )?;
+    }
+    for &(col, key) in CONTENT {
+        if let Some(v) = input
+            .get(key)
+            .filter(|_| fresh || editing || (s(&old, col).is_empty() && old[col].is_string()))
+        {
+            if col == "freq_order" {
+                db.execute(
+                    "UPDATE cards SET freq_order=? WHERE id=?",
+                    params![v.as_i64().unwrap_or(999999), id],
+                )?;
+            } else {
+                let value = match key {
+                    "word" => word,
+                    "reading" => reading,
+                    _ => v.as_str().context("无效的词条字段")?,
+                };
+                db.execute(
+                    &format!("UPDATE cards SET {col}=? WHERE id=?"),
+                    params![value, id],
+                )?;
+            }
+        }
+    }
+    let mut origins: Vec<J> = serde_json::from_str(old["origins_json"].as_str().unwrap_or("[]"))?;
+    for o in array(input, "origins")
+        .iter()
+        .chain([&input["origin"], origin])
+    {
+        if o.is_object() && !origins.contains(o) {
+            origins.push(o.clone())
+        }
+    }
+    db.execute("UPDATE cards SET lang=?,origins_json=?,updated_at=?,user_edited=max(user_edited,?) WHERE id=?",params![lang,serde_json::to_string(&origins)?,now(),editing,id])?;
+    if lang == "en" {
+        db.execute("UPDATE cards SET furigana='' WHERE id=?", [&id])?;
+    }
+    if input["examples"].is_array() && (fresh || editing || s(&old, "examples_json") == "[]") {
+        db.execute(
+            "UPDATE cards SET examples_json=? WHERE id=?",
+            params![input["examples"].to_string(), id],
+        )?;
+    }
+    if fresh || editing {
+        for k in ["starred", "suspended"] {
+            if input.get(k).is_some() {
+                db.execute(
+                    &format!("UPDATE cards SET {k}=? WHERE id=?"),
+                    params![flag(input, k), id],
+                )?;
+            }
+        }
+    }
+    card(&raw(db, &id)?)
+}
+
+fn bootstrap(db: &Connection) -> Result<J> {
+    let empty = int(&one(db, "SELECT count(*) n FROM decks", [])?, "n") == 0;
+    if empty
+        && int(
+            &one(
+                db,
+                "SELECT (SELECT count(*) FROM settings)+(SELECT count(*) FROM cards) n",
+                [],
+            )?,
+            "n",
+        ) == 0
+    {
+        let data: J = serde_json::from_str(include_str!("starter.json"))?;
+        for (index, (lang, title)) in [("ja", "日语"), ("en", "英语")].into_iter().enumerate() {
+            let id = format!("starter-{lang}");
+            db.execute(
+                "INSERT INTO decks(id,title,lang,group_name,sort_order) VALUES(?,?,?,'体验词书',?)",
+                params![id, format!("Kotoba {title}体验词书"), lang, index],
+            )?;
+            for (i, v) in array(&data, lang).iter().enumerate() {
+                let t = |n: usize| v[n].as_str().unwrap_or("");
+                let mut ex = vec![
+                    json!({"type":"","kanji":t(6),"meaning":t(7),"furigana":if lang=="ja"{t(6).replace(t(0),t(2))}else{String::new()}}),
+                ];
+                for (label, form) in t(8).split('|').filter_map(|x| x.split_once('=')) {
+                    ex.push(json!({"type":"変","label":label,"kanji":form,"meaning":label}))
+                }
+                merge(
+                    db,
+                    &json!({"deckId":id,"lang":lang,"word":t(0),"reading":t(1),"furigana":t(2),"pitch":t(3),"pos":t(4),"meaning":t(5),"variants":if t(0)=="color"{"colour"}else{""},"examples":ex,"freqOrder":i+1}),
+                    &J::Null,
+                    Some(&id),
+                )?;
+            }
+        }
+        db.execute("INSERT INTO decks(id,title,lang,group_name,sort_order) VALUES('inbox','阅读生词','ja','我的词书',50)",[])?;
+        for b in array(&data, "books") {
+            let title = b[0].as_str().unwrap_or("");
+            save_book(
+                db,
+                &json!({"title":title,"chapters":[chapter(title,b[1].as_str().unwrap_or(""))]}),
+            )?;
+        }
+    }
+    for (key, val) in PREFS {
+        db.execute(
+            "INSERT OR IGNORE INTO settings VALUES(?,?)",
+            params![key, val],
+        )?;
+    }
+    db.execute("UPDATE settings SET value='all' WHERE key='activeDeckId' AND value NOT IN ('all','starred','mistakes-today') AND value NOT IN (SELECT id FROM decks)",[])?;
+    Ok(
+        json!({"wasEmpty":empty,"settings":prefs(db)?,"decks":decks(db)?,"todayStats":stats(db)?,"directory":"%APPDATA%/Kotoba"}),
+    )
+}
+const SCOPE:&str="(?1 IN ('','all') OR (?1='starred' AND c.starred=1) OR (?1='mistakes-today' AND c.id IN (SELECT card_id FROM revlog WHERE rating<=2 AND date(reviewed_at,'unixepoch','localtime')=date('now','localtime'))) OR c.deck_id=?1)";
+fn search(db: &Connection, a: &J) -> Result<J> {
+    let state=match a["stateFilter"].as_str().map(String::from).unwrap_or_else(||a["stateFilter"].to_string()).as_str(){
+        "new"|"0"=>"state=0","learning"=>"state IN(1,3)","1"=>"state=1","review"|"2"=>"state=2","3"|"relearning"=>"state=3","suspended"=>"suspended=1","mastered"=>"state=2 AND stability>=21","due"=>"state>0 AND suspended=0 AND due_at<unixepoch('now','localtime','start of day','+1 day','utc')",_=>"1"};
+    let from=format!("FROM cards c WHERE {SCOPE} AND {state} AND (?2=0 OR starred=1) AND (word LIKE ?3 ESCAPE '\\' OR reading LIKE ?3 ESCAPE '\\' OR meaning LIKE ?3 ESCAPE '\\' OR examples_json LIKE ?3 ESCAPE '\\')");
+    let q = format!(
+        "%{}%",
+        s(a, "query")
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
+    let id = s(a, "deckId");
+    let star = flag(a, "starredOnly");
+    let total = one(
+        db,
+        &format!("SELECT count(*) n {from}"),
+        params![id, star, q],
+    )?;
+    let r = rows(
+        db,
+        &format!("SELECT * {from} ORDER BY freq_order,id LIMIT ?4 OFFSET ?5"),
+        params![
+            id,
+            star,
+            q,
+            a["limit"].as_i64().unwrap_or(50).clamp(1, 1000),
+            int(a, "offset").max(0)
+        ],
+    )?;
+    Ok(json!({"cards":cards(r)?,"total":total["n"]}))
+}
+fn queue(db: &Connection, a: &J) -> Result<J> {
+    let id = s(a, "deckId");
+    let settings = prefs(db)?;
+    let logs=format!("FROM revlog r JOIN cards c ON c.id=r.card_id WHERE {SCOPE} AND date(reviewed_at,'unixepoch','localtime')=date('now','localtime')");
+    let completed=rows(db,&format!("SELECT r.id,r.card_id cardId,c.word,r.rating,r.reviewed_at reviewedAt,json_extract(prev_state_json,'$.state') prev {logs} ORDER BY r.id DESC"),[id])?;
+    let limit = |k: &str, state: i64, extra: i64| {
+        (s(&settings, k).parse::<i64>().unwrap_or(0) + extra
+            - completed.iter().filter(|r| int(r, "prev") == state).count() as i64)
+            .max(0)
+    };
+    let base = format!("SELECT c.* FROM cards c WHERE suspended=0 AND {SCOPE}");
+    let learned = rows(
+        db,
+        &format!("{base} AND state IN(1,3) AND due_at<=unixepoch()+900 ORDER BY due_at,id"),
+        [id],
+    )?;
+    let due=rows(db,&format!("{base} AND state=2 AND due_at<unixepoch('now','localtime','start of day','+1 day','utc') ORDER BY due_at,id LIMIT ?2"),params![id,limit("dailyReviewLimit",2,0)])?;
+    let new = rows(
+        db,
+        &format!("{base} AND state=0 ORDER BY freq_order,id LIMIT ?2"),
+        params![
+            id,
+            limit("dailyNewLimit", 0, int(a, "extraNew").clamp(0, 100000))
+        ],
+    )?;
+    let counts = json!({"intraday":learned.len(),"due":due.len(),"newAvailable":new.len(),"completedToday":completed.len()});
+    let items=match s(a,"mode"){
+        "cram"=>rows(db,&format!("{base} ORDER BY random() LIMIT 50"),[id])?,
+        "dictation"=>rows(db,&format!("{base} ORDER BY (state IN(1,3)) DESC,(state=2) DESC,starred DESC,freq_order,id LIMIT 300"),[id])?,
+        _=>{let mut out=learned;for i in 0..due.len().max(new.len()){out.extend(due.get(i).cloned());out.extend(new.get(i).cloned())}out}};
+    Ok(json!({"cards":cards(items)?,"counts":counts,"completed":completed}))
+}
+fn snapshot(db: &Connection, id: &str, v: &J) -> Result<()> {
+    for k in fsrs::FIELDS {
+        db.execute(
+            &format!("UPDATE cards SET {k}=? WHERE id=?"),
+            params![num(v, k), id],
+        )?;
+    }
+    Ok(())
+}
+fn rate(db: &Connection, a: &J) -> Result<J> {
+    let id = s(a, "cardId");
+    let grade = int(a, "rating");
+    ensure!((1..=4).contains(&grade), "无效评分");
+    let r = raw(db, id)?;
+    let now = now();
+    let next = &fsrs::outcomes(&r, now)[grade as usize - 1];
+    let mut old = json!({});
+    for &k in fsrs::FIELDS {
+        old[k] = r[k].clone()
+    }
+    snapshot(db, id, next)?;
+    db.execute("INSERT INTO revlog(card_id,deck_id,rating,mode,prev_state_json,new_state,scheduled_days,duration_ms,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?)",params![id,s(&r,"deck_id"),grade,a["mode"].as_str().unwrap_or("srs"),old.to_string(),int(next,"state"),int(next,"scheduled_days"),int(a,"durationMs").max(0),now])?;
+    Ok(
+        json!({"card":card(&raw(db,id)?)?,"decks":decks(db)?,"todayStats":stats(db)?,"requeueIntraday":int(next,"state")!=2}),
+    )
+}
+fn analytics(db: &Connection, id: &str) -> Result<J> {
+    let logs = format!(" FROM revlog r JOIN cards c ON r.card_id=c.id WHERE {SCOPE}");
+    let mut result=one(db,&format!("SELECT count(*) totalReviews,coalesce(avg(rating>1),1.0) retentionRate,coalesce(avg(duration_ms),0) avgDurationMs {logs}"),[id])?;
+    let heat=rows(db,&format!("SELECT date(reviewed_at,'unixepoch','localtime') d,count(*) n {logs} AND reviewed_at>=unixepoch('now','localtime','start of day','-179 days','utc') GROUP BY d"),[id])?;
+    let due=rows(db,&format!("SELECT max(date(due_at,'unixepoch','localtime'),date('now','localtime')) d,count(*) n FROM cards c WHERE {SCOPE} AND state>0 AND suspended=0 AND due_at<unixepoch('now','localtime','start of day','+14 days','utc') GROUP BY d"),[id])?;
+    let day = |i: i64| (Local::now().date_naive() + Duration::days(i)).to_string();
+    let count = |v: &[J], date: &str| {
+        v.iter()
+            .find(|r| s(r, "d") == date)
+            .map(|r| int(r, "n"))
+            .unwrap_or(0)
+    };
+    result["heatmap"] = json!((-179..=0)
+        .map(|i| json!({"date":day(i),"count":count(&heat,&day(i))}))
+        .collect::<Vec<_>>());
+    result["forecast"] = json!((0..14)
+        .map(|i| json!({"dayOffset":i,"date":&day(i)[5..],"due":count(&due,&day(i))}))
+        .collect::<Vec<_>>());
+    result["stateBreakdown"]=one(db,&format!("SELECT count(*) FILTER(WHERE state=0) new,count(*) FILTER(WHERE state IN(1,3)) learning,count(*) FILTER(WHERE state=2 AND stability<21) review,count(*) FILTER(WHERE state=2 AND stability>=21) mastered FROM cards c WHERE {SCOPE}"),[id])?;
+    Ok(result)
+}
+const BOOK:&str="id,title,filename,format,original_file originalFile,ocr,json_array_length(chapters_json) chapterCount,reading_chapter readingChapter,reading_scroll readingScroll,imported_at importedAt";
+pub fn chapter(title: &str, text: &str) -> J {
+    json!({"title":title,"paragraphs":text.lines().map(str::trim).filter(|l|!l.is_empty()).collect::<Vec<_>>()})
+}
+fn book(db: &Connection, id: &str) -> Result<J> {
+    let mut b = one(
+        db,
+        &format!("SELECT {BOOK},chapters_json FROM books WHERE id=?"),
+        [id],
+    )?;
+    b["chapters"] = serde_json::from_str(s(&b, "chapters_json"))?;
+    b.as_object_mut().unwrap().remove("chapters_json");
+    Ok(b)
+}
+pub fn save_book(db: &Connection, b: &J) -> Result<J> {
+    ensure!(
+        array(b, "chapters")
+            .iter()
+            .any(|c| !array(c, "paragraphs").is_empty()),
+        "正文为空"
+    );
+    let chapters = b["chapters"].to_string();
+    let id = digest(chapters.as_bytes());
+    db.execute("INSERT INTO books(id,title,filename,format,original_file,ocr,chapters_json,imported_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,filename=excluded.filename,format=excluded.format,original_file=excluded.original_file,ocr=excluded.ocr",params![id,s(b,"title"),s(b,"filename"),b["format"].as_str().unwrap_or("txt"),s(b,"originalFile"),flag(b,"ocr"),chapters,now()])?;
+    book(db, &id)
+}
+fn save_deck(db: &Connection, a: &J) -> Result<String> {
+    let title = s(a, "title").trim();
+    let lang = s(a, "lang");
+    ensure!(
+        !title.is_empty() && ["ja", "en"].contains(&lang),
+        "请填写词书名称和语言"
+    );
+    let group = if s(a, "groupName").trim().is_empty() {
+        "我的词书"
+    } else {
+        s(a, "groupName").trim()
+    };
+    let id = s(a, "id");
+    if !id.is_empty() {
+        ensure!(
+            db.execute(
+                "UPDATE decks SET title=?,lang=?,group_name=? WHERE id=?",
+                params![title, lang, group, id]
+            )? == 1,
+            "找不到词书"
+        );
+        return Ok(id.to_owned());
+    }
+    let id = uid("deck");
+    db.execute("INSERT INTO decks(id,title,lang,group_name,sort_order) SELECT ?,?,?,?,coalesce(max(sort_order),0)+1 FROM decks",params![id,title,lang,group])?;
+    Ok(id)
+}
+pub fn vocabulary(c: &J) -> Result<J> {
+    let mut out = json!({});
+    for k in [
+        "lang", "word", "reading", "furigana", "pitch", "pos", "meaning", "variants", "cardType",
+    ] {
+        if let Some(v) = c.get(k) {
+            out[k] = v.clone()
+        }
+    }
+    let mut ex: Vec<J> = if let Some(text) = c["examples_json"].as_str() {
+        serde_json::from_str(text)?
+    } else {
+        array(c, "examples").to_vec()
+    };
+    for e in &mut ex {
+        if let Some(map) = e.as_object_mut() {
+            map.retain(|k, _| {
+                matches!(
+                    k.as_str(),
+                    "type" | "label" | "kanji" | "reading" | "furigana" | "meaning"
+                )
+            });
+        }
+    }
+    out["examples"] = json!(ex);
+    Ok(out)
+}
+pub fn shared(db: &Connection, id: &str) -> Result<J> {
+    let deck = one(
+        db,
+        "SELECT title,lang,group_name groupName FROM decks WHERE id=?",
+        [id],
+    )?;
+    let items = cards(rows(
+        db,
+        "SELECT * FROM cards WHERE deck_id=? ORDER BY freq_order,id",
+        [id],
+    )?)?
+    .iter()
+    .map(vocabulary)
+    .collect::<Result<Vec<_>>>()?;
+    Ok(json!({"format":"kotoba-deck","version":1,"deck":deck,"cards":items}))
+}
+pub fn backup(db: &Connection, tsv: bool) -> Result<Vec<u8>> {
+    if tsv {
+        let fields = [
+            "word", "reading", "meaning", "deck_id", "pitch", "pos", "note",
+        ];
+        let mut lines = vec![fields.join("\t")];
+        for r in rows(db, "SELECT * FROM cards ORDER BY deck_id,freq_order,id", [])? {
+            lines.push(
+                fields
+                    .iter()
+                    .map(|k| {
+                        let cell = s(&r, k).replace(['\t', '\r', '\n'], " ");
+                        if cell.starts_with(['=', '+', '-', '@']) {
+                            format!("'{cell}")
+                        } else {
+                            cell
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\t"),
+            )
+        }
+        return Ok(lines.join("\n").into_bytes());
+    }
+    let mut out = json!({"version":2,"settings":prefs(db)?.as_object().unwrap().iter().map(|(k,v)|json!({"key":k,"value":v})).collect::<Vec<_>>()});
+    for table in [
+        "decks",
+        "cards",
+        "revlog",
+        "books",
+        "chats",
+        "anki_source_notes",
+    ] {
+        out[table] = json!(rows(db, &format!("SELECT * FROM {table}"), [])?)
+    }
+    Ok(serde_json::to_vec(&out)?)
+}
+pub fn rpc(db: &Connection, method: &str, a: &J) -> Result<J> {
+    let id = s(a, "cardId");
+    let chat = a["chatId"].as_str().unwrap_or("global");
+    Ok(match method {
+        "bootstrap" => bootstrap(db)?,
+        "getStudyQueue" => queue(db, a)?,
+        "rateCard" => rate(db, a)?,
+        "searchCards" => search(db, a)?,
+        "getAnalytics" => analytics(db, s(a, "deckId"))?,
+        "undoReview" => {
+            let log=one(db,"SELECT * FROM revlog WHERE date(reviewed_at,'unixepoch','localtime')=date('now','localtime') ORDER BY id DESC LIMIT 1",[])?;
+            let id = s(&log, "card_id");
+            snapshot(db, id, &serde_json::from_str(s(&log, "prev_state_json"))?)?;
+            db.execute("DELETE FROM revlog WHERE id=?", [int(&log, "id")])?;
+            json!({"restoredCard":card(&raw(db,id)?)?,"decks":decks(db)?,"todayStats":stats(db)?})
+        }
+        "saveCard" => json!({"card":merge(db,&a["card"],&a["origin"],None)?}),
+        "batchSaveCards" => {
+            let saved = a["cards"]
+                .as_array()
+                .context("缺少卡片列表")?
+                .iter()
+                .map(|c| merge(db, c, &a["origin"], None))
+                .collect::<Result<Vec<_>>>()?;
+            json!({"cards":saved,"saved":saved.len(),"count":saved.len()})
+        }
+        "updateCardMeta" => {
+            for k in ["starred", "suspended"] {
+                if a.get(k).is_some() {
+                    db.execute(
+                        &format!("UPDATE cards SET {k}=?,updated_at=? WHERE id=?"),
+                        params![flag(a, k), now(), id],
+                    )?;
+                }
+            }
+            if let Some(note) = a["note"].as_str() {
+                db.execute(
+                    "UPDATE cards SET note=?,updated_at=? WHERE id=?",
+                    params![note, now(), id],
+                )?;
+            }
+            if flag(a, "resetFsrs") {
+                snapshot(db, id, &json!({"updated_at":now()}))?;
+            }
+            json!({"card":card(&raw(db,id)?)?})
+        }
+        "deleteCard" => {
+            for table in ["revlog", "anki_source_notes"] {
+                db.execute(&format!("DELETE FROM {table} WHERE card_id=?"), [id])?;
+            }
+            db.execute("DELETE FROM cards WHERE id=?", [id])?;
+            json!({"deleted":true})
+        }
+        "saveDeck" => json!({"deckId":save_deck(db,a)?}),
+        "deleteDeck" => {
+            let id = s(a, "id");
+            for table in ["revlog", "anki_source_notes"] {
+                db.execute(&format!("DELETE FROM {table} WHERE card_id IN(SELECT id FROM cards WHERE deck_id=?)"),[id])?;
+            }
+            db.execute(
+                "DELETE FROM chats WHERE id IN(SELECT 'card:'||id FROM cards WHERE deck_id=?)",
+                [id],
+            )?;
+            db.execute("DELETE FROM cards WHERE deck_id=?", [id])?;
+            db.execute("DELETE FROM decks WHERE id=?", [id])?;
+            db.execute(
+                "UPDATE settings SET value='all' WHERE key='activeDeckId' AND value=?",
+                [id],
+            )?;
+            json!({"decks":decks(db)?})
+        }
+        "importDeck" => {
+            let items = array(a, "cards");
+            ensure!(!items.is_empty(), "请选择词条");
+            let id = if a["deck"].is_object() {
+                save_deck(db, &a["deck"])?
+            } else {
+                s(a, "deckId").to_string()
+            };
+            for mut c in items.iter().cloned() {
+                c.as_object_mut().context("无效词条")?.remove("id");
+                c["deckId"] = json!(id);
+                merge(db, &c, &J::Null, Some(&id))?;
+            }
+            json!({"deckId":id,"saved":items.len()})
+        }
+        "saveSettings" => {
+            for (k, v) in a["settings"].as_object().context("无效设置")? {
+                ensure!(PREFS.iter().any(|x| x.0 == k), "未知偏好设置");
+                ensure!(
+                    v.is_string() || v.is_number() || v.is_boolean(),
+                    "设置值无效"
+                );
+                let val = v
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| v.to_string());
+                if k.ends_with("Limit") {
+                    ensure!((0..=100000).contains(&val.parse::<i64>()?), "无效限额")
+                }
+                db.execute(
+                    "INSERT OR REPLACE INTO settings VALUES(?,?)",
+                    params![k, val],
+                )?;
+            }
+            json!({"settings":prefs(db)?})
+        }
+        "listBooks" => {
+            json!({"books":rows(db,&format!("SELECT {BOOK} FROM books ORDER BY imported_at DESC,title"),[])?})
+        }
+        "getBook" => json!({"book":book(db,s(a,"bookId"))?}),
+        "saveBookProgress" => {
+            db.execute("UPDATE books SET reading_chapter=max(0,min(?,json_array_length(chapters_json)-1)),reading_scroll=max(0,?) WHERE id=?",params![int(a,"chapter"),num(a,"scroll"),s(a,"bookId")])?;
+            json!({"saved":true})
+        }
+        "deleteBook" => {
+            let id = s(a, "bookId");
+            db.execute("DELETE FROM books WHERE id=?", [id])?;
+            db.execute("DELETE FROM chats WHERE id=?", [format!("book:{id}")])?;
+            json!({"deleted":true})
+        }
+        "importText" => {
+            let title = if s(a, "title").is_empty() {
+                "粘贴的文本"
+            } else {
+                s(a, "title")
+            };
+            json!({"book":save_book(db,&json!({"title":title,"chapters":[chapter(title,s(a,"text"))]}))?})
+        }
+        "getChat" => {
+            let logs = rows(db, "SELECT messages_json FROM chats WHERE id=?", [chat])?;
+            let msgs: J =
+                serde_json::from_str(logs.first().map(|r| s(r, "messages_json")).unwrap_or("[]"))?;
+            json!({"messages":msgs})
+        }
+        "saveChat" => {
+            ensure!(a["messages"].is_array(), "缺少消息");
+            db.execute(
+                "INSERT OR REPLACE INTO chats VALUES(?,?,?)",
+                params![chat, a["messages"].to_string(), now()],
+            )?;
+            json!({"saved":true,"messages":a["messages"]})
+        }
+        "lookup" => {
+            let term = s(a, "text").trim();
+            let matches=cards(rows(db,"SELECT * FROM cards WHERE word=?1 COLLATE unicase OR reading=?1 COLLATE unicase ORDER BY freq_order LIMIT 30",[term])?)?;
+            json!({"term":term,"lemmas":[term],"localMatches":matches,"definition":"","systemDefinition":"","source":"Kotoba"})
+        }
+        _ => bail!("未知模块接口：{method}"),
+    })
+}

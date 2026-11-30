@@ -1,0 +1,7 @@
+/build/
+/dist/*
+!/dist/RELEASE_NOTES.md
+.DS_Store
+__pycache__/
+/windows/src-tauri/target/
+/windows/src-tauri/gen/
