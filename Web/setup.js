@@ -11,7 +11,7 @@ export const presets = {
 };
 export const speechDefaults = {
   openai: ['https://api.openai.com/v1', 'tts-1', 'alloy'],
-  minimax: ['https://api.minimax.io/v1', 'speech-2.8-hd', ''],
+  minimax: ['https://api.minimaxi.com/v1', 'speech-2.8-hd', 'Japanese_KindLady'],
   voicevox: ['http://127.0.0.1:50021', '', '3'],
 };
 const player = new Audio();
@@ -116,26 +116,34 @@ export function playSequence(items) {
 }
 
 export function providerFields(section, prefix) {
-  if (section === 'chat') return `<label>服务预设<select name="preset"></select></label>
-        <label>Base URL<input name="baseURL" spellcheck="false" required></label>
+  if (section === 'chat') return `<p class="setup-section-note">用于词义解析、AI 伴读与照片/文章智能制卡；与下方「语音朗读（TTS）」密钥完全独立。</p>
+        <label>模型提供商<select name="preset"></select></label>
+        <label>模型 Base URL<input name="baseURL" spellcheck="false" required></label>
         <label>模型名称<input name="model" spellcheck="false" required></label>
-        <label>API Key<input name="chatKey" type="password" autocomplete="new-password" spellcheck="false"></label>
+        <label>AI 模型 API Key<input name="chatKey" type="password" autocomplete="new-password" spellcheck="false"></label>
         <label class="setup-clear" hidden><input name="clearChatKey" type="checkbox">移除已存的 AI 密钥</label>
         <label>AI 导师人设<textarea name="persona" rows="2" maxlength="10000"></textarea></label>
         <button type="button" id="${prefix}-test" class="btn btn-secondary">测试连接</button>`;
-  return `<fieldset class="setup-options"><legend>选择朗读引擎</legend>
+  return `<p class="setup-section-note">用于单词和例句朗读；AI 高质量语音支持单独填写 TTS 密钥与音色 ID，不影响 AI 导师配置。</p>
+        <fieldset class="setup-options"><legend>选择朗读引擎</legend>
           <label><input type="radio" name="engine" value="system"><span>本机免费系统语音<small>离线即用</small></span></label>
-          <label><input type="radio" name="engine" value="ai"><span>AI 高质量语音<small>生成后离线缓存</small></span></label>
+          <label><input type="radio" name="engine" value="ai"><span>AI 高质量语音 (TTS)<small>独立密钥 · 离线缓存</small></span></label>
         </fieldset>
         <div id="${prefix}-remote" hidden>
-          <label>语音服务<select name="backend"><option value="openai">OpenAI 兼容 TTS</option>
-            <option value="minimax">MiniMax TTS</option><option value="voicevox">本地 VOICEVOX</option></select></label>
-          <label>语音 Base URL<input name="ttsBaseURL" spellcheck="false" required></label>
+          <label>TTS 语音服务商<select name="backend"><option value="openai">OpenAI 兼容 TTS</option>
+            <option value="minimax">MiniMax TTS（国内 / 国际）</option><option value="voicevox">本地 VOICEVOX</option></select></label>
+          <label>TTS 语音 Base URL<input name="ttsBaseURL" spellcheck="false" required></label>
+          <div id="${prefix}-minimax-endpoints" class="setup-endpoint-pills" hidden>
+            <span>MiniMax 平台节点：</span>
+            <button type="button" data-tts-url="https://api.minimaxi.com/v1">国内开放平台 (minimaxi.com)</button>
+            <button type="button" data-tts-url="https://api.minimax.io/v1">国际站 (minimax.io)</button>
+          </div>
           <div class="setup-pair">
             <label>语音模型<input name="ttsModel" spellcheck="false"></label>
-            <label><span id="${prefix}-voice-label">音色名称</span><input name="voice" spellcheck="false"></label>
+            <label><span id="${prefix}-voice-label">音色 Voice ID</span><input name="voice" spellcheck="false"></label>
           </div>
-          <label>语音 API Key<input name="ttsKey" type="password" autocomplete="new-password" spellcheck="false"></label>
+          <p id="${prefix}-minimax-hint" class="setup-field-hint" hidden>可使用官方音色（如 <code>Japanese_KindLady</code>、<code>Japanese_CalmLady</code>、<code>female-shaonv</code>），也可填自己克隆的自定义 Voice ID。</p>
+          <label>TTS 语音 API Key（独立于 AI 导师密钥）<input name="ttsKey" type="password" autocomplete="new-password" spellcheck="false"></label>
           <label class="setup-clear" hidden><input name="clearTtsKey" type="checkbox">移除已存的语音密钥</label>
         </div>
         <label><span id="${prefix}-system-label">本机日语音色</span><select name="systemVoice"></select></label>
@@ -210,6 +218,7 @@ export function bindProviderFields(form, section, prefix, status, voices, action
   function updateSpeech() {
     const ai = f.engine.value === 'ai';
     const vox = f.backend.value === 'voicevox';
+    const minimax = f.backend.value === 'minimax';
     el('remote').hidden = !ai;
     endpoint.required = ai;
     f.ttsModel.required = ai && !vox;
@@ -218,7 +227,12 @@ export function bindProviderFields(form, section, prefix, status, voices, action
     f.voice.inputMode = vox ? 'numeric' : 'text';
     f.ttsModel.parentElement.hidden = vox;
     secret.parentElement.hidden = vox;
-    el('voice-label').textContent = vox ? '说话人编号' : 'Voice ID';
+    el('minimax-endpoints').hidden = !minimax;
+    el('minimax-hint').hidden = !minimax;
+    for (const btn of el('minimax-endpoints').querySelectorAll('[data-tts-url]')) {
+      btn.setAttribute('aria-pressed', String(endpoint.value.trim().replace(/\/+$/, '') === btn.dataset.ttsUrl));
+    }
+    el('voice-label').textContent = vox ? '说话人编号' : '音色 Voice ID';
     el('system-label').textContent = ai ? '回退时使用的日语音色' : '本机日语音色';
     f.rate.previousElementSibling.textContent = Number(f.rate.value).toFixed(2).replace(/0$/, '') + '×';
     mask();
@@ -253,7 +267,18 @@ export function bindProviderFields(form, section, prefix, status, voices, action
 
   clear.onchange = () => { secret.value = ''; mask(); };
   secret.oninput = () => { clear.checked = false; mask(); };
-  endpoint.oninput = () => { if (chat) f.preset.value = 'custom'; discardKey(); feedback(); };
+  endpoint.oninput = () => { if (chat) f.preset.value = 'custom'; else updateSpeech(); discardKey(); feedback(); };
+  if (!chat) {
+    for (const btn of el('minimax-endpoints').querySelectorAll('[data-tts-url]')) {
+      btn.onclick = () => {
+        endpoint.value = btn.dataset.ttsUrl;
+        discardKey();
+        updateSpeech();
+        feedback();
+        form.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+    }
+  }
   if (chat) {
     for (const [id, [name]] of Object.entries(presets)) f.preset.add(new Option(name, id));
     f.preset.onchange = () => {

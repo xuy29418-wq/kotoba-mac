@@ -1,4 +1,5 @@
 """Build and verify the Apple Silicon release disk image."""
+import fcntl
 import hashlib
 import os
 import shutil
@@ -8,15 +9,19 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "Kotoba-v1.0.0-macOS.dmg"
+VERSION = (os.environ.get("KOTOBA_VERSION") or (ROOT / "VERSION").read_text(encoding="utf-8")).strip().lstrip("v") or "1.1.0"
+NAME = f"Kotoba-v{VERSION}-macOS.dmg"
 
 def run(*args):
     subprocess.run(args, check=True)
 
 def main():
-    run(sys.executable, ROOT / "scripts/build.py")
     dest = ROOT / "dist"
     dest.mkdir(exist_ok=True)
+    lock_file = (dest / ".package.lock").open("a")
+    fcntl.flock(lock_file, fcntl.LOCK_EX)
+    env = dict(os.environ, KOTOBA_VERSION=VERSION)
+    subprocess.run([sys.executable, ROOT / "scripts/build.py"], check=True, env=env)
     with tempfile.TemporaryDirectory(dir=dest) as work:
         work = Path(work)
         stage = work / "volume"

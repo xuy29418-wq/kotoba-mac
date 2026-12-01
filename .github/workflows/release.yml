@@ -1,0 +1,83 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and verify macOS DMG
+        env:
+          KOTOBA_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        run: python3 scripts/package_dmg.py
+      - run: build/Kotoba.app/Contents/MacOS/Kotoba --self-test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Kotoba-macOS
+          if-no-files-found: error
+          path: |
+            dist/Kotoba-*-macOS.dmg
+            dist/Kotoba-*-macOS.dmg.sha256
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: cargo test --locked --manifest-path windows/src-tauri/Cargo.toml
+      - name: Build WebView2 installers
+        working-directory: windows
+        run: npx --yes --package @tauri-apps/cli@2 tauri build -- --locked
+      - name: Collect both installers and hash each file
+        shell: pwsh
+        run: |
+          $bundle = "windows/src-tauri/target/release/bundle"
+          New-Item -ItemType Directory -Path packages | Out-Null
+          foreach ($pattern in @("nsis/*.exe", "msi/*.msi")) {
+            $files = @(Get-ChildItem "$bundle/$pattern" -File)
+            if (!$files.Count) { throw "Missing installer matching $pattern" }
+            foreach ($file in $files) {
+              Copy-Item -LiteralPath $file.FullName -Destination packages
+              $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $($file.Name)" | Set-Content "packages/$($file.Name).sha256" -Encoding ascii
+            }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Kotoba-Windows
+          if-no-files-found: error
+          path: packages/*
+  publish:
+    needs: [macos, windows]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Kotoba-*
+          path: installers
+          merge-multiple: true
+      - name: Attach verified builds to the tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd installers
+          for checksum in *.sha256; do sha256sum --check "$checksum"; done
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            if [ -f ../dist/RELEASE_NOTES.md ]; then
+              gh release create "$TAG" --verify-tag --title "Kotoba $TAG" --notes-file ../dist/RELEASE_NOTES.md
+            else
+              gh release create "$TAG" --verify-tag --title "Kotoba $TAG" --generate-notes
+            fi
+          fi
+          gh release upload "$TAG" ./* --clobber

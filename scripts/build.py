@@ -1,5 +1,6 @@
 """Build and ad-hoc sign the Apple Silicon Kotoba application bundle."""
 import fcntl
+import os
 import tempfile
 import plistlib
 import shutil
@@ -8,6 +9,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION = (os.environ.get("KOTOBA_VERSION") or (ROOT / "VERSION").read_text(encoding="utf-8")).strip().lstrip("v") or "1.1.0"
 BUILD = ROOT / "build"
 BUILD.mkdir(exist_ok=True)
 build_lock = (BUILD / ".build.lock").open("a")
@@ -69,8 +71,8 @@ plist = {
     "CFBundleExecutable": "Kotoba",
     "CFBundleIconFile": "AppIcon",
     "CFBundlePackageType": "APPL",
-    "CFBundleVersion": "1",
-    "CFBundleShortVersionString": "1.0.0",
+    "CFBundleVersion": VERSION,
+    "CFBundleShortVersionString": VERSION,
     "LSMinimumSystemVersion": "13.0",
     "NSHighResolutionCapable": True,
 }

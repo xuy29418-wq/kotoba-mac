@@ -38,7 +38,13 @@ enum ProviderAudio {
             let data = try await http.post(base, route: "t2a_v2", key: key, body: body, timeout: 15)
             let response = try ProviderHTTP.object(data)
             if let status = response["base_resp"] as? Row, status.int("status_code") != 0 {
-                throw fail("MiniMax 语音服务返回错误（\(status.int("status_code"))）。")
+                let code = status.int("status_code")
+                let msg = status.str("status_msg")
+                if code == 1004 || msg.lowercased().contains("login fail") || msg.lowercased().contains("invalid api key") {
+                    throw fail("MiniMax 认证失败（\(code)）：国内平台账号请填 https://api.minimaxi.com/v1，国际账号请填 https://api.minimax.io/v1，并确认填写的是开放平台 API Key。")
+                }
+                let detail = msg.isEmpty ? "" : "：\(msg)"
+                throw fail("MiniMax 语音服务返回错误（\(code)\(detail)）。请检查 Base URL、音色 Voice ID 与余额。")
             }
             guard let hex = (response["data"] as? Row)?["audio"] as? String else { throw fail("MiniMax 没有返回音频。") }
             audio = try decodeHex(hex)

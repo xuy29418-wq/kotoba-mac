@@ -12,7 +12,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 scripts/package_dmg.py
+      - name: Build and verify macOS DMG
+        env:
+          KOTOBA_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        run: python3 scripts/package_dmg.py
       - run: build/Kotoba.app/Contents/MacOS/Kotoba --self-test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -71,6 +74,10 @@ jobs:
           cd installers
           for checksum in *.sha256; do sha256sum --check "$checksum"; done
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --title "Kotoba $TAG" --notes-file ../dist/RELEASE_NOTES.md
+            if [ -f ../dist/RELEASE_NOTES.md ]; then
+              gh release create "$TAG" --verify-tag --title "Kotoba $TAG" --notes-file ../dist/RELEASE_NOTES.md
+            else
+              gh release create "$TAG" --verify-tag --title "Kotoba $TAG" --generate-notes
+            fi
           fi
           gh release upload "$TAG" ./* --clobber

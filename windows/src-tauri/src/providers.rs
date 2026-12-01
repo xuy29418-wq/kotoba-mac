@@ -528,10 +528,18 @@ pub async fn audio(
                 )
                 .await?,
             )?;
-            ensure!(
-                int(&r["base_resp"], "status_code") == 0,
-                "MiniMax 语音服务返回错误"
-            );
+            let code = int(&r["base_resp"], "status_code");
+            if code != 0 {
+                let msg = s(&r["base_resp"], "status_msg");
+                let lower = msg.to_ascii_lowercase();
+                if code == 1004 || lower.contains("login fail") || lower.contains("invalid api key") {
+                    bail!("MiniMax 认证失败（{code}）：国内平台账号请填 https://api.minimaxi.com/v1，国际账号请填 https://api.minimax.io/v1，并确认填写的是开放平台 API Key。");
+                }
+                if msg.is_empty() {
+                    bail!("MiniMax 语音服务返回错误（{code}）。请检查 Base URL、音色 Voice ID 与余额。");
+                }
+                bail!("MiniMax 语音服务返回错误（{code}：{msg}）。请检查 Base URL、音色 Voice ID 与余额。");
+            }
             hex::decode(r["data"]["audio"].as_str().context("缺少语音数据")?)?
         }
         _ => {
