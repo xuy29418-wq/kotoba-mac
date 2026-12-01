@@ -289,6 +289,13 @@ export class DictationView {
     if (this.hintLevel < maxLevel) {
       this.hintLevel += 1;
       this.persist();
+      if (iosShell) {
+        this.container.querySelector('.dict-live-hints').innerHTML = this.renderProgressiveHints(this.currentCard);
+        const hint = this.container.querySelector('#dict-hint-btn');
+        hint.textContent = `提示 (${this.hintLevel}/${maxLevel})`;
+        hint.disabled = this.hintLevel >= maxLevel;
+        return;
+      }
       const val = this.container.querySelector('#dict-input')?.value || '';
       this.render();
       const input = this.container.querySelector('#dict-input');
@@ -682,7 +689,7 @@ export class DictationView {
               ${c.lang === 'en' ? lengthHint(c) : this.renderMoraRhythm(c.reading || c.word)}
               <input aria-label="第 ${i + 1} 题答案" class="mock-input" data-midx="${i}" type="text" value="${escapeHtml(this.mockAnswers[i] || '')}"
                 placeholder="${this.alwaysShowMeaning ? escapeHtml(c.meaning) : c.lang === 'en' ? '输入听到的英语' : '输入听到的日语'}"
-                autocomplete="off" spellcheck="false" lang="${c.lang}" />
+                autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off" enterkeyhint="done" lang="${c.lang}" />
             </div>
           `).join('')}
         </div>
@@ -715,7 +722,6 @@ export class DictationView {
           ${this.checked ? `<button id="dict-toolbar-ai" title="AI 助教">${icon('tutor')}<span>AI 助教</span></button>` : ''}
         </div>` : ''}
         ${!this.mockResults || this.drillType !== 'mock' ? `<div class="stage-meta-bar">
-          ${iosShell ? `<button class="phone-count" id="phone-dict-queue">${this.drillType === 'mock' ? '试题队列' : `${this.items.length ? this.index + 1 : 0} / ${this.items.length}`}</button>` : ''}
           <span class="section-label">${this.drillType === 'mock' ? '' : `第 ${this.items.length ? this.index + 1 : 0} / ${this.items.length} 题`}</span>
           <div class="row-gap-sm">
             ${!isConjMode ? `
@@ -734,7 +740,7 @@ export class DictationView {
         </div>` : ''}
 
         <div class="study-stage-center">
-          ${this.drillType === 'mock' ? this.renderMockQuizCard() : this.saved && !iosShell ?
+          ${this.drillType === 'mock' ? this.renderMockQuizCard() : this.saved ?
             `<article class="dictation-stage-card"><h1 class="document-title">本轮学习已存档</h1>${summaryMarkup(this.saved)}
               <button class="btn" id="dict-summary-actions">复习与返回词书首页</button></article>` : !card ? `
             <div class="study-done-card">
@@ -780,12 +786,12 @@ export class DictationView {
                   </div>
 
                   ${card.lang === 'en' ? lengthHint(card) : this.renderMoraRhythm(isConjMode && targetConj ? targetConj.reading : (card.reading || card.word))}
-                  ${this.renderProgressiveHints(card)}
+                  ${iosShell ? `<div class="dict-live-hints">${this.renderProgressiveHints(card)}</div>` : this.renderProgressiveHints(card)}
 
                   <div class="ime-typing-zone">
                     <input id="dict-input" class="ime-underline-input" type="text" value="${escapeHtml(this.draft)}"
                       placeholder="${isConjMode && targetConj ? `输入「${escapeHtml(card.word)}」的${escapeHtml(targetConj.label)}…` : card.lang === 'en' ? '输入听到的英语单词或短语…' : '用日语输入法输入听到的单词…'}"
-                      autocomplete="off" spellcheck="false" lang="${card.lang}" />
+                      autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off" enterkeyhint="done" lang="${card.lang}" />
                     <div class="ime-status-row">
                       <span class="ime-indicator" id="dict-ime-indicator">${iosShell ? (card.lang === 'en' ? '英语拼写' : '日语输入') : card.lang === "en" ? "按 Enter 核对拼写" : "按 Enter 核对 · 组词时按 Enter 确认候选词"}</span>
                     </div>
@@ -863,7 +869,7 @@ export class DictationView {
                     ${this.checked.status !== 'perfect' ? `
                       <input id="dict-retype-input" class="retype-inline-input" type="text"
                         placeholder="再写一遍「${escapeHtml(this.checked.expected)}」"
-                        autocomplete="off" spellcheck="false" lang="${card.lang}" />
+                        autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off" enterkeyhint="done" lang="${card.lang}" />
                     ` : `<span class="muted-hint">输入准确流畅，继续保持节奏</span>`}
                     <button class="btn btn-primary" id="dict-next-btn">${this.index === this.items.length-1 && !windowsShell ? '查看本轮存档' : '下一词'} <kbd>↵</kbd></button>
                   </div>
@@ -875,12 +881,44 @@ export class DictationView {
       </div>
     `;
 
+    if (iosShell) this.mountPhoneDock();
     this.bindEvents();
     publishToolbar(this.container);
   }
 
+  mountPhoneDock() {
+    const shell = this.container.querySelector('.dictation-shell');
+    const guide = shell.querySelector('.dict-bottom-guide');
+    const next = shell.querySelector('#dict-next-btn');
+    if (!guide && !next) return;
+    const dock = guide || document.createElement('div');
+    dock.classList.add('dict-phone-dock');
+    if (this.drillType === 'mock') {
+      const grade = shell.querySelector('#mock-grade-btn');
+      if (grade) dock.append(grade);
+    } else {
+      const replay = document.createElement('button');
+      replay.className = 'btn btn-ghost';
+      replay.innerHTML = `${ICON_SPEAKER} 重听`;
+      replay.onclick = () => this.triggerWordAudio();
+      dock.prepend(replay);
+      if (next) {
+        if (shell.querySelector('#dict-retype-input')) {
+          const check = document.createElement('button');
+          check.className = 'btn btn-ghost';
+          check.textContent = '核对复写';
+          check.onclick = () => this.checkRetype();
+          dock.append(check);
+        }
+        dock.append(next);
+      }
+    }
+    // Retain the input and its IME selection when using the accessory with the keyboard up.
+    dock.addEventListener('mousedown', event => { if (shell.contains(document.activeElement)) event.preventDefault(); });
+    shell.append(dock);
+  }
+
   bindEvents() {
-    this.container.querySelector('#phone-dict-queue')?.addEventListener('click', () => document.getElementById('queue-toggle').click());
     this.container.querySelector('#dict-summary-actions')?.addEventListener('click',()=>this.onArchive(this.saved));
     this.container.querySelector('#dict-reset')?.addEventListener('click',()=>this.restart());
     this.container.querySelector('#dict-record')?.addEventListener('click',()=>this.onArchive(this.saved));

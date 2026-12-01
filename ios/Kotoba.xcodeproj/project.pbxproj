@@ -358,6 +358,7 @@
 			isa = PBXGroup;
 			children = (
 				2F431044231B969BF182805A /* Kotoba.app */,
+				1AE0D3F12F776B841BDB6AC7 /* TouchTests.xctest */,
 			);
 			name = "Products";
 			sourceTree = "<group>";
@@ -376,6 +377,7 @@
 				2975104784A401E3880E2215 /* Web */,
 				795A02A63DC9C1E86758E98F /* Assets.xcassets */,
 				7DD2E73EE767D3BF28DC1D6E /* ios-qa.js */,
+				BBA0E065FC1CE805CFF5C20A /* TouchTests.swift */,
 				9AC3B5AD93CBC0305C62F78F /* Info.plist */,
 				4EDC8BFAFC6BD936B849F38C /* Products */,
 			);
@@ -478,6 +480,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = "org.kotoba.ios";
 				PRODUCT_NAME = Kotoba;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -493,6 +496,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = Info.plist;
+				LM_SKIP_METADATA_EXTRACTION = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = "org.kotoba.ios";
 				PRODUCT_NAME = Kotoba;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -526,6 +530,57 @@
 			productReference = 2F431044231B969BF182805A /* Kotoba.app */;
 			productType = "com.apple.product-type.application";
 		};
+		BBA0E065FC1CE805CFF5C20A /* TouchTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Tests/TouchTests.swift;
+			sourceTree = "<group>";
+		};
+		10D28251316F69B7A21FD423 /* TouchTests.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = BBA0E065FC1CE805CFF5C20A /* TouchTests.swift */;
+		};
+		1AE0D3F12F776B841BDB6AC7 /* TouchTests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			path = TouchTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		6CAFE1296210AAD6DDABBD96 /* Touch test sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (10D28251316F69B7A21FD423 /* TouchTests.swift in Sources */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4B77AC4DA43D7AE207651A14 /* Touch test configuration */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.kotoba.ios.touchtests;
+				PRODUCT_NAME = TouchTests;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B1DB2BF088B745E65AE00782 /* Touch test configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (4B77AC4DA43D7AE207651A14 /* Touch test configuration */);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7DC569AC153E343041137836 /* TouchTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B1DB2BF088B745E65AE00782 /* Touch test configurations */;
+			buildPhases = (6CAFE1296210AAD6DDABBD96 /* Touch test sources */);
+			buildRules = ();
+			dependencies = ();
+			name = TouchTests;
+			productName = TouchTests;
+			productReference = 1AE0D3F12F776B841BDB6AC7 /* TouchTests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		B8D2338B916FD855775F09A2 /* Project object */ = {
 			isa = PBXProject;
 			attributes = {LastUpgradeCheck = 2700;};
@@ -540,6 +595,7 @@
 			projectRoot = "";
 			targets = (
 				AE57D06F2F0A4B27868E786E /* Kotoba target */,
+				7DC569AC153E343041137836 /* TouchTests */,
 			);
 		};
 	};

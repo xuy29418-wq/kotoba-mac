@@ -1,4 +1,4 @@
-import { rpc, showToast } from './bridge.js';
+import { iosShell, rpc, showToast } from './bridge.js';
 import { sheet } from './decks.js';
 import { icon } from './chrome.js';
 import { escapeHtml as esc } from './japanese.js';
@@ -63,6 +63,14 @@ export function showSession(app, session, fresh = false) {
   const missed = session.items.filter(i => i.status !== 'perfect');
   body.innerHTML = summaryMarkup(session) + `    <div class="record-actions">${missed.length ? '<button class="book-secondary" id="retry-missed">只重练错词</button>' : ''}
       <button class="book-primary" id="record-home">返回词书首页</button></div>`;
+  if (iosShell) {
+    const words = body.querySelector('.session-words');
+    const fade = () => words.classList.toggle('more-below', words.scrollHeight - words.scrollTop - words.clientHeight > 1);
+    const size = new ResizeObserver(fade);
+    size.observe(words);
+    words.addEventListener('scroll', fade, {passive:true});
+    d.addEventListener('close', () => size.disconnect(), {once:true});
+  }
   action('#record-home', async () => {
     d.close();
     await app.deckHome(session.deckId);

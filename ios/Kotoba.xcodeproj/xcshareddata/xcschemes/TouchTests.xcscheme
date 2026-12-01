@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion="2700" version="1.7">
+  <BuildAction parallelizeBuildables="YES">
+    <BuildActionEntries><BuildActionEntry buildForTesting="YES">
+      <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="7DC569AC153E343041137836" BuildableName="TouchTests.xctest" BlueprintName="TouchTests" ReferencedContainer="container:Kotoba.xcodeproj"/>
+    </BuildActionEntry></BuildActionEntries>
+  </BuildAction>
+  <TestAction buildConfiguration="Debug">
+    <Testables><TestableReference skipped="NO">
+      <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="7DC569AC153E343041137836" BuildableName="TouchTests.xctest" BlueprintName="TouchTests" ReferencedContainer="container:Kotoba.xcodeproj"/>
+    </TestableReference></Testables>
+  </TestAction>
+</Scheme>

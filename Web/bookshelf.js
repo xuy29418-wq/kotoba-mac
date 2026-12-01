@@ -1,4 +1,4 @@
-import { rpc, showToast } from './bridge.js';
+import { iosShell, rpc, showToast } from './bridge.js';
 import { openImporter, sheet } from './decks.js';
 import { icon } from './chrome.js';
 import { ICON_SEARCH, escapeHtml as esc } from './japanese.js';
@@ -25,11 +25,11 @@ export class Bookshelf {
   }
   get deck() { return this.app.state.decks.find(d => d.id === this.detailId); }
 
-  async home() {
+  async home(returning = false) {
     const host = document.querySelector('#pane-home');
     const d = this.app.state.decks.find(x => !x.archived && x.id === this.app.state.settings.activeDeckId);
     const date = new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
-    host.innerHTML = `<div class="book-page"><div class="book-heading"><h1>学习</h1><span>${date}</span></div>
+    host.innerHTML = `<div class="book-page ${iosShell && returning ? 'book-pop' : ''}">${iosShell ? '' : `<div class="book-heading"><h1>学习</h1><span>${date}</span></div>`}
       ${d ? `<article class="home-hero">
         <div class="hero-head"><div><small class="book-kicker">${lang(d)} <i></i> 当前在学</small><h2>${esc(d.title)}</h2></div>${cover(d)}</div>
         ${mastery(d,true)}
@@ -53,20 +53,25 @@ export class Bookshelf {
 
   async open(id = '', preserve = false) {
     if (!preserve) { this.filter = 'all'; this.query = ''; }
+    const previous = this.detailId;
     this.detailId = id;
     this.request++;
     const host = document.querySelector('#pane-bookshelf');
     this.host = host;
-    if (this.deck) return this.detail();
+    if (this.deck) {
+      if (!previous) this.shelfScroll = host.scrollTop;
+      return this.detail(previous !== id);
+    }
     const decks = this.app.state.decks.filter(d => this.language === 'all' || d.lang === this.language);
     const archived = decks.filter(d => d.archived);
     const card = d => `<article class="shelf-card"><button class="shelf-main" data-open="${esc(d.id)}">
       <div class="shelf-title">${cover(d)}<div><small class="book-kicker">${lang(d)}${d.pinned ? ' · 已置顶' : ''}${d.id === this.app.state.settings.activeDeckId ? ' · 在学' : ''}</small>
       <h2>${esc(d.title)}</h2></div></div>${mastery(d)}</button><button class="book-menu" data-menu="${esc(d.id)}" aria-label="管理词书">···</button></article>`;
-    host.innerHTML = `<div class="book-page"><div class="book-heading"><h1>词书</h1><button id="shelf-import" class="book-pill">＋ 导入</button></div>
+    host.innerHTML = `<div class="book-page ${iosShell && previous ? 'book-pop' : ''}"><div class="book-heading"><h1>词书</h1><button id="shelf-import" class="book-pill">＋ 导入</button></div>
       <div class="book-segments">${Object.entries({all:'全部',ja:'日语',en:'英语'}).map(([id,t]) => `<button aria-pressed="${this.language === id}" data-lang="${id}">${t}</button>`).join('')}</div>
       <div class="shelf-list">${decks.filter(d => !d.archived).map(card).join('') || '<p class="archive-empty">这里还没有词书</p>'}</div>
       ${archived.length ? `<details class="archived-books"><summary>已归档词书 · ${archived.length}</summary>${archived.map(d => `<div><span>${esc(d.title)}</span><button class="book-pill" data-restore="${esc(d.id)}">恢复到书架</button></div>`).join('')}</details>` : ''}</div>`;
+    if (previous) host.scrollTop = this.shelfScroll || 0;
     host.querySelector('#shelf-import').onclick = () => {
       const importer = openImporter(this.app);
       importer.addEventListener('close', () => {
@@ -104,14 +109,15 @@ export class Bookshelf {
     });
   }
 
-  async detail() {
+  async detail(entering) {
     const d = this.deck, host = this.host;
-    host.innerHTML = `<div class="book-page"><button class="book-back" id="shelf-back">‹ 词书</button>
+    host.innerHTML = `<div class="book-page ${iosShell && entering ? 'book-push' : ''}"><button class="book-back" id="shelf-back">‹ 词书</button>
       <div class="detail-head"><small class="book-kicker">${lang(d)} <i></i> ${esc(d.groupName)}</small><h1>${esc(d.title)}</h1>
       ${mastery(d,true)}<div class="detail-actions"><button class="book-primary" id="shelf-start">${icon('study')} 设为在学并开背</button><button class="book-pill" id="detail-menu" aria-label="管理词书">···</button></div></div>
       <label class="book-search">${ICON_SEARCH}<input type="search" aria-label="搜索本词书词条" placeholder="搜索本词书词条…" value="${esc(this.query)}"></label>
       <div class="status-filters">${Object.entries(filters).map(([key,t])=>`<button data-filter="${key}" aria-pressed="${this.filter===key}">${t}</button>`).join('')}</div>
       <div class="detail-results"></div></div>`;
+    if (entering) host.scrollTop = 0;
     host.querySelector('#shelf-back').onclick = () => this.open();
     host.querySelector('#detail-menu').onclick = () => this.menu(d);
     host.querySelector('#shelf-start').onclick = async () => { await this.app.setBook(d.id); await this.app.switchTab('study'); };

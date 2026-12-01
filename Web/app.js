@@ -1,10 +1,11 @@
 import { Bookshelf } from './bookshelf.js';
+import { bindPhoneShell } from './phone.js';
 import { showSession } from './sessions.js';
 import { openImporter, manageDecks } from './decks.js';
 import { lengthHint } from './language.js';
 // Kotoba · Mac — Apple-Native Unified Window Shell, Segmented Toolbar & Global Router.
 
-import { modifierLabel, windowsShell, iosShell, haptic, commandKey, rpc, isImeComposing, showToast } from './bridge.js';
+import { modifierLabel, windowsShell, iosShell, commandKey, rpc, isImeComposing, showToast } from './bridge.js';
 import { ICON_SEARCH, escapeHtml } from './japanese.js';
 import { icon } from './chrome.js';
 import { AiDrawer } from './ai.js';
@@ -86,7 +87,7 @@ class KotobaApp {
         </footer>
       </aside>
       ${iosShell ? `<button id="phone-scrim" aria-label="关闭面板" hidden></button>
-        <nav id="phone-tabs" aria-label="学习空间">${PHONE_TABS.map(tab =>
+        <nav id="phone-tabs" aria-label="学习空间"><i class="ios-tab-indicator" aria-hidden="true"></i>${PHONE_TABS.map(tab =>
           `<button class="nav-tab" data-tab="${tab.id}">${icon(tab.icon)}<span>${tab.label}</span></button>`).join('')}</nav>` : ''}
       <div id="workspace">
         <header class="topbar" data-drag-region>
@@ -94,15 +95,19 @@ class KotobaApp {
             <button class="glass round" id="sidebar-expand" aria-label="展开侧边栏 ${modifierLabel}\\"
               aria-controls="app-sidebar" hidden>${icon('sidebar')}</button>
             <button class="glass round" id="queue-toggle" aria-label="折叠队列 ${modifierLabel}." aria-controls="app-queue">${icon('queue')}</button>
-            ${iosShell ? '<button class="book-pill" id="phone-deck-picker"></button><button class="book-back" id="focus-back">‹ 返回</button>' : ''}
-            <div class="window-title"><strong id="window-title"></strong><span id="window-subtitle"></span></div>
+            ${iosShell ? '<button class="glass round" id="focus-back" aria-label="返回">‹</button>' : ''}
+            <div class="window-title"><strong id="window-title"${iosShell ? ' role="heading" aria-level="1"' : ''}></strong><span id="window-subtitle"></span></div>
           </div>
           <div class="toolbar-slot" id="toolbar-modes"></div>
           <div class="topbar-right">
             <div class="toolbar-slot" id="toolbar-actions"></div>
-            ${iosShell ? `<button class="glass round" id="phone-theme" aria-label="切换外观">${icon('theme')}</button>` : ''}
+            ${iosShell ? `<button class="glass book-pill" id="phone-deck-picker">切换词书 ${icon('chevron')}</button>
+              <button class="glass round" id="phone-theme" aria-label="切换外观">${icon('theme')}</button>
+              <button class="glass book-pill" id="finish-round" disabled>结束</button>` : ''}
             <button class="glass omni" id="btn-cmd-palette" title="搜索词库 ${modifierLabel}K">${ICON_SEARCH}<span>搜索词库</span><kbd>${modifierLabel}K</kbd></button>
           </div>
+          ${iosShell ? `<div class="focus-progress"><div role="progressbar" aria-label="本轮进度"><i></i></div>
+            <button id="focus-count" aria-controls="app-queue"></button></div>` : ''}
         </header>
         <div class="workspace-body">
           <aside id="app-queue" aria-label="今日队列">
@@ -300,7 +305,7 @@ class KotobaApp {
     }
     if (iosShell) {
       $('phone-scrim').hidden = !this.sidebarOpen && !queueVisible;
-      $('phone-tabs').inert = this.sidebarOpen || queueVisible;
+      $('phone-tabs').inert = this.hasQueue || this.sidebarOpen || queueVisible;
       $('view-stage').inert = this.sidebarOpen || queueVisible;
       document.querySelector('.topbar').inert = this.sidebarOpen || queueVisible;
     }
@@ -390,11 +395,14 @@ class KotobaApp {
     if (this.hasQueue) subtitle = `${this.deckTotals?.[id] || 0} 词 · 今日已学 ${this.state.todayStats.reviewedCount || 0}`;
     if (this.activeTab === 'reader') subtitle = view?.activeBook?.title || '我的书架';
     if (this.activeTab === 'lexicon') subtitle = `${view?.total || 0} 个词条`;
+    if (iosShell && this.activeTab === 'home') {
+      const today = new Date();
+      subtitle = today.toLocaleDateString('zh-CN',{month:'long',day:'numeric'}) + ' ' + today.toLocaleDateString('zh-CN',{weekday:'long'});
+    }
     $('window-subtitle').textContent = subtitle;
     if (iosShell) {
       $('app').dataset.page = this.activeTab;
       $('app').classList.toggle('focus-mode',this.hasQueue);
-      $('phone-deck-picker').textContent = deck ? (deck.lang === 'en' ? 'EN' : 'JP') + '  ' + deck.title + '  ⌄' : '选择词书 ⌄';
     }
     const numEl = document.getElementById('header-today-num');
     const ringEl = document.getElementById('header-ring-fg');
@@ -406,10 +414,28 @@ class KotobaApp {
     if (ringEl) ringEl.setAttribute('stroke-dashoffset', (circ * (1 - ratio)).toFixed(2));
   }
 
+  updateFocusProgress() {
+    const view = this.views[this.activeTab];
+    const study = this.activeTab === 'study';
+    const mock = !study && view.drillType === 'mock';
+    const total = study ? view.roundTotal : (mock ? view.mockItems : view.items).length;
+    const reviewed = (study ? view.roundItems : view.entries).length;
+    const index = study ? reviewed : mock ? view.mockFocusIdx : view.index;
+    const current = view.saved?.totalCount ?? Math.min(index + 1, total);
+    const track = document.querySelector('.focus-progress [role=progressbar]');
+    track.setAttribute('aria-valuemax', total || 1);
+    track.setAttribute('aria-valuenow', current);
+    track.firstElementChild.style.transform = `scaleX(${total ? current / total : 0})`;
+    $('focus-count').textContent = `${current} / ${total}`;
+    $('focus-count').setAttribute('aria-label', `第 ${current} 题，共 ${total} 题，查看队列`);
+    $('finish-round').disabled = !reviewed || Boolean(view.saved);
+  }
+
   async switchTab(tabId, payload = null) {
     if (!this.views[tabId]) return;
     if (this.views.study.busyRating || this.views.dictation.savingGrade || this.views.dictation.archiving) return;
     const navigation = this.navigation = (this.navigation || 0) + 1;
+    const leavingFocus = this.hasQueue;
     if (this.activeTab === 'study' && this.views.study.roundItems?.length) {
       await this.views.study.finish(false);
       if (navigation !== this.navigation) return;
@@ -419,9 +445,16 @@ class KotobaApp {
       if (navigation !== this.navigation) return;
       this.views.dictation.requestId++;
     }
-    if (this.activeTab !== tabId) haptic();
     this.closePhonePanels();
     this.activeTab = tabId;
+    if (iosShell) {
+      const index = PHONE_TABS.findIndex(t => t.id === (tabId === 'lexicon' ? 'bookshelf' : tabId));
+      if (index >= 0) $('phone-tabs').style.setProperty('--tab-index', index);
+      if (this.hasQueue) {
+        $('finish-round').disabled = true;
+        this.views[tabId].container.replaceChildren();
+      }
+    }
     if (document.activeElement?.closest('#app-sidebar')) $('view-stage').focus({ preventScroll: true });
     $('queue-list').replaceChildren();
     $('queue-count').textContent = '';
@@ -443,7 +476,7 @@ class KotobaApp {
       await this.refreshSummary();
       await this.ensureBook();
       this.renderHeaderMeta();
-      await this.shelf.home();
+      await this.shelf.home(leavingFocus);
     } else if (tabId === 'bookshelf') {
       await this.shelf.open(payload?.id || '',payload?.preserve);
     } else if (tabId === 'study') {
@@ -486,6 +519,7 @@ class KotobaApp {
     $('app').addEventListener('queue-focus', e => {
       if (this.activeTab === 'dictation' && this.views.dictation.drillType === 'mock') {
         const current = this.views.dictation.mockFocusIdx;
+        if (iosShell) this.updateFocusProgress();
         $('queue-list').querySelectorAll('.queue-row').forEach((row, i) => {
           row.classList.toggle('active', i === current);
           if (i === current) row.setAttribute('aria-current', 'step');
@@ -511,13 +545,17 @@ class KotobaApp {
       }
       this.renderHeaderMeta();
       this.renderQueue();
+      if (iosShell && this.hasQueue) this.updateFocusProgress();
     });
     if (iosShell) {
       $('phone-deck-picker').onclick = () => this.switchTab('bookshelf');
-      $('focus-back').onclick = () => {
-        if (this.views.study.busyRating || this.views.dictation.savingGrade) return;
-        if (this.activeTab === 'study' && this.views.study.roundItems.length) this.views.study.finish(true);
-        else this.switchTab('home');
+      $('focus-back').onclick = () => this.switchTab('home');
+      $('focus-count').onclick = () => $('queue-toggle').click();
+      $('finish-round').onclick = () => {
+        const view = this.views[this.activeTab];
+        if (view.busyRating || view.savingGrade || view.archiving) return;
+        if (this.activeTab === 'study') view.finish();
+        else if (view.entries.length) view.archive();
       };
       $('phone-theme').onclick = () => this.toggleTheme();
       $('phone-tabs').onclick = e => {
@@ -525,11 +563,7 @@ class KotobaApp {
         if (tab) this.switchTab(tab);
       };
       $('phone-scrim').onclick = $('queue-dismiss').onclick = () => this.closePhonePanels();
-      // The keyboard owns the lower part of the screen while composing.
-      const viewport = window.visualViewport;
-      const keyboard = () => document.documentElement.classList.toggle('phone-keyboard',
-        viewport && innerHeight - viewport.height > 140);
-      viewport?.addEventListener('resize', keyboard);
+      bindPhoneShell(this);
     }
     for (const bar of iosShell ? [] : document.querySelectorAll('[data-drag-region]')) {
       for (const [event, method] of [['mousedown', 'dragWindow'], ['dblclick', 'toggleZoom']]) {

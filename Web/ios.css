@@ -1,5 +1,7 @@
 /* One reading column. The safe-area variables are measured by the native WebView. */
 html.platform-ios {
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-quart: cubic-bezier(0.16, 1, 0.3, 1);
   --phone-paper: #1c1c1e;
   --phone-glass: rgba(57, 57, 59, .78);
   --phone-panel: rgba(37, 37, 39, .94);
@@ -32,7 +34,13 @@ html.platform-ios {
   }
 
   & body { color: var(--phone-ink); background: var(--phone-paper); }
-  & button { touch-action: manipulation; }
+  &, & body { overflow:clip; }
+  & * { transition-property: transform, opacity !important; }
+  & button, & summary { touch-action: manipulation; transition: transform 180ms var(--ease-spring); }
+  & :is(button:enabled, summary):active { transform: scale(.968); transition: transform 90ms ease-out; }
+  & .shelf-card { transition:transform 180ms var(--ease-spring); }
+  & .shelf-card:has(.shelf-main:active) { transform:scale(.968); transition:transform 90ms ease-out; }
+  & .shelf-card .shelf-main:active { transform:none; }
   & :is(input:not([type=checkbox],[type=radio],[type=range]), textarea, select) { font-size: 16px; }
   & :is(kbd, .key-whisper, .rate-key, #toolbar-actions, #queue-toggle, .card-order-meta, #btn-shortcuts) { display: none; }
   & #workspace { padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
@@ -77,16 +85,23 @@ html.platform-ios {
     box-shadow: inset 0 1px 0 #ffffff36, 0 7px 24px #0002;
   }
   & #phone-tabs {
-    display: grid; grid-template-columns: repeat(5,1fr); position: fixed; z-index: 10;
+    display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); position: fixed; z-index: 10;
     left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); bottom: var(--phone-bottom);
     max-width: 480px; margin-inline: auto; height: var(--phone-nav); padding: 4px; border-radius: 999px;
+    transition: transform 260ms var(--ease-spring), opacity 200ms var(--ease-out-quart);
+  }
+  & .ios-tab-indicator {
+    position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / 4); pointer-events: none;
+    border-radius: inherit; background: var(--phone-selected); box-shadow: inset 0 1px 0 #ffffff38;
+    transform: translate3d(calc(var(--tab-index, 0) * 100%), 0, 0);
+    transition: transform 320ms var(--ease-spring);
   }
   & #phone-tabs button {
-    display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 0;
+    position: relative; display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 0;
     color: var(--fg-secondary); background: transparent; border: 0; border-radius: 999px; font-size: 10px;
   }
   & #phone-tabs .symbol { width: 21px; height: 21px; }
-  & #phone-tabs .active { background: var(--phone-selected); color: var(--phone-ink); box-shadow: inset 0 1px 0 #ffffff38; }
+  & #phone-tabs .active { background: transparent; color: var(--phone-ink); box-shadow: none; }
   & #phone-scrim { position: fixed; inset: 0; z-index: 18; border: 0; background: #07070873; }
   & #app-sidebar {
     position: fixed; inset: calc(env(safe-area-inset-top) + 8px) auto var(--phone-bottom) max(10px,env(safe-area-inset-left));
@@ -255,8 +270,7 @@ html.platform-ios {
   & #import-preview td:last-child { grid-column: 1/-1; color: var(--fg-secondary); }
   & #import-preview td:last-child:before { display: inline; content: "例句 / 变形　"; }
   & #kotoba-toast { bottom: calc(var(--phone-space) + 67px); right: 16px; max-width: calc(100% - 32px); }
-  &.phone-keyboard #phone-tabs { display: none; }
-  &.phone-keyboard { --phone-space: 10px; }
+  &.ios-kb-open { --phone-space: 10px; }
 }
 @media (orientation: landscape) and (max-height: 530px) {
   html.platform-ios { --phone-nav: 46px; }
@@ -265,15 +279,21 @@ html.platform-ios {
 }
 
 html.platform-ios {
-  & #phone-tabs { grid-template-columns:repeat(4,1fr); }
   & #app :is(#sidebar-expand,#btn-cmd-palette) { display:none; }
-  & #phone-deck-picker,& #focus-back { display:none; }
-  & [data-page=home] #phone-deck-picker { display:block; max-width:100%; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  & [data-page=home] .window-title,& .focus-mode .window-title { display:none; }
-  & .focus-mode #focus-back { display:inline-flex; padding:6px 10px; }
-  & .focus-mode #phone-tabs { display:none; }
+  & :is(#phone-deck-picker,#focus-back,#finish-round), & .focus-progress { display:none; }
+  & [data-page=home] .topbar { grid-template: "title actions" auto / minmax(0,1fr) auto; padding-inline:20px; }
+  & [data-page=home] #toolbar-modes { display:none; }
+  & [data-page=home] #window-title { font-weight:670; font-size:32px; line-height:1.15; }
+  & [data-page=home] #window-subtitle { font-size:12px; color:var(--fg-muted); margin-top:2px; }
+  & [data-page=home] #phone-deck-picker { display:inline-flex; gap:5px; padding:0 12px; }
+  & #phone-deck-picker svg { width:13px; }
+  & [data-page=home] #phone-theme, & .focus-mode #focus-back { width:40px; min-width:40px; height:40px; }
+  & .focus-mode :is(.window-title,#phone-theme) { display:none; }
+  & .focus-mode #focus-back { display:inline-flex; font:400 29px/1 system-ui; padding-bottom:4px; }
+  & .focus-mode #finish-round { display:inline-flex; flex:none; padding:0 10px; font-size:13px; white-space:nowrap; }
+  & #finish-round:disabled { opacity:.42; }
+  & .focus-mode #phone-tabs, &.ios-kb-open #phone-tabs { transform:translate3d(0,90px,0); opacity:0; pointer-events:none; }
   & .focus-mode .workspace-body { margin-bottom:calc(env(safe-area-inset-bottom) + 10px); }
-  & .focus-mode #phone-theme { display:none; }
   & :is([data-page=bookshelf],[data-page=analytics]) .topbar { display:none; }
   & :is([data-page=bookshelf],[data-page=analytics]) .workspace-body { padding-top:calc(env(safe-area-inset-top) + 7px); }
   & :is([data-page=home],[data-page=reader]) .topbar { gap:6px; }
@@ -283,13 +303,57 @@ html.platform-ios {
   & .book-pill { background:var(--phone-surface); border-color:var(--phone-rim); min-height:40px; }
   & .home-tiles > div { background:#ffffff0b; }
   &[data-theme=paper] .home-tiles > div { background:#7083660e; }
-  & .round-head { padding:8px 20px 12px; }
-  & .focus-mode .topbar { gap:3px; }
-  & .focus-mode #toolbar-modes:not(:empty) { margin-top:2px; }
+  & .focus-mode .topbar {
+    grid-template:"title modes actions" auto "progress progress progress" auto / 48px minmax(0,1fr) 48px;
+    padding-inline:16px; gap:6px 4px;
+  }
+  & .focus-mode #toolbar-modes button { padding-inline:clamp(6px,2.2vw,14px); flex:1 0 auto; }
+  & .focus-mode .focus-progress { grid-area:progress; display:flex; align-items:center; gap:9px; }
+  & .focus-progress [role=progressbar] { flex:1; height:2.5px; overflow:hidden; border-radius:3px; background:var(--phone-selected); }
+  & .focus-progress i { display:block; height:100%; background:var(--c-easy); transform-origin:left; transition:transform 220ms var(--ease-out-quart); }
+  & #focus-count { padding:3px 1px; font:550 11px/1.2 system-ui; font-variant-numeric:tabular-nums; color:var(--fg-secondary); background:transparent; border:0; }
+  & .focus-mode .view-pane:not(.hidden-pane) { animation:phoneFocusIn 260ms var(--ease-spring); }
+  & .book-push { animation:phoneBookPush 260ms var(--ease-spring); }
+  & .book-pop { animation:phoneBookPop 240ms var(--ease-spring); }
+  & .status-filters { flex-wrap:nowrap; gap:6px; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; padding:3px 16px 3px 0; }
+  & .status-filters button { flex:0 0 auto; min-height:40px; padding-inline:6px; }
+  & #pane-study .study-stage-center { touch-action:pan-y pinch-zoom; overflow-x:hidden; }
+  & .flashcard { min-height:100%; transition:transform 260ms var(--ease-spring); }
+  & .flashcard.is-dragging { transition:none; user-select:none; }
+  & .flashcard.anim-card-enter, & .card-back-stage.anim-fade-up { animation:phoneCardIn 220ms var(--ease-spring); }
+  & .swipe-hints { position:absolute; inset:16px 18px auto; display:flex; justify-content:space-between; pointer-events:none; }
+  & .swipe-hints span { border-radius:99px; padding:7px 12px; opacity:0; font-size:13px; font-weight:600; transition:opacity 110ms ease-out; }
+  & .swipe-good { background:#d8e8da; color:#344f40; }
+  & .swipe-again { background:#ead9da; color:#674149; }
+  & [data-swipe=good] + .swipe-hints .swipe-good, & [data-swipe=again] + .swipe-hints .swipe-again { opacity:1; }
+  & .session-words.more-below { mask-image:linear-gradient(to bottom,#000 calc(100% - 36px),transparent); }
+  & .dict-live-hints:empty { display:none; }
+  & .dictation-shell .stage-meta-bar { justify-content:flex-end; padding-top:7px; }
+  & .dict-phone-dock {
+    align-self:center; display:flex; flex:none; align-items:center; justify-content:space-between; gap:3px;
+    width:min(calc(100% - 32px),440px); padding:4px; margin:8px 0 0; border-radius:24px;
+    background:var(--phone-glass); border:.5px solid var(--phone-rim); backdrop-filter:blur(24px);
+    box-shadow:inset 0 1px 0 #ffffff24,0 3px 12px #0001;
+  }
+  & .dict-phone-dock .row-gap-sm { display:contents; }
+  & .dict-phone-dock button { display:inline-flex; justify-content:center; align-items:center; gap:3px; flex:auto; min-width:0; min-height:42px; padding:0 6px; font-size:13px; border-radius:20px; white-space:nowrap; }
+  & .dict-phone-dock svg { width:16px; height:16px; }
+  &.ios-kb-open [data-page=dictation] .dictation-shell { padding-bottom:calc(var(--kb-offset,0px) + 54px); }
+  &.ios-kb-open .dict-phone-dock { position:fixed; z-index:5; inset-inline:0; margin-inline:auto; bottom:calc(var(--kb-offset,0px) + 8px); }
   & .book-page .shelf-list { min-height:0; }
   & .session-sheet { max-width:100%; }
   & .session-sheet header h2 { font-size:25px; }
   & .session-sheet .record-actions { align-items:stretch; }
   & .session-sheet .record-actions button { padding-inline:7px; }
   & [data-page=lexicon] #toolbar-modes { display:none; }
+}
+
+@keyframes phoneFocusIn { from { transform:translate3d(0,14px,0) scale(.985); opacity:0; } }
+@keyframes phoneBookPush { from { transform:translate3d(24px,0,0); opacity:.6; } }
+@keyframes phoneBookPop { from { transform:translate3d(-24px,0,0); opacity:.6; } }
+@keyframes phoneCardIn { from { transform:translate3d(0,10px,0); opacity:.7; } }
+@media (prefers-reduced-motion: reduce) {
+  html.platform-ios *, html.platform-ios *::before, html.platform-ios *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
+  html.platform-ios .flashcard.is-dragging, html.platform-ios .shelf-card:has(.shelf-main:active),
+  html.platform-ios :is(button,summary):active { transform:none !important; }
 }

@@ -20,6 +20,56 @@ const MODES = [
   { id: 'cloze', label: '例句完形' },
 ];
 
+function bindCardSwipe(stage, rate) {
+  const card = stage.querySelector('.flashcard');
+  let origin, dragging, dx, frame, suppressClick = false;
+  function reset() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    origin = null;
+    dragging = false;
+    card.classList.remove('is-dragging');
+    card.style.removeProperty('transform');
+    delete stage.dataset.swipe;
+  }
+  stage.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'touch') return;
+    reset();
+    suppressClick = false;
+    if (!event.isPrimary || event.clientX < 28 || event.target.closest('button,a,input,textarea,select,[contenteditable=true]')) return;
+    origin = {x:event.clientX, y:event.clientY, id:event.pointerId};
+  });
+  stage.addEventListener('pointermove', event => {
+    if (origin?.id !== event.pointerId) return;
+    dx = event.clientX - origin.x;
+    const dy = Math.abs(event.clientY - origin.y);
+    if (!dragging) {
+      if (dy > 12 && Math.abs(dx) <= dy * 1.4) { reset(); return; }
+      if (Math.abs(dx) <= 16 || Math.abs(dx) <= dy * 1.4) return;
+      dragging = true;
+      card.classList.add('is-dragging');
+    }
+    if (!frame) frame = requestAnimationFrame(() => {
+      frame = 0;
+      card.style.transform = `translate3d(${dx * 0.45}px,0,0) rotate(${dx * 0.015}deg)`;
+      stage.dataset.swipe = dx > 72 ? 'good' : dx < -72 ? 'again' : '';
+    });
+  }, {passive:true});
+  stage.addEventListener('pointerup', event => {
+    if (origin?.id !== event.pointerId) return;
+    const distance = event.clientX - origin.x;
+    suppressClick = dragging;
+    reset();
+    if (suppressClick && Math.abs(distance) > 72) {
+      rate(distance > 0 ? 3 : 1, distance > 0 ? 'success' : 'warn');
+    }
+  });
+  stage.addEventListener('pointercancel', reset);
+  stage.addEventListener('click', event => {
+    if (suppressClick) { event.preventDefault(); event.stopImmediatePropagation(); suppressClick = false; }
+  }, true);
+}
+
 export class StudyView {
   constructor({ container, getState, onStatsUpdated, onCardsChanged, onGoDictation, onArchive, aiDrawer }) {
     this.container = container;
@@ -164,7 +214,7 @@ export class StudyView {
     this.reveal();
   }
 
-  async rate(rating) {
+  async rate(rating, feedback = 'light') {
     const card = this.currentCard;
     if (!card || !this.revealed || this.busyRating || this.archiving) return;
     this.busyRating = true;
@@ -175,7 +225,7 @@ export class StudyView {
       const last = !windowsShell && this.queue.length === 1;
       const res = last ? await rpc('saveStudySession',{...this.sessionPayload([...this.roundItems,item],this.durationMs+durationMs),finalRating:grade})
         : await rpc('rateCard',grade);
-      haptic();
+      haptic(feedback);
       this.completed.unshift({ cardId: card.id, word: card.word, rating });
       this.queue.shift();
       if (!windowsShell) {
@@ -448,7 +498,7 @@ export class StudyView {
           <div class="ime-typing-zone ime-typing-compact">
             <input id="study-recall-input" class="ime-underline-input" type="text"
               placeholder="输入单词（Enter 核对，空按 Space 跳过）"
-              autocomplete="off" spellcheck="false" lang="${card.lang}" />
+              autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off" enterkeyhint="done" lang="${card.lang}" />
           </div>
         </div>
       `;
@@ -612,7 +662,7 @@ export class StudyView {
           <button id="btn-star-card" aria-pressed="${!!card.starred}" title="重点星标 F">${icon('star')}</button>
           <button id="btn-ai-card" title="AI 助教 A">${icon('tutor')}<span>AI 助教</span></button>
         </div>` : ''}
-        ${!windowsShell && (card || this.roundItems.length) ? `<div class="round-head"><span>第 ${Math.min(this.roundItems.length+1,this.roundTotal)} / ${this.roundTotal} 词</span>
+        ${!iosShell && !windowsShell && (card || this.roundItems.length) ? `<div class="round-head"><span>第 ${Math.min(this.roundItems.length+1,this.roundTotal)} / ${this.roundTotal} 词</span>
           <progress max="${this.roundTotal}" value="${this.roundItems.length+1}"></progress>
           <button id="finish-round" ${this.roundItems.length ? '' : 'disabled'}>结束本轮</button></div>` : ''}
         <div class="study-stage-center">
@@ -628,6 +678,7 @@ export class StudyView {
           `}
         </div>
 
+        ${iosShell && this.revealed ? '<div class="swipe-hints" aria-hidden="true"><span class="swipe-good">良好 · 记住</span><span class="swipe-again">重来 · 再记</span></div>' : ''}
         ${card ? `
           <div class="study-dock">
             ${!this.revealed ? `
@@ -687,8 +738,10 @@ export class StudyView {
     }
 
     this.container.querySelector('#btn-reveal-main')?.addEventListener('click', () => this.reveal());
-    this.container.querySelector('#card-flip-zone')?.addEventListener('click', (e) => {
-      if (e.target.closest('#front-replay-btn') || e.target.closest('#front-sent-btn')) return;
+    if (iosShell && this.revealed) bindCardSwipe(this.container.querySelector('.study-stage-center'), (rating, feedback) => this.rate(rating, feedback));
+    const flip = iosShell ? '.flashcard.is-front' : '#card-flip-zone';
+    this.container.querySelector(flip)?.addEventListener('click', (e) => {
+      if (this.mode === 'recall' || e.target.closest('button,a,input,textarea,select,[contenteditable=true]') || !window.getSelection().isCollapsed) return;
       this.reveal();
     });
     this.container.querySelector('#front-replay-btn')?.addEventListener('click', (e) => {

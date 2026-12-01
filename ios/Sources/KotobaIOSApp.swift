@@ -169,8 +169,8 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
         case "setAppearance": appearance(a.str("theme") == "paper")
         case "haptic":
             switch a.str("kind") {
-            case "correct": UINotificationFeedbackGenerator().notificationOccurred(.success)
-            case "miss": UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            case "correct", "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+            case "miss", "warn": UINotificationFeedbackGenerator().notificationOccurred(.warning)
             default: UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.65)
             }
         case "voiceStart":

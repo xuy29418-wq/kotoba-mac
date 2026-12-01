@@ -1,8 +1,10 @@
-"""Install the simulator build, validate import fixtures and capture the native iPhone display."""
+"""Run the isolated iPhone tests and capture the display. Enable the simulator software keyboard for the dictation screenshot."""
 import argparse
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 import time
 import zipfile
 import uuid
@@ -10,8 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = "org.kotoba.ios"
-CHECKS = ["imports", "interactions", "bookshelf-management", "photos", "files", "reader-files", "share-deck", "share-backup", "resume-write", "resume-read"]
-SCREENS = ["r1-home", "r1-bookshelf", "r1-deck-detail", "r1-study-focus", "r1-session-summary", "r1-light"]
+CHECKS = ["imports", "interactions", "round2-interactions", "bookshelf-management", "photos", "files", "reader-files", "share-deck", "share-backup", "resume-write", "resume-read"]
+SCREENS = ["r2-home", "r2-deck-detail", "r2-study-focus", "r2-dictation", "r2-session-summary", "r2-light"]
 
 
 def simctl(*args):
@@ -30,6 +32,21 @@ def prepare_fixtures(folder):
         archive.writestr("a.xhtml", '<html><body><p>A spring morning.</p></body></html>')
 
 
+def capture_keyboard(args):
+    # A trusted tap is required to open the iOS software keyboard, even when JS has focus.
+    with tempfile.TemporaryDirectory() as directory:
+        result = Path(directory) / "keyboard.xcresult"
+        attachments = Path(directory) / "attachments"
+        subprocess.run(["xcodebuild", "test", "-project", ROOT / "ios/Kotoba.xcodeproj", "-scheme", "TouchTests", "-configuration", "Debug",
+                        "-destination", f"id={args.device}", "-parallel-testing-enabled", "NO",
+                        "-derivedDataPath", Path(directory) / "runner", "-resultBundlePath", result], check=True,
+                       env={**os.environ, "TEST_RUNNER_KOTOBA_QA_COMPACT": str(int(args.compact))})
+        subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", result, "--output-path", attachments,
+                        "--filter", "r2-dictation*"], check=True)
+        shot, = attachments.glob("*.png")
+        shutil.copyfile(shot, args.output / "r2-dictation.png")
+
+
 def run(args):
     simctl("bootstatus", args.device, "-b")
     simctl("install", args.device, args.app)
@@ -43,7 +60,10 @@ def run(args):
         extra = ["--ios-qa-compact"] if args.compact else []
         if scene.startswith("resume-"):
             extra += ["--qa-library", run_id]
-        simctl("launch", "--terminate-running-process", args.device, BUNDLE, "--ios-qa", scene, *extra)
+        if scene == "r2-dictation":
+            capture_keyboard(args)
+        else:
+            simctl("launch", "--terminate-running-process", args.device, BUNDLE, "--ios-qa", scene, *extra)
         deadline = time.monotonic() + 60
         while not marker.exists():
             if time.monotonic() > deadline:
@@ -52,12 +72,13 @@ def run(args):
         info = json.loads(marker.read_text())
         if info["scenario"] != scene or not info.get("ok"):
             raise RuntimeError(info)
-        if scene in SCREENS:
+        if scene in SCREENS or scene.startswith("r1-"):
             if info["header"]["y"] < info["safeTop"] or info["tabs"] and info["tabs"]["bottom"] > info["viewport"]["height"] - info["safeBottom"]:
                 raise RuntimeError(f"Content outside safe area: {info}")
             if args.compact and info["viewport"] != {"width": 393, "height": 852}:
                 raise RuntimeError(f"Incorrect compact viewport: {info}")
-            simctl("io", args.device, "screenshot", args.output / f"{scene}.png")
+            if scene != "r2-dictation":
+                simctl("io", args.device, "screenshot", args.output / f"{scene}.png")
         print(json.dumps(info, ensure_ascii=False), flush=True)
 
 
