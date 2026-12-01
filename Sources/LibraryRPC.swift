@@ -47,7 +47,7 @@ final class LibraryRPC {
         case "getStudyQueue":
             return try store.getStudyQueue(deckId: a.str("deckId"), mode: a.str("mode"), extraNew: a.int("extraNew"))
         case "rateCard": return try store.rateCard(a)
-        case "undoReview": return try store.undoReview()
+        case "undoReview": return try store.undoReview(deckId:a.str("deckId"), mode:a.str("mode"), reopenSessionId:a.str("reopenSessionId"))
         case "searchCards": return try store.searchCards(a)
         case "saveCard":
             guard var card = a["card"] as? Row else { throw fail("缺少卡片") }
@@ -193,14 +193,20 @@ final class LibraryRPC {
                 data = Data(lines.joined(separator: "\n").utf8)
             } else {
                 data = try self.store.sql.transaction {
-                    var snapshot: Row = ["version": 2, "settings":try self.store.sql.rows("SELECT * FROM settings").filter { Database.settings[$0.str("key")] != nil }]
-                    for table in ["decks", "cards", "revlog", "books", "chats", "anki_source_notes", "study_sessions", "dictation_progress"] {
-                        snapshot[table] = try self.store.sql.rows("SELECT * FROM " + table)
-                    }
-                    return try jsonData(snapshot)
+                    try jsonData(self.store.backupSnapshot())
                 }
             }
             try data.write(to: url, options: .atomic)
+        }
+    }
+
+    func restoreBackup(_ url: URL) async throws -> Row {
+        try await background {
+            let data = try Data(contentsOf: url)
+            guard let snapshot = (try? JSONSerialization.jsonObject(with: data)) as? Row else {
+                throw fail("备份无效，请选择完整的 Kotoba JSON 备份")
+            }
+            return try self.store.restoreBackup(snapshot)
         }
     }
 

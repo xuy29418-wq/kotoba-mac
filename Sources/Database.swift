@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import SQLite3
 
@@ -97,16 +98,19 @@ final class Database {
                 } else {
                     throw fail("设置值无效")
                 }
-                if ["dailyNewLimit", "dailyReviewLimit"].contains(key), !(0...100000).contains(Int(string) ?? -1) {
-                    throw fail("每日限额无效")
-                }
-                if key == "readerFontSize", !(14...26).contains(Int(string) ?? -1) {
-                    throw fail("阅读字号范围应为 14 至 26")
-                }
+                try validatePreference(key, string)
                 try sql.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", [key, string])
             }
         }
         return ["settings": try settingsValues()]
+    }
+    private func validatePreference(_ key: String, _ string: String) throws {
+        if ["dailyNewLimit", "dailyReviewLimit"].contains(key), !(0...100000).contains(Int(string) ?? -1) {
+            throw fail("每日限额无效")
+        }
+        if key == "readerFontSize", !(14...26).contains(Int(string) ?? -1) {
+            throw fail("阅读字号范围应为 14 至 26")
+        }
     }
     // Both the bookshelf and its word filters use these predicates.
     static let learning = "(c.state IN (1,3) OR (c.state=2 AND c.stability<14))"
@@ -284,9 +288,14 @@ final class Database {
         let id = a.str("cardId")
         guard (1...4).contains(rating) else { throw fail("评分必须在 1 到 4 之间") }
         let old = try rawCard(id)
+        if a.str("mode") == "dictation", old.flag("suspended") { throw fail("该词条已挂起，请重新加载听写") }
         var next = FSRS.outcomes(old, now: now)[rating - 1]
         next["updated_at"] = now
-        let previous = old.filter { FSRS.fields.contains($0.key) || $0.key == "updated_at" }
+        var previous = old.filter { FSRS.fields.contains($0.key) || $0.key == "updated_at" }
+        if !a.str("roundId").isEmpty {
+            previous["roundId"] = a.str("roundId")
+            previous["typed"] = a.str("typed")
+        }
         try writeSnapshot(next, id: id)
         try sql.execute(
             """
@@ -300,25 +309,65 @@ final class Database {
         return [
             "card": try cardObject(rawCard(id), now: now), "todayStats": try getTodayStats(),
             "decks": try getDecksSummary(),
-            "requeueIntraday": next.int("state") != 2,
+            "requeueIntraday": next.int("state") != 2, "reviewId": sqlite3_last_insert_rowid(sql.db),
         ]
     }
-    func undoReview() throws -> Row {
+    func undoReview(deckId: String = "", mode: String = "", reopenSessionId: String = "") throws -> Row {
         try sql.transaction {
-            guard
-                let log = try sql.rows(
-                    "SELECT * FROM revlog WHERE reviewed_at>=? AND reviewed_at<? ORDER BY id DESC LIMIT 1",
-                    [today, tomorrow]
-                ).first
-            else { throw fail("今天没有可以撤销的复习") }
-            let id = log.str("card_id")
-            try writeSnapshot(decoded(log.str("prev_state_json"), as: Row.self), id: id)
-            try sql.execute("DELETE FROM revlog WHERE id=?", [log.int("id")])
-            return [
-                "restoredCard": try cardObject(rawCard(id), now: epoch()),
-                "todayStats": try getTodayStats(),
-                "decks": try getDecksSummary(),
-            ]
+            let (filter, args) = scope(deckId)
+            guard let log = try sql.rows("""
+                SELECT r.* FROM revlog r JOIN cards c ON c.id=r.card_id
+                WHERE \(filter) AND r.reviewed_at>=? AND r.reviewed_at<? AND (?!='study' OR r.mode!='dictation')
+                ORDER BY r.id DESC LIMIT 1
+                """, args + [today, tomorrow, mode]).first else { throw fail("当前词书今天没有可以撤销的复习") }
+            let id = log.str("card_id"), review = log.int("id")
+            var state = try decoded(log.str("prev_state_json"), as: Row.self)
+            let round = state.str("roundId")
+            try sql.execute("DELETE FROM revlog WHERE id=?", [review])
+            // A later dictation grade on this card still counts. Rebuild its scheduling baseline.
+            for later in try sql.rows("SELECT * FROM revlog WHERE card_id=? AND id>? ORDER BY id", [id, review]) {
+                var baseline = try decoded(later.str("prev_state_json"), as: Row.self)
+                for key in FSRS.fields + ["updated_at"] { baseline[key] = state[key] }
+                let time = Int64(later.int("reviewed_at"))
+                state = FSRS.outcomes(state, now: time)[later.int("rating") - 1]
+                state["updated_at"] = time
+                try sql.execute("UPDATE revlog SET prev_state_json=?,new_state=?,scheduled_days=? WHERE id=?",
+                                [try jsonString(baseline), state.int("state"), state.int("scheduled_days"), later.int("id")])
+            }
+            try writeSnapshot(state, id: id)
+            var result: Row = ["restoredCard": try cardObject(rawCard(id), now: epoch()), "reviewId":review,
+                               "todayStats":try getTodayStats(), "decks":try getDecksSummary(),
+                               "roundId":round, "durationMs":log.int("duration_ms")]
+            if !round.isEmpty {
+                let prior = try sql.rows("""
+                    SELECT rating,json_extract(prev_state_json,'$.typed') typed FROM revlog
+                    WHERE card_id=? AND json_extract(prev_state_json,'$.roundId')=? ORDER BY id DESC LIMIT 1
+                    """, [id,round]).first
+                result["previousRating"] = prior?.int("rating") ?? 0
+                result["previousTyped"] = prior?.str("typed") ?? ""
+                if let session = try sql.rows("SELECT * FROM study_sessions WHERE id=? AND kind='study'", [round]).first {
+                    var items = try decoded(session.str("items_json"), as: [Row].self)
+                    if let i = items.firstIndex(where: { $0.str("cardId") == id }) {
+                        if let prior {
+                            items[i]["status"] = prior.int("rating") >= 3 ? "perfect" : "miss"
+                            items[i]["typed"] = prior.str("typed")
+                            items[i]["durationMs"] = max(0,items[i].int("durationMs") - log.int("duration_ms"))
+                        } else { items.remove(at:i) }
+                    }
+                    if round == reopenSessionId { result["reopenedItems"] = items }
+                    if items.isEmpty || round == reopenSessionId {
+                        try sql.execute("DELETE FROM study_sessions WHERE id=?", [round])
+                    } else {
+                        let correct = items.filter { $0.str("status") == "perfect" }.count
+                        let score = Int((Double(correct * 100) / Double(items.count)).rounded())
+                        try sql.execute("""
+                            UPDATE study_sessions SET items_json=?,total_count=?,correct_count=?,score=?,
+                              duration_ms=max(0,duration_ms-?) WHERE id=?
+                            """, [try jsonString(items),items.count,correct,score,log.int("duration_ms"),round])
+                    }
+                }
+            }
+            return result
         }
     }
     func searchCards(_ a: Row) throws -> Row {
@@ -327,6 +376,7 @@ final class Database {
             filter += " AND c.id IN (SELECT value FROM json_each(?))"
             args.append(try jsonString(ids))
         }
+        if a.flag("excludeSuspended") { filter += " AND c.suspended=0" }
         if a.flag("starredOnly") { filter += " AND c.starred=1" }
         let state = (a["stateFilter"] as? NSNumber)?.stringValue ?? a.str("stateFilter")
         let filters = [
@@ -360,5 +410,131 @@ final class Database {
             args + [min(1000, max(1, a["limit"] as? Int ?? 50)), max(0, a.int("offset"))])
         let now = epoch()
         return ["total": total, "cards": try rows.map { try cardObject($0, now: now) }]
+    }
+}
+
+extension Database {
+    static let backupTables = ["decks", "cards", "revlog", "books", "chats", "anki_source_notes",
+                               "study_sessions", "dictation_progress", "settings"]
+
+    func backupSnapshot() throws -> Row {
+        var snapshot: Row = ["version":2]
+        for table in Self.backupTables {
+            let rows = try sql.rows("SELECT * FROM " + table)
+            snapshot[table] = table == "settings" ? rows.filter { Self.settings[$0.str("key")] != nil } : rows
+        }
+        return snapshot
+    }
+
+    private static func validCounters(_ state: Row) -> Bool {
+        (0...3).contains(state.int("state")) && ["reps","lapses"].allSatisfy {
+            guard let number = state[$0] as? NSNumber, let value = Int(exactly:number) else { return false }
+            return value >= 0 && value < Int.max
+        }
+    }
+
+    private func validateBackupJSON(_ text: String, column: String, row: Row) -> Bool {
+        guard let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else { return false }
+        switch column {
+        case "prev_state_json":
+            guard let state = json as? Row else { return false }
+            return FSRS.fields.allSatisfy { key in
+                guard let n = state[key] as? NSNumber else { return false }
+                return CFGetTypeID(n) != CFBooleanGetTypeID() && n.doubleValue.isFinite
+            } && Self.validCounters(state)
+        case "progress_json":
+            guard let p = json as? Row, p.str("deckId") == row.str("deck_id"),
+                  p.str("drillType") == row.str("drill_type"), ["word","conjugation","mock"].contains(p.str("drillType"))
+            else { return false }
+            return ["order","mockIds","mockAnswers","completedCardIds","missedCardIds"].allSatisfy {
+                p[$0] == nil || p[$0] is [String]
+            } && (p["entries"] == nil || p["entries"] is [Row])
+        case "messages_json":
+            return (json as? [Row])?.allSatisfy { $0["role"] is String && $0["content"] is String } == true
+        case "chapters_json":
+            return (json as? [Row])?.allSatisfy { $0["paragraphs"] is [String] } == true
+        case "items_json":
+            guard let items = json as? [Row], !items.isEmpty, items.count == row.int("total_count"),
+                  ["study","dictation","mock"].contains(row.str("kind")) else { return false }
+            return items.allSatisfy { !$0.str("cardId").isEmpty && ["perfect","kana_only","miss"].contains($0.str("status")) }
+                && items.filter { $0.str("status") == "perfect" }.count == row.int("correct_count")
+        default: return json is [Row]
+        }
+    }
+
+    private func preserveDatabase() throws {
+        // A second connection reads the last committed WAL snapshot while our IMMEDIATE
+        // transaction keeps other writers out until the restore finishes.
+        let source = try SQL(path:directory.appendingPathComponent("kotoba.db").path, readOnly:true)
+        let url = directory.appendingPathComponent("kotoba.db.pre-restore-\(epoch())-\(UUID().uuidString).bak")
+        do {
+            let dest = try SQL(path:url.path)
+            guard let copy = sqlite3_backup_init(dest.db, "main", source.db, "main") else { throw dest.error }
+            let step = sqlite3_backup_step(copy, -1)
+            let finish = sqlite3_backup_finish(copy)
+            guard step == SQLITE_DONE, finish == SQLITE_OK else { throw dest.error }
+            // Keep the .bak independently readable, even from read-only storage.
+            try dest.script("PRAGMA journal_mode=DELETE")
+        } catch {
+            try? FileManager.default.removeItem(at:url)
+            throw fail("无法保存还原前数据库快照：" + error.localizedDescription)
+        }
+    }
+
+    func restoreBackup(_ snapshot: Row) throws -> Row {
+        if let version = snapshot["version"], version as? Int != 2 { throw fail("不支持的备份版本") }
+        var tables = [String:[Row]](), columns = [String:[String]]()
+        for table in Self.backupTables {
+            guard let rows = snapshot[table] as? [Row] else { throw fail("备份无效：缺少或损坏的数据表 " + table) }
+            let fields = try sql.rows("PRAGMA table_info(" + table + ")")
+            columns[table] = fields.map { $0.str("name") }
+            let keys = fields.filter { $0.int("pk") > 0 }.map { $0.str("name") }
+            var seen = Set<[String]>()
+            for row in rows {
+                for field in fields {
+                    let name = field.str("name")
+                    func invalid() -> NSError { fail("备份字段无效：" + table + "." + name) }
+                    guard let value = row[name] else { throw invalid() }
+                    if value is NSNull, !field.flag("notnull"), field.int("pk") == 0 { continue }
+                    if field.str("type") == "TEXT" {
+                        guard let text = value as? String, !keys.contains(name) || !text.isEmpty else { throw invalid() }
+                        if name.hasSuffix("_json"), !validateBackupJSON(text, column:name, row:row) { throw invalid() }
+                    } else {
+                        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                              n.doubleValue.isFinite else { throw invalid() }
+                        if field.str("type") == "INTEGER", Int64(exactly:n) == nil { throw invalid() }
+                    }
+                }
+                guard seen.insert(keys.map { row[$0] as? String ?? String(row.int($0)) }).inserted else { throw fail("备份主键重复：" + table) }
+            }
+            tables[table] = rows
+        }
+        let decks = Set(tables["decks"]!.map { $0.str("id") })
+        let cards = Set(tables["cards"]!.map { $0.str("id") })
+        guard tables["cards"]!.allSatisfy({ decks.contains($0.str("deck_id")) && !$0.str("word").isEmpty && Self.validCounters($0) }),
+              tables["revlog"]!.allSatisfy({ cards.contains($0.str("card_id")) && (1...4).contains($0.int("rating")) }),
+              tables["anki_source_notes"]!.allSatisfy({ cards.contains($0.str("card_id")) })
+        else { throw fail("备份中的词书、词条或评分记录无效") }
+        tables["settings"] = tables["settings"]!.filter { Self.settings[$0.str("key")] != nil }
+        for pref in tables["settings"]! {
+            let key = pref.str("key"), value = pref.str("value")
+            try validatePreference(key, value)
+        }
+        return try sql.transaction {
+            try preserveDatabase()
+            for table in Self.backupTables {
+                try sql.execute("DELETE FROM " + table)
+                let names = columns[table]!
+                let insert = try sql.statement("INSERT INTO " + table + "(" + names.joined(separator:",") + ") VALUES("
+                                               + names.map { _ in "?" }.joined(separator:",") + ")")
+                for row in tables[table]! { try insert.run(names.map { row[$0]! }) }
+            }
+            let active = try settingsValues()["activeDeckId"] ?? ""
+            if !["all","starred","mistakes-today"].contains(active), !decks.contains(active) {
+                try sql.execute("INSERT OR REPLACE INTO settings VALUES('activeDeckId','all')")
+            }
+            return ["restored":true, "counts":["decks":decks.count, "cards":cards.count, "revlog":tables["revlog"]!.count,
+                                               "books":tables["books"]!.count, "sessions":tables["study_sessions"]!.count]]
+        }
     }
 }

@@ -390,7 +390,12 @@ fn search(db: &Connection, a: &J) -> Result<J> {
         .filter(|ids| ids.iter().all(J::is_string))
         .map(serde_json::to_string)
         .transpose()?;
-    let from=format!("FROM cards c WHERE {SCOPE} AND {state} AND (?2=0 OR starred=1)
+    let suspended = if flag(a, "excludeSuspended") {
+        "c.suspended=0"
+    } else {
+        "1"
+    };
+    let from=format!("FROM cards c WHERE {suspended} AND {SCOPE} AND {state} AND (?2=0 OR starred=1)
         AND (?4 IS NULL OR c.id IN (SELECT value FROM json_each(?4)))
         AND (word LIKE ?3 ESCAPE '\\' OR reading LIKE ?3 ESCAPE '\\' OR meaning LIKE ?3 ESCAPE '\\' OR examples_json LIKE ?3 ESCAPE '\\')");
     let q = format!(
@@ -467,17 +472,106 @@ pub(super) fn rate(db: &Connection, a: &J) -> Result<J> {
     let grade = int(a, "rating");
     ensure!((1..=4).contains(&grade), "无效评分");
     let r = raw(db, id)?;
+    ensure!(
+        s(a, "mode") != "dictation" || !flag(&r, "suspended"),
+        "该词条已挂起，请重新加载听写"
+    );
     let now = now();
     let next = &fsrs::outcomes(&r, now)[grade as usize - 1];
     let mut old = json!({});
     for &k in fsrs::FIELDS {
         old[k] = r[k].clone()
     }
+    if !s(a, "roundId").is_empty() {
+        old["roundId"] = a["roundId"].clone();
+        old["typed"] = json!(s(a, "typed"));
+    }
     snapshot(db, id, next)?;
     db.execute("INSERT INTO revlog(card_id,deck_id,rating,mode,prev_state_json,new_state,scheduled_days,duration_ms,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?)",params![id,s(&r,"deck_id"),grade,a["mode"].as_str().unwrap_or("srs"),old.to_string(),int(next,"state"),int(next,"scheduled_days"),int(a,"durationMs").max(0),now])?;
     Ok(
-        json!({"card":card(&raw(db,id)?)?,"decks":decks(db)?,"todayStats":stats(db)?,"requeueIntraday":int(next,"state")!=2}),
+        json!({"reviewId":db.last_insert_rowid(),"card":card(&raw(db,id)?)?,"decks":decks(db)?,"todayStats":stats(db)?,"requeueIntraday":int(next,"state")!=2}),
     )
+}
+fn undo_review(db: &Connection, a: &J) -> Result<J> {
+    let log = rows(db, &format!("SELECT r.* FROM revlog r JOIN cards c ON c.id=r.card_id WHERE {SCOPE}
+        AND date(r.reviewed_at,'unixepoch','localtime')=date('now','localtime') AND (?2!='study' OR r.mode!='dictation')
+        ORDER BY r.id DESC LIMIT 1"), params![s(a,"deckId"),s(a,"mode")])?.pop().context("当前词书今天没有可以撤销的复习")?;
+    let id = s(&log, "card_id");
+    let review = int(&log, "id");
+    let duration = int(&log, "duration_ms");
+    let mut state: J = serde_json::from_str(s(&log, "prev_state_json"))?;
+    let round = s(&state, "roundId").to_owned();
+    db.execute("DELETE FROM revlog WHERE id=?", [review])?;
+    for later in rows(
+        db,
+        "SELECT * FROM revlog WHERE card_id=? AND id>? ORDER BY id",
+        params![id, review],
+    )? {
+        let mut baseline: J = serde_json::from_str(s(&later, "prev_state_json"))?;
+        for &key in fsrs::FIELDS {
+            baseline[key] = state[key].clone();
+        }
+        state = fsrs::outcomes(&state, int(&later, "reviewed_at"))
+            [int(&later, "rating") as usize - 1]
+            .clone();
+        db.execute(
+            "UPDATE revlog SET prev_state_json=?,new_state=?,scheduled_days=? WHERE id=?",
+            params![
+                baseline.to_string(),
+                int(&state, "state"),
+                int(&state, "scheduled_days"),
+                int(&later, "id")
+            ],
+        )?;
+    }
+    snapshot(db, id, &state)?;
+    let mut result = json!({"restoredCard":card(&raw(db,id)?)?,"decks":decks(db)?,"todayStats":stats(db)?,
+                             "roundId":round,"durationMs":duration,"reviewId":review});
+    if round.is_empty() {
+        return Ok(result);
+    }
+    let prior = rows(
+        db,
+        "SELECT rating,json_extract(prev_state_json,'$.typed') typed FROM revlog WHERE card_id=?
+                         AND json_extract(prev_state_json,'$.roundId')=? ORDER BY id DESC LIMIT 1",
+        params![id, round],
+    )?
+    .pop()
+    .unwrap_or(J::Null);
+    let rating = int(&prior, "rating");
+    result["previousRating"] = json!(rating);
+    result["previousTyped"] = json!(s(&prior, "typed"));
+    if let Some(session) = rows(
+        db,
+        "SELECT items_json FROM study_sessions WHERE id=? AND kind='study'",
+        [&round],
+    )?
+    .pop()
+    {
+        let mut items: Vec<J> = serde_json::from_str(s(&session, "items_json"))?;
+        if let Some(i) = items.iter().position(|item| s(item, "cardId") == id) {
+            if rating == 0 {
+                items.remove(i);
+            } else {
+                items[i]["status"] = json!(if rating >= 3 { "perfect" } else { "miss" });
+                items[i]["typed"] = result["previousTyped"].clone();
+                items[i]["durationMs"] = json!((int(&items[i], "durationMs") - duration).max(0));
+            }
+        }
+        let reopen = s(a, "reopenSessionId") == round;
+        if reopen {
+            result["reopenedItems"] = json!(items);
+        }
+        if reopen || items.is_empty() {
+            db.execute("DELETE FROM study_sessions WHERE id=?", [&round])?;
+        } else {
+            let correct = items.iter().filter(|i| s(i, "status") == "perfect").count();
+            let score = (correct as f64 * 100.0 / items.len() as f64).round() as i64;
+            db.execute("UPDATE study_sessions SET items_json=?,total_count=?,correct_count=?,score=?,duration_ms=max(0,duration_ms-?) WHERE id=?",
+                       params![serde_json::to_string(&items)?, items.len(), correct, score, duration, round])?;
+        }
+    }
+    Ok(result)
 }
 fn analytics(db: &Connection, id: &str) -> Result<J> {
     let logs = format!(" FROM revlog r JOIN cards c ON r.card_id=c.id WHERE {SCOPE}");
@@ -637,16 +731,7 @@ pub fn backup(db: &Connection, tsv: bool) -> Result<Vec<u8>> {
         return Ok(lines.join("\n").into_bytes());
     }
     let mut out = json!({"version":2,"settings":prefs(db)?.as_object().unwrap().iter().map(|(k,v)|json!({"key":k,"value":v})).collect::<Vec<_>>()});
-    for table in [
-        "decks",
-        "cards",
-        "revlog",
-        "books",
-        "chats",
-        "anki_source_notes",
-        "study_sessions",
-        "dictation_progress",
-    ] {
+    for &table in BACKUP_TABLES.iter().filter(|&&t| t != "settings") {
         out[table] = json!(rows(db, &format!("SELECT * FROM {table}"), [])?)
     }
     Ok(serde_json::to_vec(&out)?)
@@ -669,13 +754,7 @@ pub fn rpc(db: &Connection, method: &str, a: &J) -> Result<J> {
         "getDictationProgress" => sessions::get_progress(db, a)?,
         "saveDictationProgress" => sessions::save_progress(db, a)?,
         "resetDictationProgress" => sessions::reset_progress(db, a)?,
-        "undoReview" => {
-            let log=one(db,"SELECT * FROM revlog WHERE date(reviewed_at,'unixepoch','localtime')=date('now','localtime') ORDER BY id DESC LIMIT 1",[])?;
-            let id = s(&log, "card_id");
-            snapshot(db, id, &serde_json::from_str(s(&log, "prev_state_json"))?)?;
-            db.execute("DELETE FROM revlog WHERE id=?", [int(&log, "id")])?;
-            json!({"restoredCard":card(&raw(db,id)?)?,"decks":decks(db)?,"todayStats":stats(db)?})
-        }
+        "undoReview" => undo_review(db, a)?,
         "saveCard" => json!({"card":merge(db,&a["card"],&a["origin"],None)?}),
         "batchSaveCards" => {
             let saved = a["cards"]
@@ -814,4 +893,214 @@ pub fn rpc(db: &Connection, method: &str, a: &J) -> Result<J> {
         }
         _ => bail!("未知模块接口：{method}"),
     })
+}
+
+const BACKUP_TABLES: &[&str] = &[
+    "decks",
+    "cards",
+    "revlog",
+    "books",
+    "chats",
+    "anki_source_notes",
+    "study_sessions",
+    "dictation_progress",
+    "settings",
+];
+
+fn valid_counters(v: &J) -> bool {
+    (0..=3).contains(&int(v, "state"))
+        && ["reps", "lapses"]
+            .iter()
+            .all(|&k| v[k].as_i64().is_some_and(|n| (0..i64::MAX).contains(&n)))
+}
+
+fn valid_backup_json(column: &str, text: &str, row: &J) -> bool {
+    let Ok(v) = serde_json::from_str::<J>(text) else {
+        return false;
+    };
+    match column {
+        "prev_state_json" => {
+            fsrs::FIELDS
+                .iter()
+                .filter(|&&k| k != "updated_at")
+                .all(|&k| v[k].is_number())
+                && valid_counters(&v)
+        }
+        "progress_json" => {
+            v.is_object()
+                && s(&v, "deckId") == s(row, "deck_id")
+                && s(&v, "drillType") == s(row, "drill_type")
+                && matches!(s(&v, "drillType"), "word" | "conjugation" | "mock")
+                && [
+                    "order",
+                    "mockIds",
+                    "mockAnswers",
+                    "completedCardIds",
+                    "missedCardIds",
+                ]
+                .iter()
+                .all(|&k| {
+                    v.get(k).is_none_or(|x| {
+                        x.as_array().is_some_and(|ids| ids.iter().all(J::is_string))
+                    })
+                })
+                && v.get("entries").is_none_or(|x| {
+                    x.as_array()
+                        .is_some_and(|items| items.iter().all(J::is_object))
+                })
+        }
+        "items_json" => v.as_array().is_some_and(|items| {
+            !items.is_empty()
+                && items.len() as i64 == int(row, "total_count")
+                && matches!(s(row, "kind"), "study" | "dictation" | "mock")
+                && items.iter().all(|i| {
+                    !s(i, "cardId").is_empty()
+                        && matches!(s(i, "status"), "perfect" | "kana_only" | "miss")
+                })
+                && items.iter().filter(|i| s(i, "status") == "perfect").count() as i64
+                    == int(row, "correct_count")
+        }),
+        _ => v.as_array().is_some_and(|list| {
+            list.iter().all(|item| {
+                item.is_object()
+                    && match column {
+                        "chapters_json" => item["paragraphs"]
+                            .as_array()
+                            .is_some_and(|p| p.iter().all(J::is_string)),
+                        "messages_json" => item["role"].is_string() && item["content"].is_string(),
+                        _ => true,
+                    }
+            })
+        }),
+    }
+}
+
+pub fn restore_backup(db: &mut Connection, root: &Path, data: &J) -> Result<J> {
+    use std::collections::HashSet;
+    ensure!(
+        data.get("version").is_none_or(|v| v.as_i64() == Some(2)),
+        "不支持的备份版本"
+    );
+    let mut columns = HashMap::new();
+    for &table in BACKUP_TABLES {
+        let records = data[table]
+            .as_array()
+            .with_context(|| format!("备份无效：缺少或损坏的数据表 {table}"))?;
+        let fields = rows(db, &format!("PRAGMA table_info({table})"), [])?;
+        let mut seen = HashSet::new();
+        for row in records {
+            let mut key = Vec::new();
+            for field in &fields {
+                let col = s(field, "name");
+                let val = row
+                    .get(col)
+                    .with_context(|| format!("备份字段缺失：{table}.{col}"))?;
+                let pk = int(field, "pk") > 0;
+                let valid = match s(field, "type") {
+                    "INTEGER" => val.as_i64().is_some(),
+                    "REAL" => val.is_number(),
+                    "TEXT" => val.as_str().is_some_and(|t| {
+                        (!pk || !t.is_empty())
+                            && (!col.ends_with("_json") || valid_backup_json(col, t, row))
+                    }),
+                    _ => false,
+                };
+                ensure!(
+                    valid || (val.is_null() && !pk && int(field, "notnull") == 0),
+                    "备份字段无效：{table}.{col}"
+                );
+                if pk {
+                    key.push(val.to_string());
+                }
+            }
+            ensure!(seen.insert(key), "备份主键重复：{table}");
+        }
+        columns.insert(
+            table,
+            fields
+                .iter()
+                .map(|f| s(f, "name").to_owned())
+                .collect::<Vec<_>>(),
+        );
+    }
+    let decks: HashSet<_> = array(data, "decks").iter().map(|d| s(d, "id")).collect();
+    let cards: HashSet<_> = array(data, "cards").iter().map(|c| s(c, "id")).collect();
+    ensure!(
+        array(data, "cards")
+            .iter()
+            .all(|c| decks.contains(s(c, "deck_id"))
+                && !s(c, "word").is_empty()
+                && valid_counters(c))
+            && array(data, "revlog")
+                .iter()
+                .all(|r| cards.contains(s(r, "card_id")) && (1..=4).contains(&int(r, "rating")))
+            && array(data, "anki_source_notes")
+                .iter()
+                .all(|r| cards.contains(s(r, "card_id"))),
+        "备份中的词书、词条或评分记录无效"
+    );
+    for pref in array(data, "settings") {
+        let v = s(pref, "value").parse::<i64>().unwrap_or(-1);
+        match s(pref, "key") {
+            "dailyNewLimit" | "dailyReviewLimit" => ensure!((0..=100000).contains(&v), "无效限额"),
+            "readerFontSize" => ensure!((14..=26).contains(&v), "无效阅读字号"),
+            _ => (),
+        }
+    }
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let backup_path = root.join(format!(
+        "kotoba.db.pre-restore-{}-{}.bak",
+        now(),
+        uuid::Uuid::new_v4()
+    ));
+    let source = Connection::open_with_flags(
+        root.join("kotoba.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    if let Err(err) = source.backup(rusqlite::DatabaseName::Main, &backup_path, None) {
+        let _ = fs::remove_file(backup_path);
+        bail!("无法保存还原前数据库快照：{err}");
+    }
+    Connection::open(&backup_path)?.execute_batch("PRAGMA journal_mode=DELETE")?;
+    for &table in BACKUP_TABLES {
+        tx.execute(&format!("DELETE FROM {table}"), [])?;
+        let names = &columns[table];
+        let marks = vec!["?"; names.len()].join(",");
+        let mut insert = tx.prepare(&format!(
+            "INSERT INTO {table}({}) VALUES({marks})",
+            names.join(",")
+        ))?;
+        for row in array(data, table) {
+            if table == "settings" && !PREFS.iter().any(|p| p.0 == s(row, "key")) {
+                continue;
+            }
+            let values = names.iter().map(|k| {
+                use rusqlite::types::Value;
+                let v = &row[k.as_str()];
+                if let Some(text) = v.as_str() {
+                    Value::Text(text.to_owned())
+                } else if let Some(n) = v.as_i64() {
+                    Value::Integer(n)
+                } else if let Some(n) = v.as_f64() {
+                    Value::Real(n)
+                } else {
+                    Value::Null
+                }
+            });
+            insert.execute(rusqlite::params_from_iter(values))?;
+        }
+    }
+    let settings = prefs(&tx)?;
+    let active = s(&settings, "activeDeckId");
+    if !matches!(active, "all" | "starred" | "mistakes-today") && !decks.contains(active) {
+        tx.execute(
+            "INSERT OR REPLACE INTO settings VALUES('activeDeckId','all')",
+            [],
+        )?;
+    }
+    tx.commit()?;
+    Ok(
+        json!({"restored":true,"counts":{"decks":decks.len(),"cards":cards.len(),"revlog":array(data,"revlog").len(),
+        "books":array(data,"books").len(),"sessions":array(data,"study_sessions").len()}}),
+    )
 }

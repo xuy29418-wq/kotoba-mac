@@ -704,3 +704,76 @@ fn dictation_progress_round_trips_by_deck_and_drill_with_atomic_ratings() -> Res
     );
     Ok(())
 }
+
+#[test]
+fn full_restore_round_trips_wal_data_and_rejects_partial_backups() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = store::open(&dir.path().join("kotoba.db"))?;
+    store::rpc(&db, "bootstrap", &J::Null)?;
+    store::rpc(
+        &db,
+        "saveChat",
+        &json!({"chatId":"global","messages":[{"role":"user","content":"恢复"}]}),
+    )?;
+    let original: J = serde_json::from_slice(&store::backup(&db, false)?)?;
+    db.execute("UPDATE chats SET messages_json='[]'", [])?;
+    let mut incomplete = original.clone();
+    incomplete.as_object_mut().unwrap().remove("books");
+    assert!(store::restore_backup(&mut db, dir.path(), &incomplete).is_err());
+    assert_eq!(store::rpc(&db, "getChat", &J::Null)?["messages"], json!([]));
+    let result = store::restore_backup(&mut db, dir.path(), &original)?;
+    assert_eq!(result["counts"]["cards"], array(&original, "cards").len());
+    assert_eq!(
+        serde_json::from_slice::<J>(&store::backup(&db, false)?)?,
+        original
+    );
+    let copy = fs::read_dir(dir.path())?
+        .filter_map(|p| p.ok())
+        .map(|entry| entry.path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "bak"))
+        .context("missing backup")?;
+    assert_eq!(
+        store::rpc(
+            &Connection::open_with_flags(copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?,
+            "getChat",
+            &J::Null
+        )?["messages"],
+        json!([])
+    );
+    Ok(())
+}
+
+#[test]
+fn scoped_study_undo_keeps_later_dictation_and_filters_suspended_resume() -> Result<()> {
+    let dir = tempdir()?;
+    let app = App::open(dir.path().into())?;
+    app.sync_rpc("bootstrap", &J::Null)?;
+    let card = &app.sync_rpc("searchCards", &json!({"deckId":"starter-en"}))?["cards"][0]["id"];
+    let other = &app.sync_rpc("searchCards", &json!({"deckId":"starter-ja"}))?["cards"][0]["id"];
+    app.sync_rpc("rateCard", &json!({"cardId":card,"rating":1,"roundId":"r"}))?;
+    app.sync_rpc("saveStudySession",&json!({"id":"r","deckId":"starter-en","kind":"study","items":[{"cardId":card,"status":"miss"}]}))?;
+    app.sync_rpc("rateCard", &json!({"cardId":other,"rating":3}))?;
+    app.sync_rpc(
+        "rateCard",
+        &json!({"cardId":card,"rating":4,"mode":"dictation"}),
+    )?;
+    let result = app.sync_rpc(
+        "undoReview",
+        &json!({"deckId":"starter-en","mode":"study","reopenSessionId":"r"}),
+    )?;
+    assert_eq!(result["restoredCard"]["id"], *card);
+    assert_eq!(result["restoredCard"]["reps"], 1);
+    assert_eq!(result["restoredCard"]["scheduledDays"], 16);
+    assert_eq!(result["reopenedItems"], json!([]));
+    assert!(app
+        .sync_rpc("undoReview", &json!({"deckId":"starter-en","mode":"study"}))
+        .is_err());
+    app.sync_rpc("updateCardMeta", &json!({"cardId":card,"suspended":true}))?;
+    let visible = app.sync_rpc(
+        "searchCards",
+        &json!({"cardIds":[card,other],"excludeSuspended":true}),
+    )?;
+    assert_eq!(visible["total"], 1);
+    assert_eq!(visible["cards"][0]["id"], *other);
+    Ok(())
+}

@@ -211,7 +211,7 @@ class KotobaApp {
     window.__kotobaApp = this;
   }
 
-  async bootstrapData() {
+  async bootstrapData({restored = false} = {}) {
     try {
       const data = await rpc('bootstrap', {});
       this.state.decks = data?.decks || [];
@@ -221,6 +221,17 @@ class KotobaApp {
       this.state.directory = data?.directory || '';
       const warnings = [data?.importWarning && `Anki 自动同步提示：${data.importWarning}`, data?.providers?.configWarning];
       if (warnings.some(Boolean)) showToast(warnings.filter(Boolean).join(' · '), 'warn', 5000);
+      if (restored) {
+        const {lexicon, reader, dictation} = this.views;
+        clearTimeout(lexicon.debounceTimer);
+        lexicon.requestId++;
+        lexicon.editing = lexicon.creatingNew = false;
+        lexicon.selectedCard = reader.activeBook = null;
+        lexicon.query = '';
+        lexicon.stateFilter = 'all';
+        lexicon.deckFilter = this.state.settings.activeDeckId;
+        dictation.deckId = undefined;
+      }
       if (iosShell) await this.ensureBook();
       this.applyTheme();
       this.renderDeckSelector();
@@ -409,7 +420,18 @@ class KotobaApp {
     else await this.switchTab('dictation',{retry:{session,cards}});
   }
 
+  async flushBeforeQuit() {
+    const {study, dictation} = this.views;
+    await Promise.all([study.finish(false), dictation.flush()]);
+  }
+
+  get practiceBusy() {
+    const {study, dictation} = this.views;
+    return study.busyRating || study.archiving || dictation.savingGrade || dictation.archiving;
+  }
+
   async selectDeck(id) {
+    if (this.practiceBusy) return;
     this.closePhonePanels();
     this.state.settings.activeDeckId = id;
     this.views.study.extraNew = 0;
@@ -462,7 +484,7 @@ class KotobaApp {
     const mock = !study && view.drillType === 'mock';
     const total = study ? view.roundTotal : (mock ? view.mockItems : view.items).length;
     const reviewed = (study ? view.roundItems : view.entries).length;
-    const index = study ? reviewed : mock ? view.mockFocusIdx : view.index;
+    const index = study ? view.roundPosition - 1 : mock ? view.mockFocusIdx : view.index;
     const current = view.saved?.totalCount ?? Math.min(index + 1, total);
     const track = document.querySelector('.focus-progress [role=progressbar]');
     track.setAttribute('aria-valuemax', total || 1);
@@ -475,7 +497,7 @@ class KotobaApp {
 
   async switchTab(tabId, payload = null) {
     if (!this.views[tabId]) return;
-    if (this.views.study.busyRating || this.views.dictation.savingGrade || this.views.dictation.archiving) return;
+    if (this.practiceBusy) return;
     const navigation = this.navigation = (this.navigation || 0) + 1;
     const leavingFocus = this.hasQueue;
     if (leavingFocus) {

@@ -275,6 +275,10 @@ pub(super) fn sync_profile(
             if let Some(old) = old {
                 updated += 1;
                 if int(&old, "user_edited") != 0 {
+                    db.execute(
+                        "INSERT OR REPLACE INTO anki_source_notes VALUES(?,?)",
+                        params![cid, note.as_str().unwrap_or("")],
+                    )?;
                     continue;
                 }
                 c["deckId"] = old["deck_id"].clone();
@@ -284,10 +288,10 @@ pub(super) fn sync_profile(
                     [&cid],
                 )?
                 .pop();
-                if baseline
-                    .as_ref()
-                    .is_some_and(|r| r["original_note"] != old["note"])
-                {
+                if baseline.as_ref().map_or(
+                    !s(&old, "note").is_empty() && note.as_str().unwrap_or("").is_empty(),
+                    |r| r["original_note"] != old["note"],
+                ) {
                     c["note"] = old["note"].clone();
                 }
             } else {

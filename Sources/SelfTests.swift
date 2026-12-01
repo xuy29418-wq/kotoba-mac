@@ -119,6 +119,8 @@ private func testImporters() throws {
     let root = build.appendingPathComponent("self-test-tmp").appendingPathComponent(UUID().uuidString)
     try testScheduler()
     try testStore(Database(directory: root))
+    try testRestoreAndUndo(root.appendingPathComponent("restore-undo"))
+    try await testBackupFileRPC(root.appendingPathComponent("backup-file"))
     try testImporters()
     try testWAL(root.appendingPathComponent("wal"))
     try await testAudio(root.appendingPathComponent("audio"))
@@ -163,6 +165,19 @@ private func testWAL(_ root: URL) throws {
     try writer.execute("UPDATE notes SET flds=?", ["～際に\u{1f}正式场合"])
     _ = try AnkiImporter.sync(store, source: source, selected:[7])
     try check(try store.rawCard(importedID).str("note").isEmpty, "Cleared user note overwritten")
+    try writer.script("INSERT INTO fields VALUES(5,0,'Word'),(5,1,'Meaning'); INSERT INTO cards VALUES(2,7)")
+    try writer.execute("INSERT INTO notes VALUES(2,5,?)", ["glass\u{1f}玻璃"])
+    let vocab = "anki-" + digest(source.lastPathComponent) + "-7-anki-2"
+    _ = try AnkiImporter.sync(store, source:source, selected:[7])
+    try check(try store.sql.count("SELECT count(*) FROM anki_source_notes WHERE card_id=?", [vocab]) == 1, "Vocabulary note baseline")
+    _ = try store.updateCardMeta(["cardId":vocab, "note":"我的联想"])
+    for legacy in [false,true] {
+        if legacy { try store.sql.execute("DELETE FROM anki_source_notes WHERE card_id=?", [vocab]) }
+        try writer.execute("UPDATE notes SET flds=? WHERE id=2", ["glass\u{1f}玻璃杯"])
+        _ = try AnkiImporter.sync(store, source:source, selected:[7])
+        let card = try store.rawCard(vocab)
+        try check(card.str("note") == "我的联想" && card.str("meaning") == "玻璃杯", "Vocabulary sync preserves personal mnemonic")
+    }
     let remaining = try FileManager.default.contentsOfDirectory(atPath: store.directory.path)
     try check(!remaining.contains(where: { $0.hasPrefix("tmp-anki-") }), "Anki snapshot leaked")
 }
@@ -294,4 +309,102 @@ private func testArchives(_ root: URL) throws {
     try check(summary.int("completedToday")==2, "Dictation and study archive count each completed card once")
     _ = try reopened.resetDictationProgress(key)
     try check(try reopened.getDictationProgress(key)["progress"] is NSNull, "Explicit reset")
+}
+
+private func testRestoreAndUndo(_ root: URL) throws {
+    let db = try Database(directory:root)
+    try db.bootstrap(seedExamples:false)
+    try db.insertDeck("b", title:"第二本", group:"测试", lang:"ja", order:0)
+    for (id, deck) in [("a","inbox"), ("b","b")] {
+        _ = try db.saveCard(["id":id,"deckId":deck,"word":id,"reading":id])
+    }
+    _ = try db.updateCardMeta(["cardId":"a","starred":true])
+    _ = try db.rateCard(["cardId":"a","rating":1,"roundId":"round","durationMs":200])
+    _ = try db.saveStudySession(["id":"round","kind":"study","deckId":"inbox","durationMs":600,
+        "items":[["cardId":"a","status":"perfect","durationMs":600]],
+        "finalRating":["cardId":"a","rating":3,"roundId":"round","durationMs":400]])
+    _ = try db.rateCard(["cardId":"b","rating":3])
+    _ = try db.rateCard(["cardId":"a","rating":4,"mode":"dictation"])
+    try expectFailure("empty scope") { _ = try db.undoReview(deckId:"absent",mode:"study") }
+    let undone = try db.undoReview(deckId:"starred",mode:"study")
+    let archive = try db.listStudySessions(["deckId":"inbox"])["sessions"] as? [Row]
+    try check(undone.int("previousRating")==1 && archive?.first?.int("correctCount")==0
+              && archive?.first?.int("durationMs")==200, "Scoped undo revises the archived final answer")
+    try check(try db.rawCard("b").int("reps")==1 && db.rawCard("a").int("reps")==2,
+              "Later dictation and other book survive undo")
+    let reopened = try db.undoReview(deckId:"mistakes-today", mode:"study", reopenSessionId:"round")
+    try check((reopened["reopenedItems"] as? [Row])?.isEmpty == true && (try db.sql.count("SELECT count(*) FROM study_sessions"))==0,
+              "Reopen removes an empty archive")
+    try expectFailure("only dictation in deck") { _ = try db.undoReview(deckId:"inbox", mode:"study") }
+    _ = try db.undoReview(deckId:"all", mode:"study")
+    try check(try db.rawCard("a").int("reps")==1 && db.rawCard("a").int("scheduled_days")==16, "Replayed dictation FSRS baseline")
+    _ = try db.rateCard(["cardId":"b","rating":3],now:db.today-1)
+    try expectFailure("yesterday is outside scope") { _ = try db.undoReview(deckId:"b",mode:"study") }
+    _ = try db.updateCardMeta(["cardId":"a","suspended":true])
+    try expectFailure("suspended in-flight dictation") { _ = try db.rateCard(["cardId":"a","rating":1,"mode":"dictation"]) }
+    let ids = ["a","b"]
+    try check(try db.searchCards(["cardIds":ids]).int("total")==2
+              && db.searchCards(["cardIds":ids,"excludeSuspended":true]).int("total")==1, "Suspended resume filter")
+
+    _ = try db.saveChat("global", messages:[["role":"user","content":"备份测试"]])
+    try db.sql.execute("INSERT INTO anki_source_notes VALUES('a','')")
+    _ = try db.saveStudySession(["id":"mock","deckId":"b","kind":"mock","items":[["cardId":"b","status":"miss"]]])
+    _ = try db.saveDictationProgress(["deckId":"b","drillType":"word","roundId":"partial","order":["b"]])
+    _ = try db.saveSettings(["activeDeckId":"b"])
+    let original = try db.sql.transaction { try db.backupSnapshot() }
+    let snapshot = try decoded(jsonString(original), as:Row.self)
+    _ = try db.updateCardMeta(["cardId":"a","note":"仅在还原前存在"])
+    let before = try jsonString(db.backupSnapshot())
+    var invalid = snapshot
+    invalid.removeValue(forKey:"books")
+    try expectFailure("missing table") { _ = try db.restoreBackup(invalid) }
+    invalid = snapshot
+    invalid["chats"] = [["id":"global","messages_json":"{}","updated_at":0]]
+    try expectFailure("invalid nested JSON") { _ = try db.restoreBackup(invalid) }
+    invalid = snapshot
+    invalid["cards"] = [["id":"missing-fields"]]
+    try expectFailure("incomplete row") { _ = try db.restoreBackup(invalid) }
+    invalid = snapshot
+    invalid["decks"] = []
+    try expectFailure("orphaned cards") { _ = try db.restoreBackup(invalid) }
+    try check(try jsonString(db.backupSnapshot())==before, "Rejected backup leaves all tables untouched")
+    let restored = try db.restoreBackup(snapshot)
+    let counts = restored["counts"] as? Row ?? [:]
+    try check(restored.flag("restored") && counts.int("cards")==2 && counts.int("sessions")==1
+              && counts.int("revlog")==2 && counts.int("books")==2, "Restored counts")
+    try check(try jsonString(db.backupSnapshot())==jsonString(original), "All nine backup tables round trip")
+    let files = try FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)
+    let copies = files.filter { $0.lastPathComponent.hasPrefix("kotoba.db.pre-restore-") && $0.pathExtension=="bak" }
+    try check(copies.count==1, "Only a validated restore creates a safety copy")
+    let copy = try SQL(path:copies[0].path,readOnly:true)
+    try check(try copy.rows("SELECT note FROM cards WHERE id='a'").first?.str("note")=="仅在还原前存在", "Safety copy includes committed WAL rows")
+    var legacy = snapshot
+    legacy.removeValue(forKey:"version")
+    legacy["settings"] = [["key":"activeDeckId","value":"absent"],["key":"chatKey","value":"ignored"]]
+    _ = try db.restoreBackup(legacy)
+    try check(try db.settingsValues()["activeDeckId"]=="all" && db.sql.count("SELECT count(*) FROM settings WHERE key='chatKey'")==0, "Legacy backup settings whitelist and valid active deck")
+    // Force a late write failure after previous tables were replaced.
+    let stable = try jsonString(db.backupSnapshot())
+    try db.sql.script("CREATE TEMP TRIGGER reject_progress BEFORE INSERT ON dictation_progress BEGIN SELECT RAISE(ABORT,'fixture'); END")
+    try expectFailure("mid-restore failure") { _ = try db.restoreBackup(snapshot) }
+    try check(try jsonString(db.backupSnapshot())==stable, "Restore rolls back across all tables")
+}
+
+@MainActor private func testBackupFileRPC(_ root: URL) async throws {
+    let db = try Database(directory:root)
+    let library = try LibraryRPC(store:db, staging:root, testing:true, seedExamples:false)
+    try db.bootstrap(seedExamples:false)
+    let url = root.appendingPathComponent("backup.json")
+    try await library.export(url)
+    _ = try db.saveCard(["word":"还原前"])
+    let result = try await library.restoreBackup(url)
+    try check(result.flag("restored") && (try db.sql.count("SELECT count(*) FROM cards")) == 0,
+              "Exported JSON file restores through LibraryRPC")
+    try Data("{broken".utf8).write(to:url)
+    do { _ = try await library.restoreBackup(url) }
+    catch {
+        try check(error.localizedDescription.contains("备份无效"), "Malformed JSON has a Chinese error")
+        return
+    }
+    throw fail("Malformed backup file accepted")
 }

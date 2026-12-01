@@ -1,3 +1,4 @@
+import { sheet } from './decks.js';
 import { phonetics } from './language.js';
 // ⌘3 Immersion Reader & Bookshelf — EPUB/PDF/DOCX/MD/OCR + Instant JLPT/macOS Lookup + AI Companion.
 
@@ -38,7 +39,7 @@ export class ReaderView {
     try {
       const res = await rpc('listBooks', {});
       this.books = Array.isArray(res?.books) ? res.books : [];
-      const targetId = selectId || this.activeBook?.id || this.books[0]?.id;
+      const targetId = selectId || this.books.find(b => b.id === this.activeBook?.id)?.id || this.books[0]?.id;
       if (targetId) {
         await this.openBook(targetId, false);
       } else {
@@ -423,14 +424,17 @@ export class ReaderView {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const id = btn.dataset.delBook;
-        try {
+        const title = this.books.find(b => b.id === id)?.title || '该读物';
+        const { d, body, action } = sheet('移除《' + title + '》？');
+        body.innerHTML = '<p>将移除这本读物、伴读聊天记录和库内副本。已收藏的生词会保留。</p><div class="deck-buttons"><button class="btn btn-secondary" data-cancel>取消</button><button class="btn btn-primary" data-confirm>确认移除</button></div>';
+        action('[data-cancel]', () => d.close());
+        action('[data-confirm]', async () => {
           await rpc('deleteBook', { bookId: id });
+          d.close();
           if (this.activeBook?.id === id) this.activeBook = null;
           await this.loadBooks();
           showToast('已从书架移除（已收藏单词保留）', 'info');
-        } catch (err) {
-          showToast(`删除失败：${err.message || err}`, 'error');
-        }
+        });
       });
     });
 

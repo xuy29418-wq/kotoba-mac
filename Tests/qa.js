@@ -252,6 +252,18 @@
     firstAnswer.value = '近づく';
     firstAnswer.dispatchEvent(new Event('input', { bubbles: true }));
     key('Enter', { metaKey: true }, firstAnswer);
+    const submittedId = app.views.dictation.roundId;
+    const nextSet = $('#mock-next-set'), retryMiss = $('#mock-retry-miss');
+    assert('mock_archive_locks_both_buttons', nextSet?.disabled && retryMiss?.disabled);
+    nextSet.click();
+    retryMiss.click();
+    await app.selectDeck('inbox');
+    await eventually('mock_double_click_keeps_submitted_scorecard', async () => {
+      const {sessions} = await callNative('listStudySessions',{deckId:'qa-ja'});
+      const matches = sessions.filter(item => item.id === submittedId);
+      return matches.length === 1 && matches[0].score === 50 && matches[0].items.length === 2 &&
+        app.views.dictation.roundId === submittedId && app.state.settings.activeDeckId === 'qa-ja' && !$('#mock-next-set').disabled;
+    });
     await sleep(100);
     assert('mock_two_item_score', /^50\s*\/\s*100$/.test($('.mock-score-num')?.textContent.trim()));
     assert('mock_two_graded_rows', document.querySelectorAll('.mock-res-row').length === 2 &&
@@ -517,6 +529,106 @@
     const exams = await callNative('listStudySessions',{deckId:'qa-en'});
     assert('desktop_saved_mock_scorecard',exams.sessions.some(s=>s.kind==='mock' && s.score===100 && s.items.length===10));
 
+    // Use an isolated deck so requeue/undo/quit checks leave the original screenshot fixtures alone.
+    await callNative('qaSeed',{cards:[
+      {id:'p1-a',deckId:'p1',word:'alpha',lang:'en',freqOrder:1},
+      {id:'p1-b',deckId:'p1',word:'beta',lang:'en',freqOrder:2},
+    ]});
+    await app.switchTab('study');
+    await app.selectDeck('p1');
+    const study = app.views.study;
+    const grade = async rating => { study.reveal(); await study.rate(rating); };
+    const firstGrade = grade(1);
+    await app.selectDeck('qa-en');
+    await firstGrade;
+    assert('rating_blocks_sidebar_deck_change', app.state.settings.activeDeckId === 'p1' &&
+      (await callNative('bootstrap')).settings.activeDeckId === 'p1');
+    assert('again_requeues_updated_card', study.queue.map(c => c.id).join() === 'p1-b,p1-a' &&
+      study.queue[1].reps === 1 && study.roundPosition === 2);
+    await grade(3);
+    await grade(1);
+    const p1Round = study.roundId;
+    assert('last_again_keeps_round_open', study.currentCard?.id === 'p1-a' && study.currentCard.reps === 2 &&
+      !study.saved && study.roundTotal === 2 && study.roundPosition === 2 &&
+      !(await callNative('listStudySessions',{deckId:'p1'})).sessions.length);
+    await grade(3);
+    assert('retest_archives_one_final_result_per_word', study.saved?.id === p1Round && study.saved.totalCount === 2 &&
+      study.saved.correctCount === 2 && new Set(study.saved.items.map(i => i.cardId)).size === 2);
+    $('dialog.session-sheet[open]').close();
+    await callNative('rateCard',{cardId:english.id, rating:3});
+    await study.undo();
+    assert('archived_undo_reopens_matching_scope', study.currentCard?.id === 'p1-a' && study.currentCard.reps === 2 &&
+      study.roundItems.find(i=>i.cardId==='p1-a')?.status === 'miss' && !(await callNative('listStudySessions',{deckId:'p1'})).sessions.length);
+    study.reveal();
+    const inFlight = study.rate(1);
+    await Promise.all([inFlight,app.flushBeforeQuit(),app.flushBeforeQuit()]);
+    const partial = (await callNative('listStudySessions',{deckId:'p1'})).sessions;
+    assert('quit_flush_archives_pending_grade_once', partial.length === 1 && partial[0].id === p1Round &&
+      partial[0].totalCount === 2 && partial[0].correctCount === 1);
+
+    await callNative('saveDictationProgress',{deckId:'p1',drillType:'word',roundId:'resume-p1',order:['p1-a','p1-b'],currentIndex:0});
+    await callNative('updateCardMeta',{cardId:'p1-a',suspended:true});
+    await app.switchTab('dictation',{resumeLatest:true});
+    assert('resume_excludes_suspended_saved_id', dict.items.map(c=>c.id).join() === 'p1-b');
+    const draft = $('#dict-input');
+    draft.value = 'be';
+    draft.dispatchEvent(new Event('input',{bubbles:true}));
+    await app.flushBeforeQuit();
+    const resumed = (await callNative('getDictationProgress',{deckId:'p1',drillType:'word'})).progress;
+    assert('quit_flush_writes_dictation_draft', resumed.draft === 'be' && resumed.order.join() === 'p1-b');
+    await callNative('updateCardMeta',{cardId:'p1-a',suspended:false});
+    await app.switchTab('dictation');
+    $('[data-drill="mock"]').click();
+    const focusInput = document.querySelectorAll('.mock-input')[1];
+    focusInput.focus();
+    const focused = dict.mockItems[1];
+    // Seed a conversation so opening the drawer only loads the chosen context.
+    await callNative('saveChat',{chatId:'card:'+focused.id,messages:[{role:'user',content:'已有提问'}]});
+    $('#dict-toolbar-ai').click();
+    await eventually('mock_toolbar_uses_focused_word', () => app.aiDrawer.chatId === 'card:'+focused.id &&
+      app.aiDrawer.messages.some(m => m.content === '已有提问'));
+    const replying = app.aiDrawer.ask({question:'QA 忙碌时保留此条'});
+    assert('ai_clear_disabled_during_reply', $('#ai-clear-btn').disabled);
+    $('#ai-clear-btn').click();
+    await app.aiDrawer.clearHistory();
+    await replying;
+    const chat = (await callNative('getChat',{chatId:'card:'+focused.id})).messages;
+    assert('busy_clear_preserves_chat_on_disk', !$('#ai-clear-btn').disabled && chat.some(m=>m.content==='已有提问'));
+    app.aiDrawer.close();
+
+    await app.switchTab('lexicon');
+    const lex = app.views.lexicon;
+    lex.query = ''; lex.deckFilter = 'p1'; await lex.loadAndSelect();
+    $('#lex-edit-btn').click();
+    $('#ed-note').value = '未提交的助记';
+    lex.query = 'p1-no-such-word'; await lex.search();
+    assert('lex_edit_zero_matches_keeps_draft', !lex.total && lex.editing && $('#ed-note')?.value === '未提交的助记');
+    $('#lex-cancel-edit').click();
+    lex.newWord(); $('#ed-word').value = 'new draft';
+    await lex.search();
+    assert('lex_new_zero_matches_keeps_draft', lex.creatingNew && $('#ed-word')?.value === 'new draft');
+    $('#lex-cancel-edit').click();
+
+    const tempBook = (await callNative('importText',{title:'QA 移除确认',text:'书架删除回归测试'})).book;
+    await callNative('saveChat',{chatId:'book:'+tempBook.id,messages:[{role:'user',content:'伴读'}]});
+    await callNative('saveCard',{card:{id:'p1-b',word:'beta',origin:{bookId:tempBook.id}}});
+    await app.switchTab('reader');
+    const deleteButton = () => $(`.shelf-del-btn[data-del-book="${tempBook.id}"]`);
+    deleteButton().click();
+    const confirm = () => $('dialog.deck-sheet[open]');
+    assert('reader_delete_explains_effect', confirm()?.textContent.includes('伴读聊天记录') && confirm()?.textContent.includes('生词会保留'));
+    confirm().querySelector('[data-cancel]').click();
+    assert('reader_cancel_keeps_book', (await callNative('getBook',{bookId:tempBook.id})).book.id === tempBook.id);
+    deleteButton().click(); confirm().querySelector('[data-confirm]').click();
+    await eventually('reader_confirm_removes_only_book_and_chat', async () => !deleteButton() &&
+      !(await callNative('getChat',{chatId:'book:'+tempBook.id})).messages.length &&
+      (await callNative('searchCards',{cardIds:['p1-b']})).cards[0].origins.some(o=>o.bookId===tempBook.id));
+    await app.switchTab('settings');
+    $('#btn-restore-backup').click();
+    assert('restore_requires_overwrite_confirmation', confirm()?.textContent.includes('覆盖当前词库与学习记录') &&
+      confirm()?.textContent.includes('还原前快照'));
+    confirm().querySelector('[data-cancel]').click();
+    assert('cancel_restore_preserves_library', (await callNative('listStudySessions',{deckId:'p1'})).sessions.length === 1);
     await callNative('saveSettings', { settings: { activeDeckId: 'qa-ja' } });
     await callNative('qaReport', { ok: checks.every(check => check.ok), failed:checks.filter(check=>!check.ok).length, checks, captures });
   } catch (err) {

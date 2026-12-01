@@ -1,6 +1,24 @@
 import Foundation
 
 extension Database {
+    func mergeAnkiCard(_ imported: Row, id: String, deck: String, old: Row?) throws {
+        var card = imported
+        let original = card.str("note")
+        let baseline = try sql.rows("SELECT original_note FROM anki_source_notes WHERE card_id=?", [id]).first
+        if let old, let prior = baseline?.str("original_note"), old.str("note") != prior {
+            card["note"] = old.str("note")
+        } else if let old, baseline == nil, original.isEmpty, !old.str("note").isEmpty {
+            card["note"] = old.str("note")
+        }
+        if old?.flag("user_edited") != true {
+            card["id"] = id
+            card["deckId"] = old?.str("deck_id") ?? deck
+            _ = try mergeCard(card, origin:nil, inDeck:deck)
+            try sql.execute("UPDATE cards SET user_edited=0 WHERE id=?", [id])
+        }
+        try sql.execute("INSERT OR REPLACE INTO anki_source_notes VALUES(?,?)", [id,original])
+    }
+
     // Called inside the enclosing save/batch transaction.
     func mergeCard(_ card: Row, origin: Row?, inDeck: String? = nil) throws -> Row {
         let word = card.str("word").trimmingCharacters(in: .whitespacesAndNewlines)

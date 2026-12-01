@@ -1,6 +1,6 @@
 import { iosShell, rpc, showToast, stopAudio } from './bridge.js';
 import { icon, publishToolbar } from './chrome.js';
-import { openAnki, openImporter } from './decks.js';
+import { openAnki, openImporter, sheet } from './decks.js';
 import { escapeHtml } from './japanese.js';
 import { MODES } from './study.js';
 import { announceProviderStatus, bindProviderFields, formAction, providerFields } from './setup.js';
@@ -84,6 +84,7 @@ export class SettingsView {
             ${iosShell ? '' : '<button class="btn btn-secondary" id="btn-reveal-dir">打开数据文件夹</button>'}</div>`),
           row(iosShell ? '词书导入' : 'Anki 牌组', `<button class="btn btn-secondary" id="btn-sync-anki">${iosShell ? '导入词书' : '选择 Anki 牌组'}</button>`,
             iosShell ? '' : '<span data-anki-status></span>'),
+          iosShell ? '' : row('从完整 JSON 备份恢复', '<button class="btn btn-secondary" id="btn-restore-backup">恢复备份</button>'),
           row('备份与导出', '<div class="pref-buttons"><button class="btn btn-secondary" data-export="json">备份 JSON</button><button class="btn btn-secondary" data-export="tsv">导出词表 TSV</button></div>'),
         ].join(''))}
       </div></div>`;
@@ -227,6 +228,20 @@ export class SettingsView {
   }
 
   bindStorage() {
+    const restore = this.container.querySelector('#btn-restore-backup');
+    if (restore) restore.onclick = () => {
+      const {d, body, action} = sheet('恢复完整备份？');
+      body.innerHTML = '<p>恢复会覆盖当前词库与学习记录。系统将先在数据目录保留一份还原前快照。</p><div class="deck-buttons"><button class="btn btn-secondary" data-cancel>取消</button><button class="btn btn-primary" data-confirm>选择备份并恢复</button></div>';
+      action('[data-cancel]', () => d.close());
+      action('[data-confirm]', async () => {
+        const res = await rpc('restoreBackup');
+        d.close();
+        if (!res.restored) return;
+        await this.app.bootstrapData({restored:true});
+        const {decks, cards, revlog} = res.counts;
+        showToast(`已恢复 ${decks} 本词书、${cards} 个词条、${revlog} 条复习记录`, 'success');
+      });
+    };
     const reveal = this.container.querySelector('#btn-reveal-dir');
     if (reveal) reveal.onclick = async () => {
       try {

@@ -193,6 +193,7 @@ export class AiDrawer {
   }
 
   async clearHistory() {
+    if (this.busy) return;
     this.messages = [];
     this.renderMessages();
     try {
@@ -249,6 +250,7 @@ export class AiDrawer {
   setBusyUi(busy) {
     const btn = this.el.querySelector('#ai-send-btn');
     const hint = this.el.querySelector('#ai-status-hint');
+    this.el.querySelector('#ai-clear-btn').disabled = busy;
     btn.disabled = busy;
     btn.textContent = busy ? '思考中…' : '发送 ↵';
     hint.textContent = busy ? '正在请求本地配置的 AI 模型…' : 'Enter 发送 · Esc 收起';

@@ -78,3 +78,68 @@ test('Windows study and dictation views call the persistent round RPCs', async (
   assert.deepEqual(calls.filter(call => call.method === 'getDictationProgress').map(call => call.args.drillType),
     ['word', 'conjugation', 'mock', 'word', 'conjugation', 'mock']);
 });
+
+test('Again on the last word stays in this round until one final archive', async () => {
+  const card = {id:'last', word:'again', state:0, reps:0};
+  const archives = [];
+  await bridge('again', null, {invoke: async (_, {method,args}) => {
+    if (method === 'getStudyQueue') return {cards:[card]};
+    if (method === 'rateCard') {
+      assert.equal(args.rating,1);
+      return {card:{...card,state:1,reps:1}, requeueIntraday:true, reviewId:1};
+    }
+    assert.equal(method,'saveStudySession');
+    archives.push(args);
+    return {session:{id:args.id,items:args.items}};
+  }});
+  const {StudyView} = await import('../Web/study.js');
+  const view = new StudyView({getState:()=>({settings:{activeDeckId:'scope'}}),onArchive() {}});
+  view.render = () => {};
+  await view.loadQueue();
+  view.revealed = true;
+  await view.rate(1);
+  assert.equal(view.saved,null);
+  assert.equal(view.currentCard.reps,1);
+  assert.equal(view.roundPosition,1);
+  view.revealed = true;
+  await view.rate(3);
+  assert.equal(archives.length,1);
+  assert.equal(archives[0].finalRating.roundId,archives[0].id);
+  assert.equal(archives[0].items.length,1);
+  assert.equal(archives[0].items[0].status,'perfect');
+  assert.ok(archives[0].items[0].durationMs > archives[0].finalRating.durationMs);
+});
+
+test('a mock submission freezes its scorecard while the progress write is pending', async () => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const archives = [];
+  await bridge('mock-archive',null,{invoke:async (_, {method,args}) => {
+    if (method === 'saveDictationProgress') { await pending; return {ok:true}; }
+    assert.equal(method,'saveStudySession');
+    archives.push(args);
+    return {session:{id:args.id,items:args.items}};
+  }});
+  const {DictationView} = await import('../Web/dictation.js');
+  const view = new DictationView({getState:()=>({settings:{}})});
+  view.render = () => {};
+  view.drillType = 'mock';
+  view.allFetched = [{id:'a',lang:'en',word:'alpha'}, {id:'b',lang:'en',word:'beta'}];
+  view.deckId = 'original';
+  view.applyDrillFilter();
+  view.mockAnswers = ['alpha','wrong'];
+  const id = view.roundId;
+  const grading = view.gradeMockQuiz();
+  view.startMockQuiz([view.mockItems[1]]);
+  assert.equal(view.roundId,id);
+  assert.equal(view.mockResults.length,2);
+  view.deckId = 'new-scope';
+  view.entries[0].typed = 'changed';
+  release();
+  await grading;
+  assert.equal(archives.length,1);
+  assert.equal(archives[0].id,id);
+  assert.equal(archives[0].deckId,'original');
+  assert.equal(archives[0].items[0].typed,'alpha');
+  assert.equal(archives[0].score,50);
+});

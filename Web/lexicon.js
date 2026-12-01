@@ -55,13 +55,11 @@ export class LexiconView {
       if (requestId !== this.requestId) return;
       this.cards = Array.isArray(res?.cards) ? res.cards : [];
       this.total = res?.total ?? this.cards.length;
-      if (this.selectedCard) {
-        const refreshed = this.cards.find((c) => c.id === this.selectedCard.id);
-        this.selectedCard = refreshed || this.cards[0] || null;
-      } else if (!this.creatingNew) {
-        this.selectedCard = this.cards[0] || null;
+      const preserveDraft = (this.editing || this.creatingNew) && Boolean(this.container.querySelector("#ed-word"));
+      if (!preserveDraft) {
+        this.selectedCard = this.cards.find(c => c.id === this.selectedCard?.id) || this.cards[0] || null;
       }
-      this.render();
+      this.render(preserveDraft);
     } catch (err) {
       this.container.innerHTML = `<div class="empty-stage">检索词库失败：${escapeHtml(err.message || err)}</div>`;
     }
@@ -100,6 +98,7 @@ export class LexiconView {
   }
 
   renderInspector() {
+    if (this.editing && !this.selectedCard) this.editing = false;
     if (this.creatingNew || this.editing) {
       const c = this.creatingNew
         ? { deckId: 'inbox', word: '', reading: '', furigana: '', pitch: '', pos: '', meaning: '', note: '', examples: [] }
@@ -289,7 +288,7 @@ export class LexiconView {
     this.container.querySelector('#ed-word')?.focus();
   }
 
-  render() {
+  render(preserveDraft = false) {
     this.ensureShell();
     const decks = this.getState().decks || [];
     const states = [
@@ -347,7 +346,7 @@ export class LexiconView {
     }
 
     const inspectorEl = this.container.querySelector('#lex-inspector');
-    if (inspectorEl) {
+    if (inspectorEl && !preserveDraft) {
       inspectorEl.innerHTML = (iosShell ? '<button class="phone-back" id="lex-back">‹ 词条列表</button>' : '') + this.renderInspector();
       inspectorEl.querySelector('#lex-back')?.addEventListener('click', () => {
         const app = window.__kotobaApp;
@@ -355,11 +354,11 @@ export class LexiconView {
       });
     }
 
-    this.bindEvents();
+    this.bindEvents(preserveDraft);
     publishToolbar(this.container);
   }
 
-  bindEvents() {
+  bindEvents(preserveDraft) {
     this.container.querySelector('#lex-new-btn').onclick = () => this.newWord();
     this.container.querySelectorAll('.seg-btn[data-st]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -394,6 +393,7 @@ export class LexiconView {
       }
     });
 
+    if (preserveDraft) return;
     // Inspector actions
     const c = this.selectedCard;
     this.container.querySelector('#lex-play-word')?.addEventListener('click', () => playCardAudio(c));
@@ -435,6 +435,7 @@ export class LexiconView {
 
     // Edit/Create form
     this.container.querySelector('#lex-cancel-edit')?.addEventListener('click', () => {
+      this.selectedCard = this.cards.find(card => card.id === c?.id) || this.cards[0] || null;
       this.editing = false;
       this.creatingNew = false;
       this.render();

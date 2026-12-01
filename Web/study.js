@@ -220,19 +220,28 @@ export class StudyView {
   async rate(rating, feedback = 'light') {
     const card = this.currentCard;
     if (!card || !this.revealed || this.busyRating || this.archiving) return;
-    this.busyRating = true;
+    this.busyRating = this.commitRating(card, rating, feedback);
+    try { await this.busyRating; } finally { this.busyRating = false; }
+  }
+
+  async commitRating(card, rating, feedback) {
     const durationMs = Math.min(60000, Math.max(200, Math.round(performance.now() - this.cardShownAt)));
     try {
-      const grade = {cardId:card.id, rating, durationMs, mode:this.cramMode ? 'cram' : 'srs'};
-      const item = {...practiceItem(card,rating >= 3 ? 'perfect' : 'miss',this.recallResult?.typed),durationMs};
-      const last = this.queue.length === 1;
-      const res = last ? await rpc('saveStudySession',{...this.sessionPayload([...this.roundItems,item],this.durationMs+durationMs),finalRating:grade})
+      const typed = this.recallResult?.typed || '';
+      const grade = {cardId:card.id, rating, durationMs, mode:this.cramMode ? 'cram' : 'srs', roundId:this.roundId, typed};
+      const previous = this.roundItems.find(i => i.cardId === card.id);
+      const item = {...practiceItem(card,rating >= 3 ? 'perfect' : 'miss',typed), durationMs:(previous?.durationMs || 0) + durationMs};
+      const items = [...this.roundItems.filter(i => i.cardId !== card.id), item];
+      // Again always stays in learning. Hard also stays there until the card graduates.
+      const last = this.queue.length === 1 && (rating >= 3 || (rating === 2 && card.state === 2));
+      const res = last ? await rpc('saveStudySession',{...this.sessionPayload(items,this.durationMs+durationMs),finalRating:grade})
         : await rpc('rateCard',grade);
       stopAudio();
       haptic(feedback);
-      this.completed.unshift({ cardId: card.id, word: card.word, rating });
+      this.completed.unshift({id:res.reviewId, cardId:card.id, word:card.word, rating});
       this.queue.shift();
-      this.roundItems.push(item);
+      if (res.requeueIntraday && res.card && !res.session) this.queue.splice(Math.min(3,this.queue.length),0,res.card);
+      this.roundItems = items;
       this.durationMs += durationMs;
       if (res?.todayStats) {
         this.onStatsUpdated?.(res.todayStats, res.decks);
@@ -249,9 +258,12 @@ export class StudyView {
       else this.onCardPresented();
     } catch (err) {
       showToast(`评分保存失败：${err.message || err}`, 'error');
-    } finally {
-      this.busyRating = false;
     }
+  }
+
+  get roundPosition() {
+    const untested = this.currentCard && !this.roundItems.some(item => item.cardId === this.currentCard.id);
+    return Math.min(this.roundTotal, this.roundItems.length + (untested ? 1 : 0));
   }
 
   sessionPayload(items,durationMs) {
@@ -261,6 +273,7 @@ export class StudyView {
   }
 
   async finish(show = true) {
+    if (this.busyRating) await this.busyRating;
     if (!this.roundItems.length) return;
     if (this.archiving) return this.archiving;
     const items = this.roundItems.slice();
@@ -277,29 +290,44 @@ export class StudyView {
 
   async undo() {
     if (this.busyRating || this.archiving) return;
+    this.busyRating = this.undoLatest();
+    try { await this.busyRating; } finally { this.busyRating = false; }
+  }
+
+  async undoLatest() {
     try {
-      const res = await rpc('undoReview', {});
+      const res = await rpc('undoReview', {deckId:this.roundDeck || this.getState().settings.activeDeckId, mode:'study',
+        reopenSessionId:this.saved?.id || ''});
       if (!res?.restoredCard) {
         showToast('没有可撤销的今日记录', 'info', 1400);
         return;
       }
       const restored = res.restoredCard;
       if (this.saved) {
+        this.roundItems = res.reopenedItems || [];
+        this.durationMs = this.roundItems.reduce((ms,i) => ms + i.durationMs, 0);
+        this.roundId = res.reopenedItems ? this.saved.id : roundId();
         this.saved = null;
-        this.roundId = roundId();
-        this.roundTotal = 1;
-        this.durationMs = 0;
-        this.roundDeck = restored.deckId;
+      } else if (res.roundId === this.roundId) {
+        const item = this.roundItems.find(i => i.cardId === restored.id);
+        if (item) {
+          this.durationMs -= res.durationMs;
+          if (res.previousRating) Object.assign(item, {status:res.previousRating >= 3 ? 'perfect' : 'miss',
+            typed:res.previousTyped, durationMs:item.durationMs - res.durationMs});
+          else this.roundItems = this.roundItems.filter(i => i !== item);
+        }
       }
-      if (this.roundItems.at(-1)?.cardId === restored.id) this.durationMs -= this.roundItems.pop().durationMs;
-      const logIndex = this.completed.findIndex(c => c.cardId === restored.id);
+      const logIndex = this.completed.findIndex(c => c.id === res.reviewId);
       if (logIndex >= 0) this.completed.splice(logIndex, 1);
       this.queue = this.queue.filter((c) => c.id !== restored.id);
       this.queue.unshift(restored);
+      this.roundTotal = new Set([...this.queue.map(c => c.id), ...this.roundItems.map(i => i.cardId)]).size;
       this.revealed = false;
       this.recallResult = null;
       if (res.todayStats) this.onStatsUpdated?.(res.todayStats, res.decks);
+      this.editingNote = false;
       this.render();
+      this.onCardPresented();
       showToast(`已撤销：${restored.word}`, 'info', 1400);
     } catch (err) {
       showToast(`无法撤销：${err.message || err}`, 'warn');
@@ -655,8 +683,8 @@ export class StudyView {
           <button id="btn-star-card" aria-pressed="${!!card.starred}" title="重点星标 F">${icon('star')}</button>
           <button id="btn-ai-card" title="AI 助教 A">${icon('tutor')}<span>AI 助教</span></button>
         </div>` : ''}
-        ${!iosShell && (card || this.roundItems.length) ? `<div class="round-head"><span>第 ${Math.min(this.roundItems.length+1,this.roundTotal)} / ${this.roundTotal} 词</span>
-          <progress max="${this.roundTotal}" value="${this.roundItems.length+1}"></progress>
+        ${!iosShell && (card || this.roundItems.length) ? `<div class="round-head"><span>第 ${this.roundPosition} / ${this.roundTotal} 词</span>
+          <progress max="${this.roundTotal}" value="${this.roundPosition}"></progress>
           <button id="finish-round" ${this.roundItems.length ? '' : 'disabled'}>结束本轮</button></div>` : ''}
         <div class="study-stage-center">
           ${!card ? this.renderEmptyStage() : `

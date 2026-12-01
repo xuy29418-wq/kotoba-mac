@@ -244,6 +244,17 @@ impl App {
                 }
                 json!({"cancelled":paths.is_empty(),"books":books,"errors":errors})
             }
+            "restoreBackup" => {
+                let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Kotoba", &["json"])
+                    .pick_file()
+                else {
+                    return Ok(json!({"cancelled":true}));
+                };
+                let snapshot: J = serde_json::from_slice(&fs::read(path)?)
+                    .context("无法解析 Kotoba JSON 备份")?;
+                store::restore_backup(&mut *lock(&self.db)?, &self.root, &snapshot)?
+            }
             "exportDeck" | "exportBackup" => {
                 let tsv = method == "exportBackup" && s(a, "format") == "tsv";
                 let ext = if tsv { "tsv" } else { "json" };

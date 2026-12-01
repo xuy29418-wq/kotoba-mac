@@ -108,21 +108,22 @@ export class DictationView {
       }
       this.completed = res.completed || [];
       this.deckId = deckId;
-      this.allFetched = (res.cards || []).filter(c => c.word);
+      this.allFetched = (res.cards || []).filter(c => c.word && !c.suspended);
       // The scheduler can move a saved question outside the next 300 suggestions.
       const fetched = new Set(this.allFetched.map(c=>c.id));
       const missing = [...new Set(saved.flatMap(r=>r.progress?.order || []).filter(id=>!fetched.has(id)))];
       if (missing.length) {
-        const {cards} = await rpc('searchCards',{deckId,cardIds:missing,limit:missing.length});
+        const {cards} = await rpc('searchCards',{deckId,cardIds:missing,limit:missing.length,excludeSuspended:true});
         if (requestId !== this.requestId) return;
-        this.allFetched.push(...cards);
+        this.allFetched.push(...cards.filter(c => !c.suspended));
       }
       if (retry) {
         this.drillType = retry.session.kind === 'mock' ? 'mock' : retry.session.items[0]?.drillType || 'word';
         const prior = this.progress[this.drillType];
-        const ids = retry.cards.map(c=>c.id);
+        const available = retry.cards.filter(c => !c.suspended);
+        const ids = available.map(c=>c.id);
         const known = new Set(this.allFetched.map(c=>c.id));
-        this.allFetched.push(...retry.cards.filter(c=>!known.has(c.id)));
+        this.allFetched.push(...available.filter(c=>!known.has(c.id)));
         this.progress[this.drillType] = {roundId:roundId(),order:ids,mockIds:ids,currentIndex:0,
           forms:Object.fromEntries(retry.session.items.map(i=>[i.cardId,i.conjIndex || 0])),
           restore:prior?.restore || prior || null};
@@ -139,28 +140,32 @@ export class DictationView {
     this.items = this.drillType === 'conjugation' ? this.allFetched.filter(c => this.getCardConjugations(c).length) : [...this.allFetched];
     const all = new Map(this.items.map(c=>[c.id,c]));
     if (p?.order) this.items = p.order.map(id=>all.get(id)).filter(Boolean);
-    this.index = Math.max(0,Math.min(this.items.length-1,p?.currentIndex || 0));
-    const cursor = p?.order?.[p.currentIndex];
-    if (cursor && all.has(cursor)) this.index = this.items.findIndex(c => c.id === cursor);
+    const previousIndex = p?.currentIndex || 0;
+    const cursor = p?.order?.[previousIndex];
+    // If the cursor was suspended, continue with the next available question.
+    const nextId = p?.order?.slice(previousIndex).find(id => all.has(id));
+    this.index = nextId ? this.items.findIndex(c => c.id === nextId) : p?.order ? Math.max(0,this.items.length-1) : 0;
+    const sameQuestion = Boolean(cursor && cursor === this.currentCard?.id);
     this.forms = p?.forms || {};
     this.restore = p?.restore || null;
-    this.conjIndex = p?.conjIndex ?? this.forms[this.currentCard?.id] ?? this.pickNextConjIndex(this.currentCard);
-    this.hintLevel = p?.hintLevel ?? 0;
-    this.checked = p?.checked && cursor === this.currentCard?.id ? {...p.checked} : null;
+    this.conjIndex = (sameQuestion ? p?.conjIndex : null) ?? this.forms[this.currentCard?.id] ?? this.pickNextConjIndex(this.currentCard);
+    this.hintLevel = sameQuestion ? p?.hintLevel || 0 : 0;
+    this.checked = p?.checked && sameQuestion ? {...p.checked} : null;
     if (this.checked) this.checked.diffHtml = this.buildCharDiff(this.checked.typed || '',this.checked.expected || '');
     this.entries = p?.entries || [];
     this.roundId = p?.roundId || roundId();
     this.elapsedMs = p?.durationMs || 0;
     this.startedAt = performance.now();
     this.resume = Boolean(p);
-    this.draft = p?.draft || '';
+    this.draft = sameQuestion ? p?.draft || '' : '';
     this.saved = null;
     this.mockResults = null;
     this.mockOffset = p?.mockOffset || 0;
     if (this.drillType === 'mock') {
       this.mockItems = p?.mockIds?.map(id=>all.get(id)).filter(Boolean) || this.items.slice(this.mockOffset,this.mockOffset+10);
-      this.mockAnswers = this.mockItems.map(c=>p?.mockAnswers?.[p.mockIds.indexOf(c.id)] || '');
-      this.mockFocusIdx = Math.max(0,Math.min(this.mockItems.length-1,p?.currentIndex || 0));
+      this.mockAnswers = this.mockItems.map(c=>p?.mockAnswers?.[p.mockIds?.indexOf(c.id)] || '');
+      const focused = p?.mockIds?.slice(previousIndex).find(id => all.has(id));
+      this.mockFocusIdx = focused ? this.mockItems.findIndex(c => c.id === focused) : Math.max(0,Math.min(this.mockItems.length-1,previousIndex));
     }
     this.render();
     if (p?.finished) { this.archive(); return; }
@@ -189,34 +194,36 @@ export class DictationView {
     return write;
   }
 
-  flush() { return this.writes; }
+  flush() { return Promise.all([this.writes, this.savingGrade, this.archiving]); }
 
   isFinished() {
     return this.entries.length > 0 && (this.drillType === 'mock' ? this.entries.length === this.mockItems.length
       : this.index === this.items.length-1 && Boolean(this.checked));
   }
 
-  async archive() {
-    if (this.saved || this.archiving) return;
-    this.archiving = true;
-    const type = this.drillType, id = this.roundId;
-    const score = Math.round(this.entries.reduce((n,i)=>n+(i.status === 'perfect'?1:i.status === 'kana_only'?0.6:0),0)*100/this.entries.length);
-    try {
-      await this.flush();
-      const {session} = await rpc('saveStudySession',{id,deckId:this.deckId,drillType:type,kind:type==='mock'?'mock':'dictation',
-        score,durationMs:this.duration(),items:this.entries});
-      if (this.roundId !== id) return;
+  archive(progressWrite = this.writes) {
+    if (this.saved || !this.entries.length) return;
+    if (this.archiving) return this.archiving;
+    const items = this.entries.map(item => ({...item}));
+    const score = Math.round(items.reduce((n,i) => n + (i.status === 'perfect' ? 1 : i.status === 'kana_only' ? 0.6 : 0),0)*100/items.length);
+    const payload = {id:this.roundId, deckId:this.deckId, drillType:this.drillType,
+      kind:this.drillType === 'mock' ? 'mock' : 'dictation', durationMs:this.duration(), score, items};
+    const previousProgress = this.restore;
+    this.archiving = progressWrite.then(() => rpc('saveStudySession', payload)).then(({session}) => {
+      if (this.roundId !== payload.id) return;
       this.saved = session;
-      this.progress[type] = this.restore;
-      this.render();
+      this.progress[payload.drillType] = previousProgress;
       if (iosShell && !this.container.classList.contains('hidden-pane')) this.onArchive(session);
-    } catch (err) {
-      showToast('存档失败 · ' + err.message,'error');
-      this.render();
-    } finally { this.archiving = false; }
+    }).catch(err => showToast('存档失败 · ' + err.message,'error')).finally(() => {
+      this.archiving = null;
+      if (this.roundId === payload.id) this.render();
+    });
+    this.render();
+    return this.archiving;
   }
 
   async restart() {
+    if (this.savingGrade || this.archiving) return;
     await this.flush();
     await rpc('resetDictationProgress',{deckId:this.deckId,drillType:this.drillType});
     delete this.progress[this.drillType];
@@ -224,6 +231,7 @@ export class DictationView {
   }
 
   startMockQuiz(subset) {
+    if (this.archiving || !this.saved) return;
     this.roundId = roundId();
     this.saved = null;
     this.entries = [];
@@ -239,7 +247,7 @@ export class DictationView {
   }
 
   async gradeMockQuiz() {
-    if (this.savingGrade || this.mockResults || !this.mockItems.length) return;
+    if (this.archiving || this.mockResults || !this.mockItems.length) return;
     const prevDrill = this.drillType;
     this.drillType = 'word'; // reuse exact word evaluator
     const results = this.mockItems.map((card, i) => {
@@ -257,10 +265,7 @@ export class DictationView {
     this.drillType = prevDrill;
     this.mockResults = results;
     this.entries = results.map(r=>practiceItem(r.card,r.status,r.typed));
-    this.render();
-    this.savingGrade = true;
-    try { await this.persist(); await this.archive(); }
-    finally { this.savingGrade = false; }
+    await this.archive(this.persist());
   }
 
   async triggerWordAudio() {
@@ -399,19 +404,17 @@ export class DictationView {
       drillType:this.drillType,conjIndex:this.conjIndex});
     const grade = this.syncFsrs ? {cardId:card.id,rating,mode:'dictation',
       durationMs:Math.min(60000, Math.max(300,Math.round(performance.now()-this.shownAt)))} : null;
-    this.savingGrade = true;
-    try {
-      const res = await this.persist(grade);
+    this.savingGrade = this.persist(grade).then(async res => {
       if (res?.todayStats) {
         this.completed.unshift({cardId:card.id,word:card.word,rating});
         this.onStatsUpdated?.(res.todayStats,res.decks);
       }
       if (this.isFinished()) await this.archive();
-    } catch (err) {
+    }).catch(err => {
       this.entries.pop(); this.checked = null;
       showToast('保存作答失败 · ' + err.message,'error');
-    } finally { this.savingGrade = false; }
-    this.render();
+    }).finally(() => { this.savingGrade = null; this.render(); });
+    await this.savingGrade;
   }
 
   async submitAnswer() {
@@ -655,8 +658,9 @@ export class DictationView {
             <div class="score-summary">
               <div class="mock-score-num">${score} <small>/ 100</small></div>
               <div class="row-gap-sm wrap-row">
-                ${misses.length ? `<button class="btn btn-secondary btn-sm" id="mock-retry-miss">只重测错题 (${misses.length})</button>` : ''}
-                <button class="btn btn-primary btn-sm" id="mock-next-set">再来 10 词 →</button>
+                ${misses.length ? `<button class="btn btn-secondary btn-sm" id="mock-retry-miss" ${this.saved ? '' : 'disabled'}>只重测错题 (${misses.length})</button>` : ''}
+                <button class="btn btn-primary btn-sm" id="mock-next-set" ${this.saved ? '' : 'disabled'}>再来 10 词 →</button>
+                ${!this.saved && !this.archiving ? '<button class="btn btn-secondary" id="mock-save-retry">重新存档</button>' : ''}
               </div>
             </div>
             <div class="score-tiles">
@@ -734,7 +738,7 @@ export class DictationView {
           this.resume ? `<div class="resume-line"><span>已续接上次进度 · 第 ${this.drillType==='mock'?this.mockFocusIdx+1:this.index+1} / ${this.drillType==='mock'?this.mockItems.length:this.items.length} 题</span><button id="dict-reset">重新开始</button></div>` : ''}
         ${card ? `<div class="action-group" data-toolbar="actions">
           <button id="dict-toolbar-play" title="重听当前词">${ICON_SPEAKER}</button>
-          ${this.checked ? `<button id="dict-toolbar-ai" title="AI 助教">${icon('tutor')}<span>AI 助教</span></button>` : ''}
+          ${(this.drillType === 'mock' ? this.mockItems.length : this.checked) ? `<button id="dict-toolbar-ai" title="AI 助教">${icon('tutor')}<span>AI 助教</span></button>` : ''}
         </div>` : ''}
         ${!this.mockResults || this.drillType !== 'mock' ? `<div class="stage-meta-bar">
           <span class="section-label">${this.drillType === 'mock' ? '' : `第 ${this.items.length ? this.index + 1 : 0} / ${this.items.length} 题`}</span>
@@ -949,7 +953,10 @@ export class DictationView {
       if (this.drillType === 'mock') playCardAudio(this.mockItems[this.mockFocusIdx]);
       else this.triggerWordAudio();
     });
-    this.container.querySelector('#dict-toolbar-ai')?.addEventListener('click', () => this.aiDrawer.openForCard(this.currentCard));
+    this.container.querySelector('#dict-toolbar-ai')?.addEventListener('click', () => {
+      const card = this.drillType === 'mock' ? this.mockItems[this.mockFocusIdx] : this.currentCard;
+      if (card) this.aiDrawer.openForCard(card);
+    });
     this.container.querySelector('#dict-always-meaning')?.addEventListener('change', e => {
       this.savePreference('dictationAlwaysMeaning', e.target.checked);
     });
@@ -1008,7 +1015,9 @@ export class DictationView {
         const missedCards = (this.mockResults || []).filter((r) => r.status !== 'perfect').map((r) => r.card);
         if (missedCards.length) this.startMockQuiz(missedCards);
       });
+      this.container.querySelector('#mock-save-retry')?.addEventListener('click', () => this.archive(this.persist()));
       this.container.querySelector('#mock-next-set')?.addEventListener('click', () => {
+        if (!this.saved || this.archiving) return;
         this.mockOffset = (this.mockOffset + 10) % Math.max(1, this.items.length);
         const slice = this.items.slice(this.mockOffset, this.mockOffset + 10);
         this.startMockQuiz(slice.length ? slice : this.items.slice(0, 10));

@@ -5,11 +5,14 @@ import Speech
 import UniformTypeIdentifiers
 import WebKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
     var window: NSWindow!, web: WKWebView!
     let resources = Bundle.main.resourceURL!
     var store: Database!, library: LibraryRPC!, voice = VoiceInput()
     let staging = FileManager.default.temporaryDirectory.appendingPathComponent("Kotoba-import-" + UUID().uuidString)
+    private var flushing = false
+    private var flushed = false
+    private var terminationPending = false
     var qaDirectory: URL? {
         guard let i = CommandLine.arguments.firstIndex(of: "--qa"), CommandLine.arguments.count > i + 1 else {
             return nil
@@ -52,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             window.level = .floating
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         }
+        window.delegate = self
         window.title = "Kotoba"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -136,6 +140,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         a.messageText = "Kotoba"
         a.informativeText = message
         a.runModal()
+    }
+    private func flushBeforeExit() {
+        guard !flushing else { return }
+        flushing = true
+        let finish = { [weak self] in
+            guard let self, !self.flushed else { return }
+            self.flushed = true
+            if self.terminationPending { NSApp.reply(toApplicationShouldTerminate:true) }
+            else { self.window.close() }
+        }
+        DispatchQueue.main.asyncAfter(deadline:.now() + 1.2) { finish() }
+        web.callAsyncJavaScript("await window.__kotobaApp?.flushBeforeQuit?.(); return true",
+                                arguments:[:], in:nil, in:.page) { _ in finish() }
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if qaDirectory != nil || flushed || web == nil { return true }
+        flushBeforeExit()
+        return false
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if qaDirectory != nil || flushed || web == nil { return .terminateNow }
+        terminationPending = true
+        flushBeforeExit()
+        return .terminateLater
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { voice.stop(); try? FileManager.default.removeItem(at: staging) }
@@ -266,6 +294,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 defer { try? FileManager.default.removeItem(at: tmp) }
                 return ["book": try self.library.imported(tmp)]
             }
+        case "restoreBackup":
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.json]
+            guard await panel.beginSheetModal(for:window) == .OK, let url = panel.url else {
+                return ["cancelled":true]
+            }
+            return try await library.restoreBackup(url)
         case "exportBackup":
             let tsv = a.str("format") == "tsv"
             let panel = NSSavePanel()

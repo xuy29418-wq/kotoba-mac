@@ -259,24 +259,13 @@ enum AnkiImporter {
                     let id = "anki-" + namespace + "-" + String(deck.int("id"))
                     let cards = try parsed(db, deck: deck.int("id"), media: media)
                     try store.insertDeck(id, title: deck.str("name").replacingOccurrences(of:"\u{1f}",with:"::"), group:"Anki", lang:cards.first?.str("lang") ?? "ja", order:100)
-                    for var card in cards {
+                    for card in cards {
                         let legacyID = card.str("sourceID")
                         var cardID = id + "-" + legacyID
                         if let old = try? store.rawCard(legacyID), old.str("word") == card.str("word") { cardID = legacyID }
                         let old = try? store.rawCard(cardID)
                         if old != nil { updated += 1 } else { imported += 1 }
-                        if let old, old.flag("user_edited") { continue }
-                        let original = card.str("note")
-                        if let old, let baseline = try store.sql.rows("SELECT original_note FROM anki_source_notes WHERE card_id=?", [cardID]).first,
-                           old.str("note") != baseline.str("original_note") { card["note"] = old.str("note") }
-
-                        card["id"] = cardID
-                        card["deckId"] = old?.str("deck_id") ?? id
-                        _ = try store.mergeCard(card, origin:nil, inDeck:id)
-                        try store.sql.execute("UPDATE cards SET user_edited=0 WHERE id=?", [cardID])
-                        if card.str("cardType") == "grammar" {
-                            try store.sql.execute("INSERT OR REPLACE INTO anki_source_notes VALUES(?,?)", [cardID,original])
-                        }
+                        try store.mergeAnkiCard(card, id:cardID, deck:id, old:old)
                     }
                 }
                 return ["imported":imported, "updated":updated, "decks":try store.getDecksSummary()]
