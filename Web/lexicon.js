@@ -1,9 +1,10 @@
 import { phonetics, exampleText } from './language.js';
-// ⌘4 Lexicon & Deck Workbench — Millisecond SQLite search, inspector, inline edit & export.
+// ⌘4 Lexicon & Deck Workbench — MOJiTest-inspired three-state list, masking, audio playback & inspector.
 
 import { icon, publishToolbar } from './chrome.js';
 import { iosShell, modifierLabel, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
-import { ICON_SPEAKER, ICON_SEARCH, escapeHtml, renderFurigana, renderPitchDiagram } from './japanese.js';
+import { ICON_SPEAKER, ICON_SEARCH, escapeHtml, renderFurigana } from './japanese.js';
+import { openListenPlayer } from './listen.js';
 
 export class LexiconView {
   constructor({ container, getState, onCardsChanged, aiDrawer }) {
@@ -14,7 +15,10 @@ export class LexiconView {
 
     this.query = '';
     this.deckFilter = 'all';
-    this.stateFilter = 'all'; // 'all' | 'new' | 'learning' | 'review' | 'mastered' | 'starred'
+    this.stateFilter = 'all'; // 'all' | 'new' | 'learning' | 'mastered' | 'starred'
+    this.hideMeaning = false;
+    this.hideReading = false;
+    this.peekId = null;
     this.cards = [];
     this.total = 0;
     this.selectedCard = null;
@@ -199,13 +203,15 @@ export class LexiconView {
         </div>
 
         <div class="inspector-hero">
-          <div class="word-hero-back">${c.furigana?.includes('[') ? renderFurigana(c.furigana) : escapeHtml(c.word)}</div>
+          <div class="word-hero-back ${c.lang !== 'en' ? 'jp-serif' : ''}">${c.furigana?.includes('[') ? renderFurigana(c.furigana) : escapeHtml(c.word)}</div>
           <div class="row-gap-sm wrap-row">
             ${phonetics(c)}
             ${c.pos ? `<span class="tag-subtle">${escapeHtml(c.pos)}</span>` : ''}
             <button class="icon-btn" id="lex-play-word">${ICON_SPEAKER} 朗读</button>
           </div>
         </div>
+
+        <div class="listen-cutline" aria-hidden="true"></div>
 
         <div class="meaning-banner">${escapeHtml(c.meaning)}</div>
 
@@ -271,7 +277,14 @@ export class LexiconView {
             <select id="lex-deck-select" class="select-sm" aria-label="筛选词书"></select>
           </div>
           <div class="lex-filter-bar" id="lex-filter-bar"></div>
+          <div class="lex-meta-strip" id="lex-meta-strip"></div>
           <div class="lex-list" id="lex-list"></div>
+          <div class="lex-listen-dock">
+            <button type="button" class="lex-listen-fab" id="lex-listen-btn" title="进入听学连播">
+              <span class="lex-listen-tri" aria-hidden="true">▷</span>
+              <span>听学</span>
+            </button>
+          </div>
         </div>
         <aside class="lexicon-right" id="lex-inspector"></aside>
       </div>
@@ -314,10 +327,9 @@ export class LexiconView {
     this.ensureShell();
     const decks = this.getState().decks || [];
     const states = [
-      { id: 'all', label: '全部状态' },
-      { id: 'new', label: '未学' },
-      { id: 'learning', label: '学习中' },
-      { id: 'review', label: '复习中' },
+      { id: 'all', label: '全部' },
+      { id: 'new', label: '未学习' },
+      { id: 'learning', label: '复习中' },
       { id: 'mastered', label: '已掌握' },
       { id: 'starred', label: '★ 星标' },
     ];
@@ -346,22 +358,45 @@ export class LexiconView {
       `;
     }
 
+    const metaStrip = this.container.querySelector('#lex-meta-strip');
+    if (metaStrip) {
+      metaStrip.innerHTML = `
+        <span class="lex-count-tag">词汇数：<b>${this.total}</b></span>
+        <div class="lex-mask-pills" role="group" aria-label="遮眼自测">
+          <button type="button" id="lex-mask-reading" aria-pressed="${this.hideReading}">遮假名</button>
+          <button type="button" id="lex-mask-meaning" aria-pressed="${this.hideMeaning}">遮释义</button>
+        </div>
+      `;
+    }
+
+    const listenBtn = this.container.querySelector('#lex-listen-btn');
+    if (listenBtn) listenBtn.disabled = !this.cards.length;
+
     const listEl = this.container.querySelector('#lex-list');
     if (listEl) {
       listEl.innerHTML = !this.cards.length
         ? `<div class="empty-inline">没有符合筛选条件的词条</div>`
         : this.cards.map((c) => {
-          const dotCls = c.state === 0 ? 'dot-easy' : (c.state === 1 || c.state === 3) ? 'dot-hard' : 'dot-good';
+          const isActive = this.selectedCard?.id === c.id && !this.creatingNew;
+          const peeked = this.peekId === c.id;
+          const maskR = this.hideReading && !peeked;
+          const maskM = this.hideMeaning && !peeked;
+          const dotCls = c.state === 0 ? 'dot-easy' : (c.state === 2 && Number(c.stability) >= 14) ? 'dot-good' : 'dot-hard';
           return `
-          <div class="lex-row ${this.selectedCard?.id === c.id && !this.creatingNew ? 'active' : ''}" data-cid="${escapeHtml(c.id)}">
-            <div class="lex-row-main">
-              <span class="sem-dot ${dotCls}" title="${c.state === 0 ? '未学' : c.state === 2 ? '复习/掌握' : '学习中'}"></span>
-              <span class="lex-word">${escapeHtml(c.word)}</span>
-              <span class="lex-reading">${escapeHtml(c.reading)}</span>
-              ${c.pitch ? `<span class="pitch-mini">${escapeHtml(c.pitch)}</span>` : ''}
-              ${c.starred ? '<span class="star-mark">★</span>' : ''}
+          <div class="lex-row ${isActive ? 'active' : ''}" data-cid="${escapeHtml(c.id)}">
+            <div class="lex-row-body">
+              <div class="lex-row-main">
+                <span class="sem-dot ${dotCls}" title="${c.state === 0 ? '未学习' : (c.state === 2 && Number(c.stability) >= 14) ? '已掌握' : '复习中'}"></span>
+                <span class="lex-word ${c.lang !== 'en' ? 'jp-serif' : ''}">${escapeHtml(c.word)}</span>
+                ${c.reading && c.reading !== c.word ? `<span class="lex-pipe" aria-hidden="true">|</span><span class="lex-reading ${maskR ? 'is-masked' : ''}">${escapeHtml(c.reading)}</span>` : ''}
+                ${c.pitch ? `<span class="pitch-mini">${escapeHtml(c.pitch)}</span>` : ''}
+                ${c.starred ? '<span class="star-mark">★</span>' : ''}
+              </div>
+              <div class="lex-row-meaning ${maskM ? 'is-masked' : ''}">
+                ${c.pos ? `<span class="lex-pos">[${escapeHtml(c.pos)}]</span> ` : ''}${escapeHtml(c.meaning)}
+              </div>
             </div>
-            <div class="lex-row-meaning">${escapeHtml(c.meaning)}</div>
+            <button type="button" class="lex-row-audio" data-play-cid="${escapeHtml(c.id)}" title="朗读 ${escapeHtml(c.word)}" aria-label="朗读 ${escapeHtml(c.word)}">${ICON_SPEAKER}</button>
           </div>
         `;
         }).join('');
@@ -393,7 +428,39 @@ export class LexiconView {
     this.container.querySelectorAll('.seg-btn[data-st]').forEach((b) => {
       b.addEventListener('click', () => {
         this.stateFilter = b.dataset.st;
+        this.peekId = null;
         this.search();
+      });
+    });
+
+    const maskReadingBtn = this.container.querySelector('#lex-mask-reading');
+    if (maskReadingBtn) maskReadingBtn.onclick = () => {
+      this.hideReading = !this.hideReading;
+      this.peekId = null;
+      this.render(preserveDraft);
+    };
+    const maskMeaningBtn = this.container.querySelector('#lex-mask-meaning');
+    if (maskMeaningBtn) maskMeaningBtn.onclick = () => {
+      this.hideMeaning = !this.hideMeaning;
+      this.peekId = null;
+      this.render(preserveDraft);
+    };
+    const listenBtn = this.container.querySelector('#lex-listen-btn');
+    if (listenBtn) listenBtn.onclick = () => {
+      const deckTitle = this.getState().decks.find(d => d.id === this.deckFilter)?.title || '词库听学';
+      openListenPlayer({
+        cards: this.cards,
+        title: deckTitle,
+        startId: this.selectedCard?.id || null,
+        onCardUpdated: () => { this.onCardsChanged?.(); this.render(preserveDraft); },
+      });
+    };
+
+    this.container.querySelectorAll('.lex-row-audio[data-play-cid]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const found = this.cards.find((c) => c.id === btn.dataset.playCid);
+        if (found) playCardAudio(found);
       });
     });
 
@@ -402,6 +469,7 @@ export class LexiconView {
         const found = this.cards.find((c) => c.id === row.dataset.cid);
         if (found) {
           if (iosShell) this.container.classList.add('phone-detail');
+          this.peekId = (this.hideMeaning || this.hideReading) ? found.id : null;
           this.selectedCard = found;
           this.creatingNew = false;
           this.editing = false;

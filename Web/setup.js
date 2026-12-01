@@ -145,13 +145,13 @@ async function browserSpeech(speech, diagnostic, token) {
   });
 }
 
-async function playItems(items, preview) {
+async function playItems(items, preview, waitAll = false) {
   if (!items.length) return false;
   const stopped = stop();
   const token = sequence;
   let queued = false;
   for (const [i, item] of items.entries()) {
-    const waitEnded = Boolean(preview) || i < items.length - 1;
+    const waitEnded = Boolean(preview) || Boolean(waitAll) || i < items.length - 1;
     try {
       await stopped;
       if (sequence !== token) return false;
@@ -194,8 +194,8 @@ function play(item, options = {}) {
   return playItems(item ? [item] : [], options.preview);
 }
 
-export function playSequence(items) {
-  return playItems(items.filter(Boolean));
+export function playSequence(items, options = {}) {
+  return playItems(items.filter(Boolean), undefined, Boolean(options.waitEnded));
 }
 
 const domesticMiniMaxURLs = ['https://api.minimaxi.com/v1', 'https://api.minimax.cn/v1'];

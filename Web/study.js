@@ -16,8 +16,9 @@ import {
 
 export const MODES = [
   { id: 'meaning', label: '看词记义' },
+  { id: 'choice', label: '四选一速测' },
   { id: 'listening', label: '听音辨词' },
-  { id: 'cloze', label: '例句完形' },
+  { id: 'cloze', label: '语境练习' },
 ];
 
 function bindCardSwipe(stage, rate) {
@@ -93,6 +94,11 @@ export class StudyView {
     this.cramMode = false;
     this.editingNote = false;
     this.recallResult = null; // { typed, status: 'perfect'|'kana_only'|'miss' }
+    this.choiceResult = null; // { correct, picked, answer, kind: 'meaning'|'word' }
+    this.clozeStyle = 'select'; // 'select' | 'type'
+    this.choiceCache = null; // { key, options }
+    this.distractorPool = [];
+    this.poolDeckId = null;
     this.busyRating = false;
   }
 
@@ -111,9 +117,77 @@ export class StudyView {
     this.queueIndex = index;
     this.revealed = false;
     this.recallResult = null;
+    this.choiceResult = null;
+    this.choiceCache = null;
     this.editingNote = false;
     this.render();
     this.onCardPresented();
+  }
+
+  async ensureDistractorPool() {
+    const deckId = this.roundDeck || this.getState().settings.activeDeckId || 'all';
+    if (this.poolDeckId === deckId && this.distractorPool.length >= 4) return;
+    try {
+      const res = await rpc('searchCards', { deckId, limit: 80, offset: 0 });
+      this.poolDeckId = deckId;
+      this.distractorPool = res?.cards || [];
+      this.choiceCache = null;
+      if ((this.mode === 'choice' || (this.mode === 'cloze' && this.clozeStyle === 'select')) && !this.revealed) {
+        this.render();
+      }
+    } catch (_) {}
+  }
+
+  optionsFor(card, kind) {
+    if (!card) return [];
+    const key = `${card.id}|${kind}`;
+    if (this.choiceCache?.key === key) return this.choiceCache.options;
+    const labelOf = c => kind === 'meaning' ? String(c.meaning || '').trim() : String(c.word || '').trim();
+    const subOf = c => kind === 'word' && c.reading && c.reading !== c.word ? String(c.reading).trim() : '';
+    const answerLabel = labelOf(card);
+    const seen = new Set([answerLabel.toLowerCase()]);
+    const candidates = [...this.distractorPool, ...this.queue].filter(c => {
+      if (!c || c.id === card.id) return false;
+      if (card.lang && c.lang && c.lang !== card.lang) return false;
+      const lbl = labelOf(c);
+      if (!lbl || seen.has(lbl.toLowerCase())) return false;
+      seen.add(lbl.toLowerCase());
+      return true;
+    });
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+    const picked = candidates.slice(0, 3).map(c => ({
+      id: c.id,
+      label: labelOf(c),
+      sub: subOf(c),
+      correct: false,
+    }));
+    const options = [{ id: card.id, label: answerLabel, sub: subOf(card), correct: true }, ...picked];
+    for (let i = options.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [options[i], options[j]] = [options[j], options[i]];
+    }
+    this.choiceCache = { key, options };
+    return options;
+  }
+
+  pickOption(idx) {
+    const card = this.currentCard;
+    if (!card || this.revealed) return;
+    const kind = this.mode === 'choice' ? 'meaning' : 'word';
+    const options = this.optionsFor(card, kind);
+    const chosen = options[idx];
+    if (!chosen) return;
+    const answer = options.find(o => o.correct);
+    this.choiceResult = {
+      correct: chosen.correct,
+      picked: chosen.label,
+      answer: answer?.label || (kind === 'meaning' ? card.meaning : card.word),
+      kind,
+    };
+    this.reveal();
   }
 
   async loadQueue({ resetExtra = false, cram = false, overrideDeckId = null, cards = null, resumeId = null } = {}) {
@@ -142,6 +216,8 @@ export class StudyView {
       this.counts = res?.counts || { intraday: 0, due: 0, newAvailable: 0, completedToday: 0 };
       this.revealed = false;
       this.recallResult = null;
+      this.choiceResult = null;
+      this.choiceCache = null;
       this.editingNote = false;
       this.cardShownAt = performance.now();
       this.render();
@@ -155,10 +231,13 @@ export class StudyView {
     const card = this.currentCard;
     if (!card) return;
     this.cardShownAt = performance.now();
+    if (this.mode === 'choice' || (this.mode === 'cloze' && this.clozeStyle === 'select')) {
+      void this.ensureDistractorPool();
+    }
     if (this.mode === 'listening' || this.mode === 'recall') {
       playCardAudio(card);
     }
-    if (this.mode === 'recall') {
+    if (this.mode === 'recall' || (this.mode === 'cloze' && this.clozeStyle === 'type')) {
       setTimeout(() => {
         this.container.querySelector('#study-recall-input')?.focus();
       }, 25);
@@ -173,6 +252,8 @@ export class StudyView {
     stopAudio();
     this.revealed = false;
     this.recallResult = null;
+    this.choiceResult = null;
+    this.choiceCache = null;
     this.render();
     this.onCardPresented();
   }
@@ -271,6 +352,8 @@ export class StudyView {
       }
       this.revealed = false;
       this.recallResult = null;
+      this.choiceResult = null;
+      this.choiceCache = null;
       this.editingNote = false;
       if (res.session) {
         this.saved = res.session;
@@ -348,6 +431,8 @@ export class StudyView {
       this.roundTotal = new Set([...this.queue.map(c => c.id), ...this.roundItems.map(i => i.cardId)]).size;
       this.revealed = false;
       this.recallResult = null;
+      this.choiceResult = null;
+      this.choiceCache = null;
       if (res.todayStats) this.onStatsUpdated?.(res.todayStats, res.decks);
       this.editingNote = false;
       this.render();
@@ -455,6 +540,11 @@ export class StudyView {
     }
 
     if (!this.revealed) {
+      if ((this.mode === 'choice' || (this.mode === 'cloze' && this.clozeStyle === 'select')) && ['1', '2', '3', '4'].includes(e.key)) {
+        e.preventDefault();
+        this.pickOption(Number(e.key) - 1);
+        return true;
+      }
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         this.reveal();
@@ -505,20 +595,86 @@ export class StudyView {
       `;
     }
 
+    if (mode === 'choice') {
+      const options = this.optionsFor(card, 'meaning');
+      const letters = ['A', 'B', 'C', 'D'];
+      return `
+        <div class="card-front-stage card-front-choice">
+          <div class="hero-line">
+            <h1 class="word-hero ${card.lang !== 'en' ? 'jp-serif' : ''}" lang="${card.lang}">${escapeHtml(card.word)}</h1>
+            <button class="round glass" id="front-replay-btn" title="朗读单词 R">${ICON_SPEAKER}</button>
+          </div>
+          <div class="front-meta-pills">
+            ${card.pos ? `<span class="tag-subtle">${escapeHtml(card.pos)}</span>` : ''}
+            ${card.pitch ? `<span class="tag-subtle">${card.lang === 'en' ? '级别' : '声调'} ${escapeHtml(card.pitch)}</span>` : ''}
+          </div>
+          ${options.length > 1 ? `
+            <div class="choice-grid" role="group" aria-label="选择正确释义">
+              ${options.map((opt, idx) => `
+                <button type="button" class="choice-opt" data-choice-idx="${idx}">
+                  <span class="choice-key">${letters[idx] || idx + 1}</span>
+                  <span class="choice-text">${escapeHtml(opt.label)}</span>
+                  <kbd class="choice-kbd">${idx + 1}</kbd>
+                </button>
+              `).join('')}
+            </div>
+            <div class="front-sub-hint">点击或按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选出正确释义，直接按 <kbd>Space</kbd> 查看答案。</div>
+          ` : `
+            <div class="front-sub-hint">词书词条较少，按 <kbd>Space</kbd> 直接查看释义。</div>
+          `}
+        </div>
+      `;
+    }
+
     if (mode === 'cloze') {
-      const masked = maskTargetInSentence(
+      const masked = ex0 ? maskTargetInSentence(
         exampleText(card, ex0, { hideRt: true }),
         card.word,
         card.reading,
-      );
+      ) : '';
+      const hasBlank = masked.includes('class="cloze-blank"');
+      const options = this.clozeStyle === 'select' ? this.optionsFor(card, 'word') : [];
+      const letters = ['A', 'B', 'C', 'D'];
       return `
-        <div class="card-front-stage" id="card-flip-zone">
-          <div class="cloze-sentence">${masked.includes('class="cloze-blank"') ? masked : escapeHtml(card.meaning || '请回想这个词')}</div>
-          ${masked.includes('class="cloze-blank"') && ex0?.meaning ? `<div class="cloze-translation">${escapeHtml(ex0.meaning)}</div>` : ''}
+        <div class="card-front-stage card-front-context">
+          <div class="context-bar">
+            <div class="context-style-seg" role="group" aria-label="语境练习方式">
+              <button type="button" data-cloze-style="select" aria-pressed="${this.clozeStyle === 'select'}">语境选词</button>
+              <button type="button" data-cloze-style="type" aria-pressed="${this.clozeStyle === 'type'}">语境拼写</button>
+            </div>
+            <div class="context-bar-actions">
+              ${ex0 ? `<button type="button" class="ghost-action-btn" id="front-sent-btn" title="听语境例句 (S)">▶ 听语境例句</button>` : `<button type="button" class="ghost-action-btn" id="btn-ai-context">✦ AI 生成语境</button>`}
+            </div>
+          </div>
+          <div class="cloze-sentence ${card.lang !== 'en' ? 'jp-serif' : ''}">${hasBlank ? masked : escapeHtml(card.meaning || '请根据释义完成语境练习')}</div>
+          ${hasBlank && ex0?.meaning ? `<div class="cloze-translation">${escapeHtml(ex0.meaning)}</div>` : ''}
           <div class="front-meta-pills">
             ${card.pos ? `<span class="tag-subtle">${escapeHtml(card.pos)}</span>` : ''}
+            ${hasBlank && !ex0?.meaning && card.meaning ? `<span class="tag-subtle">目标义：${escapeHtml(card.meaning.slice(0, 22))}${card.meaning.length > 22 ? '…' : ''}</span>` : ''}
           </div>
-          <div class="front-sub-hint">${masked.includes('class="cloze-blank"') ? '补全句中的词，回想它的读音。' : '根据释义，回想对应的词。'}</div>
+          ${this.clozeStyle === 'type' ? `
+            <div class="ime-typing-zone ime-typing-compact">
+              <input id="study-recall-input" class="ime-underline-input" type="text"
+                placeholder="输入填入空缺处的单词（Enter 核对，空按 Space 看答案）"
+                autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off" enterkeyhint="done" lang="${card.lang}" />
+            </div>
+          ` : options.length > 1 ? `
+            <div class="choice-grid choice-grid-words" role="group" aria-label="选择填入语境的词">
+              ${options.map((opt, idx) => `
+                <button type="button" class="choice-opt" data-choice-idx="${idx}">
+                  <span class="choice-key">${letters[idx] || idx + 1}</span>
+                  <span class="choice-text">
+                    <strong class="${card.lang !== 'en' ? 'jp-serif' : ''}">${escapeHtml(opt.label)}</strong>
+                    ${opt.sub ? `<small>${escapeHtml(opt.sub)}</small>` : ''}
+                  </span>
+                  <kbd class="choice-kbd">${idx + 1}</kbd>
+                </button>
+              `).join('')}
+            </div>
+            <div class="front-sub-hint">根据句子语境按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选词填空，或切换到「语境拼写」。</div>
+          ` : `
+            <div class="front-sub-hint">${hasBlank ? '补全句中的词，回想它的读音，按 <kbd>Space</kbd> 核对。' : '根据释义，回想对应的词。'}</div>
+          `}
         </div>
       `;
     }
@@ -601,6 +757,18 @@ export class StudyView {
             ${this.recallResult.status !== 'perfect' ? `<span>标准词形：<strong>${escapeHtml(card.word)}（${escapeHtml(card.reading)}）</strong></span>` : ''}
           </div>
         ` : ''}
+
+        ${this.choiceResult ? `
+          <div class="recall-feedback ${this.choiceResult.correct ? 'ok' : 'miss'}">
+            <span>
+              ${this.choiceResult.correct ? '✓ 选词命中：' : '✕ 你选择了：'}
+              <strong>${escapeHtml(this.choiceResult.picked)}</strong>
+            </span>
+            ${!this.choiceResult.correct ? `<span>正确答案：<strong>${escapeHtml(this.choiceResult.answer)}</strong></span>` : ''}
+          </div>
+        ` : ''}
+
+        <div class="listen-cutline" aria-hidden="true"></div>
 
         <div class="meaning-editorial">${escapeHtml(card.meaning)}</div>
 
@@ -728,12 +896,12 @@ export class StudyView {
           <div class="study-dock">
             ${!this.revealed ? `
               <button class="btn-reveal-wide" id="btn-reveal-main">
-                <span>${this.mode === 'recall' ? '跳过输入，查看答案' : '显示答案'}</span>
+                <span>${this.mode === 'recall' || (this.mode === 'cloze' && this.clozeStyle === 'type') ? '跳过输入，查看答案' : '显示答案'}</span>
                 <span class="key-whisper">Space</span>
               </button>
             ` : `
               <div class="rating-grid">
-                <button class="rate-btn rate-again" data-rate="1">
+                <button class="rate-btn rate-again ${this.choiceResult && !this.choiceResult.correct ? 'is-primary-choice' : ''}" data-rate="1">
                   <span class="rate-top"><span class="sem-dot dot-again"></span>重来</span>
                   <span class="rate-ivl">${escapeHtml(card.intervals?.['1'] || '1m')}<small class="rate-key"> · 1</small></span>
                 </button>
@@ -741,7 +909,7 @@ export class StudyView {
                   <span class="rate-top"><span class="sem-dot dot-hard"></span>困难</span>
                   <span class="rate-ivl">${escapeHtml(card.intervals?.['2'] || '6m')}<small class="rate-key"> · 2</small></span>
                 </button>
-                <button class="rate-btn rate-good is-primary-choice" data-rate="3">
+                <button class="rate-btn rate-good ${!this.choiceResult || this.choiceResult.correct ? 'is-primary-choice' : ''}" data-rate="3">
                   <span class="rate-top"><span class="sem-dot dot-good"></span>良好</span>
                   <span class="rate-ivl">${escapeHtml(card.intervals?.['3'] || '1d')}<small class="rate-key"> · 3</small></span>
                 </button>
@@ -796,8 +964,32 @@ export class StudyView {
     });
     this.container.querySelector('#front-sent-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (card.examples?.[0]) playExampleAudio(card.examples[0], { fallbackTts: true });
+      const ex0 = card.examples?.find(ex => !['関', '変'].includes(ex.type));
+      if (ex0) playExampleAudio(ex0, { fallbackTts: true });
       this.container.querySelector('#study-recall-input')?.focus();
+    });
+    this.container.querySelector('#btn-ai-context')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.aiDrawer.openForCard(card);
+      this.aiDrawer.ask({ question: `请为「${card.word}」造 2 个自然地道的语境例句，附带中文翻译和用法提示。` });
+    });
+    this.container.querySelectorAll('[data-choice-idx]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.pickOption(Number(btn.dataset.choiceIdx));
+      });
+    });
+    this.container.querySelectorAll('[data-cloze-style]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = btn.dataset.clozeStyle;
+        if (next === this.clozeStyle) return;
+        this.clozeStyle = next;
+        this.choiceCache = null;
+        this.render();
+        if (next === 'select') void this.ensureDistractorPool();
+        else setTimeout(() => this.container.querySelector('#study-recall-input')?.focus(), 20);
+      });
     });
 
     const recallInput = this.container.querySelector('#study-recall-input');

@@ -165,7 +165,7 @@
       await app.switchTab('bookshelf');
       await app.switchTab('study');
       assert('return_to_study_keeps_selected_card', app.views.study.currentCard.id === 'qa-2');
-      for (const mode of ['listening', 'cloze', 'meaning']) {
+      for (const mode of ['choice', 'listening', 'cloze', 'meaning']) {
         const control = document.querySelector(`[data-mode="${mode}"]`);
         control?.click();
         await eventually(`study_mode_${mode}`, () => app.views.study.mode === mode);
@@ -173,6 +173,17 @@
           const visibleQueue = controlled(buttonFor(/队列|⌘\./)) || queue;
           assert(`${mode}_queue_hides_answers`, visibleQueue.innerText.includes('拍') &&
             !/近づく|手掛かり|ちかづく|てがかり/.test(visibleQueue.innerText));
+        }
+        if (mode === 'choice') {
+          await eventually('choice_mode_renders_options', () => document.querySelectorAll('.choice-opt').length >= 2);
+          await snapshot('study-choice.png');
+        }
+        if (mode === 'cloze') {
+          await eventually('context_mode_renders_select_and_type', () => !!$('[data-cloze-style="select"]') && !!$('[data-cloze-style="type"]') && document.querySelectorAll('.choice-opt').length >= 2);
+          await snapshot('study-context.png');
+          $('[data-cloze-style="type"]').click();
+          await eventually('context_mode_switches_to_typing', () => !!$('#study-recall-input'));
+          $('[data-cloze-style="select"]').click();
         }
       }
       $('#queue-list [data-study-index="0"]').click();
@@ -313,6 +324,25 @@
 
     await app.switchTab('lexicon');
     await sleep(140);
+    assert('lexicon_mojitest_three_state_and_controls',
+      document.querySelectorAll('.seg-btn[data-st]').length === 5 &&
+      !!$('#lex-mask-meaning') && !!$('#lex-mask-reading') &&
+      !!$('#lex-listen-btn') && document.querySelectorAll('.lex-row-audio').length >= 2);
+    $('#lex-mask-meaning').click();
+    assert('lexicon_mask_meaning_toggles', $('#lex-mask-meaning').getAttribute('aria-pressed') === 'true' &&
+      document.querySelectorAll('.lex-row-meaning.is-masked').length >= 1);
+    $('#lex-mask-meaning').click();
+    await snapshot('lexicon-list.png');
+    $('#lex-listen-btn').click();
+    await eventually('listen_player_opens_card_view', () => !!$('#kotoba-listen-dialog[open]') && !!$('#listen-card-surface'));
+    await snapshot('listen-player.png');
+    $('#kotoba-listen-dialog [data-view="list"]').click();
+    await eventually('listen_player_list_view', () => document.querySelectorAll('.listen-track').length >= 2);
+    $('#listen-settings-btn').click();
+    assert('listen_player_settings_drawer', !!$('.listen-settings-drawer'));
+    $('#listen-close-btn').click();
+    await eventually('listen_player_closes', () => !$('#kotoba-listen-dialog'));
+
     const lexSearch = $('#lex-search-input');
     lexSearch.value = '近づく';
     lexSearch.dispatchEvent(new Event('input', { bubbles: true }));

@@ -1,8 +1,9 @@
-import { iosShell, rpc, showToast } from './bridge.js';
+import { iosShell, playCardAudio, rpc, showToast } from './bridge.js';
 import { openImporter, sheet } from './decks.js';
 import { icon } from './chrome.js';
-import { ICON_SEARCH, escapeHtml as esc } from './japanese.js';
+import { ICON_SEARCH, ICON_SPEAKER, escapeHtml as esc } from './japanese.js';
 import { sessionList } from './sessions.js';
+import { openListenPlayer } from './listen.js';
 
 const lang = d => d.lang === 'en' ? 'EN' : 'JP';
 const cover = d => `<span aria-hidden="true" class="book-cover ${d.lang === 'en' ? 'en' : 'ja'}"><i>${d.lang === 'en' ? 'Aa' : 'あ'}</i></span>`;
@@ -117,7 +118,7 @@ export class Bookshelf {
     const d = this.deck, host = this.host;
     host.innerHTML = `<div class="book-page ${iosShell && entering ? 'book-push' : ''}"><button class="book-back" id="shelf-back">‹ 词书</button>
       <div class="detail-head"><small class="book-kicker">${lang(d)} <i></i> ${esc(d.groupName)}</small><h1>${esc(d.title)}</h1>
-      ${mastery(d,true)}<div class="detail-actions"><button class="book-primary" id="shelf-start">${icon('study')} 设为在学并开背</button><button class="book-pill" id="detail-menu" aria-label="管理词书">···</button></div></div>
+      ${mastery(d,true)}<div class="detail-actions"><button class="book-primary" id="shelf-start">${icon('study')} 设为在学并开背</button><button class="book-pill" id="shelf-listen">▷ 听学</button><button class="book-pill" id="detail-menu" aria-label="管理词书">···</button></div></div>
       <label class="book-search">${ICON_SEARCH}<input type="search" aria-label="搜索本词书词条" placeholder="搜索本词书词条…" value="${esc(this.query)}"></label>
       <div class="status-filters">${Object.entries(filters).map(([key,t])=>`<button data-filter="${key}" aria-pressed="${this.filter===key}">${t}</button>`).join('')}</div>
       <div class="detail-results"></div></div>`;
@@ -125,6 +126,19 @@ export class Bookshelf {
     host.querySelector('#shelf-back').onclick = () => this.open();
     host.querySelector('#detail-menu').onclick = () => this.menu(d);
     host.querySelector('#shelf-start').onclick = async () => { await this.app.setBook(d.id); await this.app.switchTab('study'); };
+    host.querySelector('#shelf-listen').onclick = async () => {
+      try {
+        const { cards } = await rpc('searchCards', {
+          deckId: d.id,
+          query: this.query,
+          stateFilter: this.filter === 'archive' ? 'all' : this.filter,
+          starredOnly: this.filter === 'starred',
+          limit: 200,
+          offset: 0,
+        });
+        openListenPlayer({ cards, title: d.title, onCardUpdated: () => this.app.refreshSummary() });
+      } catch (err) { showToast(err.message || String(err), 'error'); }
+    };
     host.querySelector('input').oninput = e => {this.query=e.target.value; this.words();};
     for (const b of host.querySelectorAll('[data-filter]')) b.onclick = () => {
       this.filter = b.dataset.filter;
@@ -149,9 +163,10 @@ export class Bookshelf {
       if (version !== this.request) return;
       results.querySelector('.load-words')?.remove();
       for (const c of cards) {
-        const b = document.createElement('button'); b.className='book-word';
-        b.innerHTML=`<span><strong>${esc(c.word)}</strong><small>${esc(c.reading)}</small><p>${esc(c.meaning)}</p></span><em>›</em>`;
-        b.onclick=()=>this.app.switchTab('lexicon',c);
+        const b = document.createElement('div'); b.className='book-word';
+        b.innerHTML=`<button type="button" class="book-word-main"><strong>${esc(c.word)}${c.reading && c.reading !== c.word ? `<span class="lex-pipe" aria-hidden="true">|</span><small>${esc(c.reading)}</small>` : ''}${c.pitch ? `<span class="pitch-mini">${esc(c.pitch)}</span>` : ''}</strong><p>${c.pos ? `<span class="lex-pos">[${esc(c.pos)}]</span> ` : ''}${esc(c.meaning)}</p></button><button type="button" class="lex-row-audio" aria-label="朗读 ${esc(c.word)}">${ICON_SPEAKER}</button>`;
+        b.querySelector('.book-word-main').onclick=()=>this.app.switchTab('lexicon',c);
+        b.querySelector('.lex-row-audio').onclick=(e)=>{ e.stopPropagation(); playCardAudio(c); };
         results.append(b);
       }
       this.offset += cards.length;
