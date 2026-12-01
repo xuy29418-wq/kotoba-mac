@@ -55,7 +55,9 @@ final class Assets: NSObject, WKURLSchemeHandler {
                 parent = dir
                 relative = name
             }
-            mime = ["wav":"audio/wav","ogg":"audio/ogg","m4a":"audio/mp4"].first { $0.key == (name as NSString).pathExtension.lowercased() }?.value ?? "audio/mpeg"
+            let types = ["wav": "audio/wav", "ogg": "audio/ogg", "m4a": "audio/mp4", "mp3": "audio/mpeg",
+                         "aac": "audio/aac", "flac": "audio/flac", "opus": "audio/ogg", "webm": "audio/webm"]
+            mime = types[(relative as NSString).pathExtension.lowercased()] ?? "audio/mpeg"
         default: throw fail("未知资源地址")
         }
         let file = parent.appendingPathComponent(relative).standardizedFileURL.resolvingSymlinksInPath()

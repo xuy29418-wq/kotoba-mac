@@ -143,13 +143,18 @@ export function openImporter(app) {
     action('#pick-files', async () => receive((await rpc('pickDeckFiles',{structured:tab === 'file',vision:visual})).files));
     async function dropped(input) {
       const parsed = [];
-      for (const f of input) {
+      const firstOnly = tab === 'file' && input.length > 1;
+      for (const f of firstOnly ? [input[0]] : input) {
         if (f.size > 100_000_000) throw Error('拖入文件暂限 100 MB，较大文件请使用选择按钮');
         const url = await new Promise((resolve,reject) => { const reader = new FileReader(); reader.onload=()=>resolve(reader.result); reader.onerror=reject; reader.readAsDataURL(f); });
         const result = await rpc('readDeckFile',{name:f.name,bytes:url.slice(url.indexOf(',')+1),vision:visual});
         parsed.push(...result.files);
       }
       receive(parsed);
+      if (firstOnly && d.open) {
+        const notice = '一次仅导入一个结构化文件，本次选用「' + input[0].name + '」。';
+        status([find('output').textContent, notice].filter(Boolean).join(' '));
+      }
     }
     body.ondragover = e => e.preventDefault();
     body.ondrop = e => { e.preventDefault(); dropped(e.dataTransfer.files).catch(err => status(err.message)); };

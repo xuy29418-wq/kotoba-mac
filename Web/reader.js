@@ -52,8 +52,11 @@ export class ReaderView {
   }
 
   async openBook(bookId, doRender = true) {
+    const request = this.bookRequest = (this.bookRequest || 0) + 1;
     try {
+      await this.flushScroll();
       const res = await rpc('getBook', { bookId });
+      if (request !== this.bookRequest) return;
       if (res?.book) {
         this.activeBook = res.book;
         this.chapterIdx = Math.min(
@@ -73,14 +76,25 @@ export class ReaderView {
     if (!this.activeBook) return;
     const total = this.activeBook.chapters?.length || 0;
     if (idx < 0 || idx >= total) return;
+    if (this.pendingScroll && this.pendingScroll.bookId !== this.activeBook.id) this.flushScroll();
     this.chapterIdx = idx;
     this.activeBook.readingChapter = idx;
     this.readingScroll = 0;
     this.lookupState = null;
     this.render();
-    try {
-      await rpc('saveBookProgress', { bookId: this.activeBook.id, chapter: idx, scroll: 0 });
-    } catch (_) {}
+    this.pendingScroll = {bookId:this.activeBook.id, chapter:idx, scroll:0};
+    await this.flushScroll();
+  }
+
+  flushScroll() {
+    clearTimeout(this.scrollTimer);
+    const progress = this.pendingScroll;
+    this.pendingScroll = null;
+    if (progress) {
+      this.scrollWrite = (this.scrollWrite || Promise.resolve())
+        .then(() => rpc('saveBookProgress', progress)).catch(() => {});
+    }
+    return this.scrollWrite;
   }
 
   async handleImportFiles(folder = false) {
@@ -134,6 +148,12 @@ export class ReaderView {
   }
 
   handleKeydown(e) {
+    if (this.pasteModalOpen) {
+      if (e.key !== 'Escape') return false;
+      e.preventDefault();
+      this.closePaste();
+      return true;
+    }
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return false;
     if (e.key === '[') {
@@ -147,6 +167,12 @@ export class ReaderView {
       return true;
     }
     return false;
+  }
+
+  closePaste() {
+    this.pasteModalOpen = false;
+    this.render();
+    this.container.querySelector('#btn-paste-text')?.focus({preventScroll:true});
   }
 
   renderLookupDock() {
@@ -442,19 +468,13 @@ export class ReaderView {
     if (paper && this.readingScroll > 0) {
       paper.scrollTop = this.readingScroll;
     }
-    let scrollSaveTimer = null;
     paper?.addEventListener('scroll', () => {
+      if (!this.activeBook || !paper.isConnected) return;
+      if (this.pendingScroll && this.pendingScroll.bookId !== this.activeBook.id) this.flushScroll();
       this.readingScroll = paper.scrollTop;
-      clearTimeout(scrollSaveTimer);
-      scrollSaveTimer = setTimeout(() => {
-        if (this.activeBook?.id) {
-          rpc('saveBookProgress', {
-            bookId: this.activeBook.id,
-            chapter: this.chapterIdx,
-            scroll: Math.round(this.readingScroll),
-          }).catch(() => {});
-        }
-      }, 250);
+      this.pendingScroll = {bookId:this.activeBook.id, chapter:this.chapterIdx, scroll:Math.round(paper.scrollTop)};
+      clearTimeout(this.scrollTimer);
+      this.scrollTimer = setTimeout(() => this.flushScroll(), 250);
     });
     if (iosShell) {
       paper?.addEventListener('click', e => {
@@ -485,12 +505,10 @@ export class ReaderView {
     });
 
     if (this.pasteModalOpen) {
-      const closePaste = () => {
-        this.pasteModalOpen = false;
-        this.render();
-      };
-      this.container.querySelector('#paste-close-btn')?.addEventListener('click', closePaste);
-      this.container.querySelector('#paste-cancel-btn')?.addEventListener('click', closePaste);
+      const modal = this.container.querySelector('#paste-text-modal');
+      modal.onclick = e => { if (e.target === modal) this.closePaste(); };
+      this.container.querySelector('#paste-close-btn').onclick = () => this.closePaste();
+      this.container.querySelector('#paste-cancel-btn').onclick = () => this.closePaste();
       this.container.querySelector('#paste-save-btn')?.addEventListener('click', async () => {
         const title = this.container.querySelector('#paste-title-input').value.trim() || '未命名日文笔记';
         const text = this.container.querySelector('#paste-body-input').value.trim();

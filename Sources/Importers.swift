@@ -70,6 +70,23 @@ final class Importers {
         if let page { c["page"] = page }
         return c
     }
+    static func markdownChapters(_ text: String, title: String) -> [Row] {
+        var chapters = [Row]()
+        var heading = title
+        var body = [String]()
+        for line in text.components(separatedBy: .newlines) {
+            if line.hasPrefix("# ") || line.hasPrefix("## ") {
+                if !body.isEmpty { chapters.append(["title": heading, "paragraphs": body]) }
+                heading = String(line.dropFirst(line.hasPrefix("## ") ? 3 : 2)).trimmingCharacters(in: .whitespaces)
+                body.removeAll()
+            } else {
+                let paragraph = line.trimmingCharacters(in: .whitespaces)
+                if !paragraph.isEmpty { body.append(paragraph) }
+            }
+        }
+        if !body.isEmpty { chapters.append(["title": heading, "paragraphs": body]) }
+        return chapters
+    }
     static func ocr(_ image: CGImage) throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
@@ -158,21 +175,7 @@ final class Importers {
                 let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .shiftJIS)
                     ?? String(data: data, encoding: .utf16)
             else { throw fail("无法识别文本编码，请转换为 UTF-8。") }
-            let lines = text.components(separatedBy: .newlines)
-            var title = name
-            var body: [String] = []
-            for line in lines {
-                if line.hasPrefix("# ") || line.hasPrefix("## ") {
-                    if !paragraphs(body.joined(separator: "\n")).isEmpty {
-                        chapters.append(chapter(title, body.joined(separator: "\n")))
-                    }
-                    title = line.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
-                    body = []
-                } else {
-                    body.append(line)
-                }
-            }
-            if !body.isEmpty { chapters.append(chapter(title, body.joined(separator: "\n"))) }
+            chapters = markdownChapters(text, title: name)
         default: throw fail("暂不支持这个格式。可导入 EPUB、TXT、Markdown、DOCX、PDF 和图片。")
         }
         chapters = chapters.filter { !(($0["paragraphs"] as? [String]) ?? []).isEmpty }

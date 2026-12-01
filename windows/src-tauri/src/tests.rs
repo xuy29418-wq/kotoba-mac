@@ -120,11 +120,26 @@ fn bilingual_crud_identity_notes_and_undo() -> Result<()> {
         call("searchCards", json!({"query":"rollback"}))?["total"],
         0
     );
+    let chat = format!("card:{}", id.as_str().unwrap());
+    call("saveChat", json!({"chatId":chat,"messages":[{"role":"user","content":"test"}]}))?;
     call("deleteCard", json!({"cardId":id}))?;
+    assert!(array(&call("getChat", json!({"chatId":chat}))?, "messages").is_empty());
     assert_eq!(
         call("searchCards", json!({"starredOnly":true}))?["total"],
         0
     );
+    Ok(())
+}
+
+#[test]
+fn dictation_includes_words_beyond_300() -> Result<()> {
+    let db = store::open(Path::new(":memory:"))?;
+    db.execute_batch("INSERT INTO decks(id,title,group_name) VALUES('d','Deck','Shelf');
+        WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<305)
+        INSERT INTO cards(id,word,deck_id,freq_order,suspended) SELECT 'c'||n,'word'||n,'d',n,n=300 FROM seq;")?;
+    let q = store::rpc(&db, "getStudyQueue", &json!({"deckId":"all","mode":"dictation"}))?;
+    assert_eq!(array(&q, "cards").len(), 304);
+    assert_eq!(q["cards"][303]["id"], "c305");
     Ok(())
 }
 #[test]
@@ -259,7 +274,9 @@ fn reader_progress_and_chat_survive_reimport() -> Result<()> {
     let app = App::open(dir.path().into())?;
     let path = dir.path().join("reader.md");
     fs::write(&path, "# 朝\n窓を開ける。\n## Evening\nRead a page.")?;
+    let pasted = app.sync_rpc("importText", &json!({"title":"reader","text":fs::read_to_string(&path)?}))?;
     let book = app.import_book(&path)?;
+    assert_eq!(pasted["book"]["chapters"], book["chapters"]);
     let id = &book["id"];
     let original = app.root.join("originals").join(s(&book, "originalFile"));
     assert!(original.is_file());
@@ -471,9 +488,10 @@ fn legacy_deck_progress_matches_bookshelf_filters_and_survives_migration() -> Re
         result["decks"][0],
         json!({"id":"d","title":"Practice","groupName":"Shelf","lang":"ja",
         "sortOrder":2,"archived":true,"pinned":true,"total":5,"newCount":1,"learningCount":3,
-        "masteredCount":1,"dueCount":3,"starredCount":2,"mistakesCount":2,"completedToday":2})
+        "masteredCount":1,"dueCount":2,"starredCount":2,"mistakesCount":2,"completedToday":2})
     );
-    for (filter, count) in [("learning", 3), ("mastered", 1), ("mistakes", 2)] {
+    assert_eq!(app.sync_rpc("searchCards", &json!({"deckId":"all","cardIds":["learn"]}))?["total"], 0);
+    for (filter, count) in [("learning", 3), ("mastered", 1), ("mistakes", 2), ("due", 2)] {
         let view = app.sync_rpc("searchCards", &json!({"deckId":"d","stateFilter":filter}))?;
         assert_eq!(view["total"], count, "{filter}");
     }
@@ -763,7 +781,7 @@ fn scoped_study_undo_keeps_later_dictation_and_filters_suspended_resume() -> Res
     )?;
     assert_eq!(result["restoredCard"]["id"], *card);
     assert_eq!(result["restoredCard"]["reps"], 1);
-    assert_eq!(result["restoredCard"]["scheduledDays"], 16);
+    assert_eq!(result["restoredCard"]["scheduledDays"].as_f64(), Some(16.0));
     assert_eq!(result["reopenedItems"], json!([]));
     assert!(app
         .sync_rpc("undoReview", &json!({"deckId":"starter-en","mode":"study"}))

@@ -15,12 +15,16 @@ test('WKWebView takes precedence and preserves its audio scheme', async () => {
   const bridgeMac = await bridge('mac', { postMessage: async message => message }, { invoke: assert.fail });
   assert.deepEqual(await bridgeMac.rpc('tts', { text: '庭' }), { method: 'tts', args: { text: '庭' } });
   assert.equal(bridgeMac.classes.size, 0);
+  assert.deepEqual(bridgeMac.dictationKeys, {word:'Tab', sentence:'⇧Tab', hint:'⌘/'});
+  assert.equal(bridgeMac.isReplayKey({key:'Tab', shiftKey:true}),true);
+  assert.equal(bridgeMac.isReplayKey({key:'r', code:'KeyR', altKey:true}),false);
   assert.equal(bridgeMac.audioURL('kotoba://cache/a.mp3'), 'kotoba://cache/a.mp3');
 });
 
 test('WebView2 routes RPC and encoded audio names without changing the payload', async () => {
   const win = await bridge('win', null, { invoke: async (...args) => args });
   assert.ok(win.classes.has('platform-windows'));
+  assert.deepEqual(win.dictationKeys, {word:'Alt+R', sentence:'Alt+Shift+R', hint:'Ctrl+/'});
   assert.deepEqual(await win.rpc('bootstrap'), ['rpc', { method: 'bootstrap', args: {} }]);
   for (const kind of ['cache', 'media']) {
     assert.equal(win.audioURL('kotoba://' + kind + '/a%20b.wav'), 'http://kotoba.localhost/' + kind + '/a%20b.wav');
@@ -142,4 +146,127 @@ test('a mock submission freezes its scorecard while the progress write is pendin
   assert.equal(archives[0].deckId,'original');
   assert.equal(archives[0].items[0].typed,'alpha');
   assert.equal(archives[0].score,50);
+});
+
+test('Windows replay shortcuts leave Tab navigation and IME composition alone', async () => {
+  await bridge('replay', null, {invoke:assert.fail});
+  const {DictationView} = await import('../Web/dictation.js');
+  const view = new DictationView({getState:()=>({settings:{}})});
+  view.items = [{id:'a'}];
+  const heard = [];
+  view.triggerWordAudio = () => heard.push('word');
+  view.triggerSentenceAudio = () => heard.push('sentence');
+  function press(key, options = {}) {
+    let prevented = false;
+    const handled = view.handleKeydown({key, ...options, preventDefault() { prevented = true; }});
+    assert.equal(handled, prevented);
+    return handled;
+  }
+  assert.equal(press('Tab'), false);
+  assert.equal(press('Tab', {shiftKey:true}), false);
+  assert.equal(press('r', {code:'KeyR', altKey:true}), true);
+  assert.equal(press('R', {code:'KeyR', shiftKey:true, altKey:true}), true);
+  assert.equal(press('r', {code:'KeyR', altKey:true, isComposing:true}), false);
+  view.drillType = 'mock';
+  view.mockItems = view.items;
+  assert.equal(press('Tab'), false);
+  assert.deepEqual(heard, ['word', 'sentence']);
+});
+
+test('jumping in a round grades the selected card and requeues Again after three other words', async () => {
+  const cards = Array.from('abcdef', id => ({id, word:id, state:0}));
+  const grades = [];
+  await bridge('jump', null, {invoke:async (_, {method,args}) => {
+    if (method === 'getStudyQueue') return {cards:cards.slice()};
+    if (method === 'saveStudySession') return {session:{id:args.id, items:args.items}};
+    assert.equal(method,'rateCard');
+    grades.push(args.cardId);
+    return {card:cards.find(c=>c.id === args.cardId), requeueIntraday:args.rating === 1};
+  }});
+  const {StudyView} = await import('../Web/study.js');
+  let scroller = {scrollTop:40};
+  const view = new StudyView({container:{querySelector:()=>scroller}, getState:()=>({settings:{activeDeckId:'d',autoPlayWord:'false'}})});
+  view.render = () => { scroller = {scrollTop:0}; };
+  await view.loadQueue();
+  view.selectQueueCard(4);
+  scroller.scrollTop = 37;
+  view.reveal();
+  assert.equal(scroller.scrollTop,37);
+  await view.rate(1);
+  assert.equal(view.currentCard.id,'f');
+  for (let i = 0; i < 3; i++) { view.reveal(); await view.rate(3); }
+  assert.deepEqual(grades, ['e','f','a','b']);
+  assert.equal(view.currentCard.id, 'e');
+  const resumeId = view.currentCard.id;
+  await view.finish(false);
+  assert.deepEqual(view.saved.items.map(i => i.cardId), grades);
+  await view.loadQueue({resumeId});
+  assert.equal(view.currentCard.id, 'e');
+  assert.equal(view.roundItems.length, 0);
+});
+
+test('lexicon appends 120-word pages and resolves a deep link by ID among matching words', async () => {
+  const cards = Array.from({length:247}, (_, i) => ({id:String(i), deckId:'book', word:'a'}));
+  const offsets = [];
+  await bridge('pages', null, {invoke:async (_, {method,args}) => {
+    assert.equal(method,'searchCards');
+    assert.equal(args.limit,120);
+    offsets.push(args.offset);
+    return {cards:cards.slice(args.offset, args.offset+args.limit), total:cards.length};
+  }});
+  const {LexiconView} = await import('../Web/lexicon.js');
+  const view = new LexiconView({container:{querySelector:()=>null}, getState:()=>({decks:[{id:'book'}]})});
+  view.ensureShell = view.render = () => {};
+  await view.loadAndSelect();
+  assert.equal(view.cards.length,120);
+  await view.search({append:true});
+  assert.equal(view.cards.length,240);
+  assert.equal(view.selectedCard.id,'0');
+  await view.loadAndSelect(cards[245]);
+  assert.deepEqual(offsets,[0,120,0,120,240]);
+  assert.equal(view.cards.length,247);
+  assert.equal(view.selectedCard.id,'245');
+  assert.equal(view.deckFilter,'all');
+});
+
+test('a debounced scroll cannot write the old position into the next book or chapter', async () => {
+  const writes = [];
+  await bridge('scroll', null, {invoke:async (_, {method,args}) => {
+    if (method === 'getBook') return {book:{id:args.bookId,chapters:[{},{}]}};
+    assert.equal(method,'saveBookProgress');
+    writes.push(args);
+  }});
+  const {ReaderView} = await import('../Web/reader.js');
+  const paper = Object.assign(new EventTarget(), {isConnected:true, scrollTop:17});
+  const container = {querySelector:s => s === '#reader-paper' ? paper : null, querySelectorAll:()=>[]};
+  const view = new ReaderView({container});
+  view.render = () => {};
+  await view.openBook('first');
+  view.bindEvents();
+  paper.dispatchEvent(new Event('scroll'));
+  paper.scrollTop = 77;
+  paper.dispatchEvent(new Event('scroll'));
+  await view.openBook('second');
+  paper.scrollTop = 38;
+  paper.dispatchEvent(new Event('scroll'));
+  await view.setChapter(1);
+  await new Promise(resolve => setTimeout(resolve, 270));
+  assert.deepEqual(writes, [
+    {bookId:'first',chapter:0,scroll:77}, {bookId:'second',chapter:1,scroll:0},
+  ]);
+});
+
+test('restoring a large round fetches all saved IDs within the native search page limit', async () => {
+  const ids = Array.from({length:1805}, (_, i) => String(i));
+  const pages = [];
+  await bridge('large-round', null, {invoke:async (_, {method,args}) => {
+    assert.equal(method,'searchCards');
+    assert.ok(args.excludeSuspended);
+    assert.equal(args.limit,args.cardIds.length);
+    pages.push(args.limit);
+    return {cards:args.cardIds.map(id => ({id}))};
+  }});
+  const {practiceCardsById} = await import('../Web/sessions.js');
+  assert.deepEqual((await practiceCardsById('large',ids)).map(c=>c.id), ids);
+  assert.deepEqual(pages,[1000,805]);
 });

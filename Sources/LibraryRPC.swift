@@ -110,10 +110,11 @@ final class LibraryRPC {
         case "importText":
             let text = a.str("text")
             let title = a.str("title").isEmpty ? "粘贴的文本" : a.str("title")
-            guard !Importers.paragraphs(text).isEmpty else { throw fail("正文为空") }
+            let chapters = Importers.markdownChapters(text, title: title)
+            guard !chapters.isEmpty else { throw fail("正文为空") }
             return [
                 "book": try store.saveBook([
-                    "title": title, "format": "txt", "chapters": [Importers.chapter(title, text)],
+                    "title": title, "format": "txt", "chapters": chapters,
                 ])
             ]
         case "lookup":
@@ -224,16 +225,20 @@ final class LibraryRPC {
             defer { if extractionTasks[id] == task { extractionTasks.removeValue(forKey:id) } }
             return ["cards":try await task.value]
         case "readDeckFile":
-            let name = a.str("name")
-            guard safeFilename(name), a.str("bytes").utf8.count <= 135_000_000, let data = Data(base64Encoded:a.str("bytes")) else { throw fail("文件过大或格式无效") }
-            let ext = (name as NSString).pathExtension
-            let target = staging.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
-            try FileManager.default.createDirectory(at:staging, withIntermediateDirectories:true)
-            try data.write(to:target)
-            defer { try? FileManager.default.removeItem(at:target) }
-            var item = try await background { try DeckFiles.read(target, vision:a.flag("vision"), staging:self.staging) }
-            item["name"] = (name as NSString).deletingPathExtension
-            return ["files":[item]]
+            return try await background { [staging] in
+                let name = a.str("name")
+                let bytes = a.str("bytes")
+                guard safeFilename(name), bytes.utf8.count <= 135_000_000, let data = Data(base64Encoded: bytes)
+                else { throw fail("文件过大或格式无效") }
+                let ext = (name as NSString).pathExtension
+                let target = staging.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+                try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: target) }
+                try data.write(to: target)
+                var item = try DeckFiles.read(target, vision: a.flag("vision"), staging: staging)
+                item["name"] = (name as NSString).deletingPathExtension
+                return ["files": [item]]
+            }
         case "chat":
             let text = try await providers.chat(a)
             if let id = a["chatId"] as? String {

@@ -5,7 +5,7 @@ import { openImporter, manageDecks } from './decks.js';
 import { lengthHint } from './language.js';
 // Kotoba · Mac — Apple-Native Unified Window Shell, Segmented Toolbar & Global Router.
 
-import { modifierLabel, windowsShell, iosShell, commandKey, rpc, stopAudio, isImeComposing, showToast } from './bridge.js';
+import { modifierLabel, dictationKeys, windowsShell, iosShell, commandKey, rpc, stopAudio, isImeComposing, showToast } from './bridge.js';
 import { ICON_SEARCH, escapeHtml } from './japanese.js';
 import { icon } from './chrome.js';
 import { AiDrawer } from './ai.js';
@@ -63,6 +63,7 @@ class KotobaApp {
   }
 
   async init() {
+    for (const key of document.querySelectorAll('[data-dict-key]')) key.textContent = dictationKeys[key.dataset.dictKey];
     if (windowsShell) {
       for (const label of document.querySelectorAll('#shortcuts-modal kbd, #shortcuts-modal .sc-title')) {
         label.textContent = label.textContent.replaceAll('⌘', modifierLabel);
@@ -81,7 +82,7 @@ class KotobaApp {
           ${TABS.map(t => `<button class="nav-tab side-row" data-tab="${t.id}" title="${t.label} ${modifierLabel}${t.key}">
             ${icon(t.id)}<span>${t.label}</span><small>${modifierLabel}${t.key}</small></button>`).join('')}
           <div class="deck-actions"><button id="open-importer" class="btn btn-primary">导入词书</button><button id="manage-decks" class="btn btn-ghost">管理</button></div>
-          ${!iosShell ? '<button class="side-row" id="open-bookshelf">词书架与学习存档 ›</button>' : ''}
+          ${!iosShell ? '<button class="nav-tab side-row" id="open-bookshelf" data-tab="bookshelf">词书架与学习存档 ›</button>' : ''}
           <div id="dynamic-decks"></div>
         </nav>
         <footer class="sidebar-footer">
@@ -199,7 +200,6 @@ class KotobaApp {
       settings: new SettingsView(this),
     };
 
-    if ($('open-bookshelf')) $('open-bookshelf').onclick = () => this.switchTab('bookshelf');
     $('open-importer').onclick = () => { this.closePhonePanels(); openImporter(this); };
     $('manage-decks').onclick = () => { this.closePhonePanels(); manageDecks(this); };
     window.addEventListener('kotoba-providers-changed', e => {
@@ -320,7 +320,7 @@ class KotobaApp {
     const totals = Object.fromEntries(decks.map(d => [d.id, d.total]));
     totals.starred = todayStats.starredCount;
     totals['mistakes-today'] = todayStats.mistakesCount;
-    totals.all = decks.reduce((sum, d) => sum + d.total, 0);
+    totals.all = decks.filter(d => !d.archived).reduce((sum, d) => sum + d.total, 0);
     this.deckTotals = totals;
     const groups = new Map();
     for (const d of decks.filter(d => !d.archived)) {
@@ -376,17 +376,21 @@ class KotobaApp {
     const v = this.views[this.activeTab];
     const mock = !study && v.drillType === 'mock';
     const items = study ? v.queue : mock ? v.mockItems : v.items;
-    const active = study ? 0 : mock ? v.mockFocusIdx : v.index;
-    const row = (title, sub, marker, selected = false) => `<div class="queue-row ${selected ? 'active' : ''}" ${selected ? 'aria-current="step"' : ''}>
-      <span class="queue-marker">${marker}</span><div><strong>${escapeHtml(title)}</strong><small>${escapeHtml(sub)}</small></div></div>`;
+    const active = study ? v.queueIndex : mock ? v.mockFocusIdx : v.index;
+    const row = (title, sub, marker, selected = false, index = null) => {
+      const tag = index === null ? 'div' : 'button';
+      const action = index === null ? '' : ` type="button" data-study-index="${index}"`;
+      return `<${tag}${action} class="queue-row ${selected ? 'active' : ''}" ${selected ? 'aria-current="step"' : ''}>
+        <span class="queue-marker">${marker}</span><span><strong>${escapeHtml(title)}</strong><small>${escapeHtml(sub)}</small></span></${tag}>`;
+    };
     const pending = new Set();
     const rows = items.map((c, i) => {
       const answered = !study && (mock ? !!v.mockResults : i < active || (i === active && !!v.checked));
-      const hidden = study ? v.mode !== 'meaning' && !(i === 0 && v.revealed) : !answered;
+      const hidden = study ? v.mode !== 'meaning' && !(i === active && v.revealed) : !answered;
       if (hidden) pending.add(c.word);
       return row(hidden ? `第 ${i + 1} 题 · ${lengthHint(c)}` : c.word,
         hidden ? (v.drillType === 'conjugation' ? '变形听写' : study ? '待揭晓' : '待听写') : c.meaning || c.pos || '已核对',
-        answered ? '✓' : i === active ? '●' : '·', i === active);
+        answered ? '✓' : i === active ? '●' : '·', i === active, study ? i : null);
     });
     // A card may be both reviewed today and due again. Its history must not give away the pending answer.
     const history = v.completed;
@@ -404,8 +408,9 @@ class KotobaApp {
   }
 
   async ensureBook() {
+    if (!iosShell && Object.hasOwn(COLLECTIONS, this.state.settings.activeDeckId)) return;
     const books = this.state.decks.filter(d => !d.archived);
-    if (!books.some(d => d.id === this.state.settings.activeDeckId)) await this.setBook(books[0]?.id || '');
+    if (!books.some(d => d.id === this.state.settings.activeDeckId)) await this.setBook(books[0]?.id || (iosShell ? '' : 'all'));
   }
 
   async deckHome(id) {
@@ -506,6 +511,10 @@ class KotobaApp {
       this.views.dictation.requestId++;
     }
     if (this.activeTab === 'settings' && tabId !== 'settings') this.views.settings.leave();
+    if (!iosShell && this.activeTab === 'study') {
+      const study = this.views.study;
+      this.studyCursor = {deckId:study.roundDeck, cardId:study.currentCard?.id};
+    }
     if (this.activeTab === 'study' && this.views.study.roundItems?.length) {
       await this.views.study.finish(false);
       if (navigation !== this.navigation) return;
@@ -554,7 +563,9 @@ class KotobaApp {
     } else if (tabId === 'bookshelf') {
       await this.shelf.open(payload?.id || '',payload?.preserve);
     } else if (tabId === 'study') {
-      await this.views.study.loadQueue({cards:payload?.cards});
+      const resumeId = !payload?.cards && this.studyCursor?.deckId === this.state.settings.activeDeckId
+        ? this.studyCursor.cardId : null;
+      await this.views.study.loadQueue({cards:payload?.cards, resumeId});
     } else if (tabId === 'dictation') {
       await this.views.dictation.loadItems(payload || {});
     } else if (tabId === 'reader') {
@@ -659,6 +670,13 @@ class KotobaApp {
       this.queueOpen = !this.queueOpen;
       this.updateLayout();
     };
+    $('queue-list').addEventListener('click', e => {
+      const button = e.target.closest('button[data-study-index]');
+      if (!button) return;
+      this.views.study.selectQueueCard(Number(button.dataset.studyIndex));
+      if (iosShell) this.closePhonePanels();
+      else if (e.detail === 0) $('queue-list').querySelector('button[aria-current="step"]')?.focus({preventScroll:true});
+    });
     $('header-today-pill').onclick = () => this.switchTab('analytics');
     $('btn-shortcuts').onclick = () => this.toggleShortcuts(true);
     $('quick-add').onclick = () => this.newWord();
@@ -744,6 +762,7 @@ class KotobaApp {
         return;
       }
 
+      if ([' ', 'Enter'].includes(e.key) && e.target.closest?.('#queue-list button')) return;
       if (this.aiDrawer.isOpen || e.target.closest?.('header button, nav button, footer button, summary, select')) return;
       const activeView = this.views[this.activeTab];
       activeView?.handleKeydown?.(e);

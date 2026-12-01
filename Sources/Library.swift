@@ -112,6 +112,7 @@ extension Database {
         try sql.transaction {
             try sql.execute("DELETE FROM anki_source_notes WHERE card_id=?", [id])
             try sql.execute("DELETE FROM revlog WHERE card_id=?", [id])
+            try sql.execute("DELETE FROM chats WHERE id=?", ["card:" + id])
             try sql.execute("DELETE FROM cards WHERE id=?", [id])
             return ["deleted": true]
         }

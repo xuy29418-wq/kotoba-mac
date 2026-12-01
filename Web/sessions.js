@@ -8,6 +8,15 @@ export const roundId = () => Array.from(crypto.getRandomValues(new Uint8Array(16
 export function practiceItem(card, status, typed = '') {
   return {cardId: card.id, word: card.word, reading: card.reading, meaning: card.meaning, status, typed};
 }
+export async function practiceCardsById(deckId, ids) {
+  const cards = [];
+  for (let offset = 0; offset < ids.length; offset += 1000) {
+    const cardIds = ids.slice(offset, offset + 1000);
+    const page = await rpc('searchCards', {deckId, cardIds, limit:cardIds.length, excludeSuspended:true});
+    cards.push(...page.cards);
+  }
+  return cards;
+}
 export function formatTime(stamp) {
   const d = new Date(stamp * 1000);
   const day = d.toDateString() === new Date().toDateString() ? '今天' : d.toLocaleDateString('zh-CN');
@@ -62,7 +71,7 @@ export function showSession(app, session, fresh = false) {
   d.classList.add('session-sheet');
   const missed = session.items.filter(i => i.status !== 'perfect');
   body.innerHTML = summaryMarkup(session) + `    <div class="record-actions">${missed.length ? '<button class="book-secondary" id="retry-missed">只重练错词</button>' : ''}
-      <button class="book-primary" id="record-home">返回词书首页</button></div>`;
+      <button class="book-primary" id="record-home">${iosShell ? '返回词书首页' : '前往词书架'}</button></div>`;
   if (iosShell) {
     const words = body.querySelector('.session-words');
     const fade = () => words.classList.toggle('more-below', words.scrollHeight - words.scrollTop - words.clientHeight > 1);
@@ -73,12 +82,13 @@ export function showSession(app, session, fresh = false) {
   }
   action('#record-home', async () => {
     d.close();
-    await app.deckHome(session.deckId);
+    if (iosShell) await app.deckHome(session.deckId);
+    else await app.switchTab('bookshelf');
   });
   if (missed.length) action('#retry-missed', async () => {
     const ids = [...new Set(missed.map(i => i.cardId))];
-    const {cards} = await rpc('searchCards',{deckId:session.deckId,cardIds:ids,limit:ids.length});
-    if (!cards.length) throw Error('这些词条已移出词书，原始作答仍保存在这里');
+    const cards = await practiceCardsById(session.deckId, ids);
+    if (!cards.length) throw Error('这些词条已挂起或移出词书，原始作答仍保存在这里');
     d.close();
     await app.startRetry(session, cards);
   });

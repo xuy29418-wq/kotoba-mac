@@ -30,6 +30,14 @@ export const windowsShell = !window.webkit?.messageHandlers?.native && Boolean(w
 if (windowsShell) document.documentElement.classList.add('platform-windows');
 
 export const modifierLabel = windowsShell ? 'Ctrl+' : '⌘';
+export const dictationKeys = windowsShell
+  ? { word: 'Alt+R', sentence: 'Alt+Shift+R', hint: 'Ctrl+/' }
+  : { word: 'Tab', sentence: '⇧Tab', hint: '⌘/' };
+
+export function isReplayKey(event) {
+  if (event.ctrlKey || event.metaKey) return false;
+  return windowsShell ? event.altKey && event.code === 'KeyR' : !event.altKey && event.key === 'Tab';
+}
 
 export function commandKey(event) {
   return windowsShell ? event.ctrlKey && !event.metaKey : event.metaKey;

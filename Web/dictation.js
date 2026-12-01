@@ -1,9 +1,9 @@
-import { practiceItem, roundId, summaryMarkup } from './sessions.js';
+import { practiceCardsById, practiceItem, roundId, summaryMarkup } from './sessions.js';
 import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js';
 // ⌘2 Japanese IME Dictation & Final-Exam Conjugation Drill — Crafted for macOS Japanese IME.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, iosShell, haptic, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, dictationKeys, isReplayKey, iosShell, haptic, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -109,11 +109,11 @@ export class DictationView {
       this.completed = res.completed || [];
       this.deckId = deckId;
       this.allFetched = (res.cards || []).filter(c => c.word && !c.suspended);
-      // The scheduler can move a saved question outside the next 300 suggestions.
+      // Scheduling changes can move saved questions outside the current batch.
       const fetched = new Set(this.allFetched.map(c=>c.id));
       const missing = [...new Set(saved.flatMap(r=>r.progress?.order || []).filter(id=>!fetched.has(id)))];
       if (missing.length) {
-        const {cards} = await rpc('searchCards',{deckId,cardIds:missing,limit:missing.length,excludeSuspended:true});
+        const cards = await practiceCardsById(deckId, missing);
         if (requestId !== this.requestId) return;
         this.allFetched.push(...cards.filter(c => !c.suspended));
       }
@@ -276,8 +276,8 @@ export class DictationView {
     setTimeout(() => this.setPlayingPulse(false), 680);
   }
 
-  async triggerSentenceAudio() {
-    const ex0 = this.getCardRegularExamples(this.currentCard)[0];
+  async triggerSentenceAudio(card = this.currentCard) {
+    const ex0 = this.getCardRegularExamples(card)[0];
     if (!ex0) {
       showToast('当前词条暂无例句音频', 'info', 1200);
       return;
@@ -509,11 +509,13 @@ export class DictationView {
 
   handleKeydown(e) {
     if (isImeComposing(e)) return false;
+    const replay = isReplayKey(e);
     if (this.drillType === 'mock') {
-      if (e.key === 'Tab' && !this.mockResults) {
+      if (replay && !this.mockResults) {
         e.preventDefault();
         const item = this.mockItems[this.mockFocusIdx];
-        if (item) playCardAudio(item);
+        if (item && e.shiftKey) this.triggerSentenceAudio(item);
+        else if (item) playCardAudio(item);
         return true;
       }
       if (commandKey(e) && e.key === 'Enter' && !this.mockResults) {
@@ -526,7 +528,7 @@ export class DictationView {
     const card = this.currentCard;
     if (!card) return false;
 
-    if (e.key === 'Tab') {
+    if (replay) {
       e.preventDefault();
       if (e.shiftKey) this.triggerSentenceAudio();
       else this.triggerWordAudio();
@@ -698,13 +700,13 @@ export class DictationView {
       <article class="dictation-stage-card mock-quiz-card">
         <div class="exam-heading"><div>
           <h1 class="document-title">听写模拟考</h1>
-          <p class="muted-hint">共 ${this.mockItems.length} 题 · ${iosShell ? '轻点扬声器可重听' : '按 Enter 切换下一题，Tab 重听'}</p>
+          <p class="muted-hint">共 ${this.mockItems.length} 题 · ${iosShell ? '轻点扬声器可重听' : `按 Enter 切换下一题，${dictationKeys.word} 重听`}</p>
         </div><button class="btn btn-primary" id="mock-grade-btn">交卷判分 <kbd>${modifierLabel}↵</kbd></button></div>
         <div class="mock-sheet-grid">
           ${this.mockItems.map((c, i) => `
             <div class="mock-sheet-row ${this.mockFocusIdx === i ? 'is-active' : ''}" data-mrow="${i}">
               <span class="mock-num">${i + 1}</span>
-              <button class="apple-ghost-icon mock-play-btn" data-midx="${i}" title="播放第 ${i + 1} 题原声 (Tab)">${ICON_SPEAKER}</button>
+              <button class="apple-ghost-icon mock-play-btn" data-midx="${i}" title="播放第 ${i + 1} 题原声 (${dictationKeys.word})">${ICON_SPEAKER}</button>
               ${c.lang === 'en' ? lengthHint(c) : this.renderMoraRhythm(c.reading || c.word)}
               <input aria-label="第 ${i + 1} 题答案" class="mock-input" data-midx="${i}" type="text" value="${escapeHtml(this.mockAnswers[i] || '')}"
                 placeholder="${this.alwaysShowMeaning ? escapeHtml(c.meaning) : c.lang === 'en' ? '输入听到的英语' : '输入听到的日语'}"
@@ -713,7 +715,7 @@ export class DictationView {
           `).join('')}
         </div>
         <div class="dict-bottom-guide">
-          <button class="btn btn-ghost btn-sm" id="mock-replay-cur">重听第 ${this.mockFocusIdx + 1} 题 <kbd>Tab</kbd></button>
+          <button class="btn btn-ghost btn-sm" id="mock-replay-cur">重听第 ${this.mockFocusIdx + 1} 题 <kbd>${dictationKeys.word}</kbd></button>
 
         </div>
       </article>
@@ -790,16 +792,16 @@ export class DictationView {
                   ` : ''}
 
                   <div class="wave-row">
-                    <button class="wave-audio-btn ${this.isPlaying ? 'is-playing' : ''}" id="dict-wave-btn" title="重听单词原声 (Tab)">
+                    <button class="wave-audio-btn ${this.isPlaying ? 'is-playing' : ''}" id="dict-wave-btn" title="重听单词原声 (${dictationKeys.word})">
                       ${ICON_SPEAKER}
                       <span class="wave-bars"><i></i><i></i><i></i><i></i></span>
                       <span>${isConjMode ? '听原形发音' : '重听原声'}</span>
-                      <kbd>Tab</kbd>
+                      <kbd>${dictationKeys.word}</kbd>
                     </button>
                     ${!isConjMode && ex0 ? `
-                      <button class="ghost-action-btn" id="dict-sent-btn" title="听例句语境 (Shift+Tab)">
+                      <button class="ghost-action-btn" id="dict-sent-btn" title="听例句语境 (${dictationKeys.sentence})">
                         <span>▶ 听例句</span>
-                        <kbd>⇧Tab</kbd>
+                        <kbd>${dictationKeys.sentence}</kbd>
                       </button>
                     ` : ''}
                   </div>
@@ -820,7 +822,7 @@ export class DictationView {
                 <div class="dict-bottom-guide">
                   <div class="row-gap-sm">
                     <button class="btn btn-ghost btn-sm" id="dict-hint-btn" ${this.hintLevel >= maxHint ? 'disabled' : ''}>
-                      提示 (${this.hintLevel}/${maxHint}) <kbd>${modifierLabel}/</kbd>
+                      提示 (${this.hintLevel}/${maxHint}) <kbd>${dictationKeys.hint}</kbd>
                     </button>
                     <button class="btn btn-ghost btn-sm" id="dict-giveup-btn">看答案 <kbd>${modifierLabel}↵</kbd></button>
                   </div>
@@ -982,7 +984,7 @@ export class DictationView {
           this.persist();
           this.container.dispatchEvent(new Event('queue-focus', { bubbles: true }));
           const curBtn = this.container.querySelector('#mock-replay-cur');
-          if (curBtn) curBtn.innerHTML = `重听第 ${idx + 1} 题 <kbd>Tab</kbd>`;
+          if (curBtn) curBtn.innerHTML = `重听第 ${idx + 1} 题 <kbd>${dictationKeys.word}</kbd>`;
         });
         inp.addEventListener('input', () => {
           this.mockFocusIdx = idx;

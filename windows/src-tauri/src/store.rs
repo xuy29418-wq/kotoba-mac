@@ -109,7 +109,7 @@ pub fn decks(db: &Connection) -> Result<Vec<J>> {
                 count(c.id) total,
                 count(c.id) FILTER(WHERE c.state=0) newCount,
                 count(c.id) FILTER(WHERE {LEARNING}) learningCount,
-                count(c.id) FILTER(WHERE c.state>0 AND c.due_at<day.end) dueCount,
+                count(c.id) FILTER(WHERE c.state>0 AND c.suspended=0 AND c.due_at<day.end) dueCount,
                 count(c.id) FILTER(WHERE {MASTERED}) masteredCount,
                 count(c.id) FILTER(WHERE c.starred=1) starredCount,
                 count(c.id) FILTER(WHERE {MISTAKE}) mistakesCount,
@@ -370,7 +370,12 @@ fn bootstrap(db: &Connection) -> Result<J> {
         json!({"wasEmpty":empty,"settings":prefs(db)?,"decks":decks(db)?,"todayStats":stats(db)?,"directory":"%APPDATA%/Kotoba"}),
     )
 }
-const SCOPE:&str="(?1 IN ('','all') OR (?1='starred' AND c.starred=1) OR (?1='mistakes-today' AND c.id IN (SELECT card_id FROM revlog WHERE rating<=2 AND date(reviewed_at,'unixepoch','localtime')=date('now','localtime'))) OR c.deck_id=?1)";
+const SCOPE: &str = "(CASE
+    WHEN ?1 IN ('','all') THEN c.deck_id IN (SELECT id FROM decks WHERE archived=0)
+    WHEN ?1='starred' THEN c.starred=1
+    WHEN ?1='mistakes-today' THEN c.id IN (SELECT card_id FROM revlog
+        WHERE rating<=2 AND date(reviewed_at,'unixepoch','localtime')=date('now','localtime'))
+    ELSE c.deck_id=?1 END)";
 fn search(db: &Connection, a: &J) -> Result<J> {
     let filter = &a["stateFilter"];
     let state = match filter.as_str().unwrap_or(&filter.to_string()) {
@@ -454,7 +459,7 @@ fn queue(db: &Connection, a: &J) -> Result<J> {
     let counts = json!({"intraday":learned.len(),"due":due.len(),"newAvailable":new.len(),"completedToday":completed.len()});
     let items=match s(a,"mode"){
         "cram"=>rows(db,&format!("{base} ORDER BY random() LIMIT 50"),[id])?,
-        "dictation"=>rows(db,&format!("{base} ORDER BY (state IN(1,3)) DESC,(state=2) DESC,starred DESC,freq_order,id LIMIT 300"),[id])?,
+        "dictation"=>rows(db,&format!("{base} ORDER BY (state IN(1,3)) DESC,(state=2) DESC,starred DESC,freq_order,id LIMIT 2000"),[id])?,
         _=>{let mut out=learned;for i in 0..due.len().max(new.len()){out.extend(due.get(i).cloned());out.extend(new.get(i).cloned())}out}};
     Ok(json!({"cards":cards(items)?,"counts":counts,"completed":completed}))
 }
@@ -597,6 +602,26 @@ fn analytics(db: &Connection, id: &str) -> Result<J> {
 const BOOK:&str="id,title,filename,format,original_file originalFile,ocr,json_array_length(chapters_json) chapterCount,reading_chapter readingChapter,reading_scroll readingScroll,imported_at importedAt";
 pub fn chapter(title: &str, text: &str) -> J {
     json!({"title":title,"paragraphs":text.lines().map(str::trim).filter(|l|!l.is_empty()).collect::<Vec<_>>()})
+}
+pub fn markdown_chapters(title: &str, text: &str) -> Vec<J> {
+    let mut chapters = Vec::new();
+    let mut heading = title;
+    let mut paragraphs = Vec::new();
+    for line in text.split(['\r', '\n']) {
+        if let Some(h) = line.strip_prefix("# ").or_else(|| line.strip_prefix("## ")) {
+            if !paragraphs.is_empty() {
+                chapters.push(json!({"title":heading,"paragraphs":paragraphs}));
+                paragraphs.clear();
+            }
+            heading = h.trim();
+        } else if !line.trim().is_empty() {
+            paragraphs.push(line.trim());
+        }
+    }
+    if !paragraphs.is_empty() {
+        chapters.push(json!({"title":heading,"paragraphs":paragraphs}));
+    }
+    chapters
 }
 fn book(db: &Connection, id: &str) -> Result<J> {
     let mut b = one(
@@ -789,6 +814,7 @@ pub fn rpc(db: &Connection, method: &str, a: &J) -> Result<J> {
             for table in ["revlog", "anki_source_notes"] {
                 db.execute(&format!("DELETE FROM {table} WHERE card_id=?"), [id])?;
             }
+            db.execute("DELETE FROM chats WHERE id='card:'||?", [id])?;
             db.execute("DELETE FROM cards WHERE id=?", [id])?;
             json!({"deleted":true})
         }
@@ -870,7 +896,7 @@ pub fn rpc(db: &Connection, method: &str, a: &J) -> Result<J> {
             } else {
                 s(a, "title")
             };
-            json!({"book":save_book(db,&json!({"title":title,"chapters":[chapter(title,s(a,"text"))]}))?})
+            json!({"book":save_book(db,&json!({"title":title,"chapters":markdown_chapters(title,s(a,"text"))}))?})
         }
         "getChat" => {
             let logs = rows(db, "SELECT messages_json FROM chats WHERE id=?", [chat])?;

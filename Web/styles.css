@@ -335,7 +335,10 @@ details:not([open]) summary .symbol { transform: rotate(-90deg); }
 .queue-row + .queue-row:not(.active)::after { content: ""; position: absolute; bottom: 0; left: 29px; right: 12px; border-bottom: .5px solid var(--hairline); }
 .queue-marker { flex: none; width: 10px; color: var(--fg-muted); font-size: 11px; }
 .queue-row.active .queue-marker { font-size: 8px; color: var(--icon-tint); }
-.queue-row div { min-width: 0; }
+button.queue-row { width: 100%; text-align: left; font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; }
+button.queue-row:hover { background: var(--bg-subtle); }
+button.queue-row.active { background: var(--selection); }
+.queue-row > span:last-child { min-width: 0; }
 .queue-row strong, .queue-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-row strong { font-size: 14px; font-weight: 550; }
 .queue-row small { margin-top: 3px; color: var(--fg-secondary); font-size: 12px; }
@@ -1913,6 +1916,10 @@ ruby rt {
 .pref-section { margin-bottom: 28px; scroll-margin-block-start: 16px; }
 .pref-section > header { display: flex; gap: 9px; align-items: center; margin: 0 4px 10px; }
 .pref-section h2 { font-size: 16px; font-weight: 620; letter-spacing: -.02em; }
+#pref-guide details { padding: 14px 0; }
+#pref-guide details + details { border-top: .5px solid var(--hairline); }
+#pref-guide summary { cursor: pointer; font-weight: 550; }
+#pref-guide ol { padding-inline-start: 22px; margin: 12px 0; line-height: 1.6; }
 .pref-section header i { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px;
   color: var(--icon-tint); background: var(--accent-soft); box-shadow: var(--rim-top); }
 .pref-card { padding: 0 19px; border-radius: 17px; border: .5px solid var(--glass-rim);

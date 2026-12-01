@@ -169,25 +169,7 @@ pub fn read_book(path: &Path) -> Result<J> {
             ));
             let (txt, errors) = enc.decode_without_bom_handling(&bytes[skip..]);
             ensure!(!errors, "文本编码无效，请转换为 UTF-8");
-            let mut list = Vec::new();
-            let mut title = name.to_string();
-            let mut body = String::new();
-            for line in txt.lines() {
-                if let Some(h) = line.strip_prefix("# ").or_else(|| line.strip_prefix("## ")) {
-                    if !body.trim().is_empty() {
-                        list.push(chapter(&title, &body))
-                    }
-                    body.clear();
-                    title = h.trim().to_string()
-                } else {
-                    body.push_str(line);
-                    body.push('\n')
-                }
-            }
-            if !body.trim().is_empty() {
-                list.push(chapter(&title, &body))
-            }
-            list
+            store::markdown_chapters(&name, &txt)
         }
         _ => bail!("不支持此文件格式"),
     };

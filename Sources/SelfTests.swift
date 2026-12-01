@@ -119,6 +119,7 @@ private func testImporters() throws {
     let root = build.appendingPathComponent("self-test-tmp").appendingPathComponent(UUID().uuidString)
     try testScheduler()
     try testStore(Database(directory: root))
+    try await testLargeLibrary(root.appendingPathComponent("large-library"))
     try testRestoreAndUndo(root.appendingPathComponent("restore-undo"))
     try await testBackupFileRPC(root.appendingPathComponent("backup-file"))
     try testImporters()
@@ -131,6 +132,41 @@ private func testImporters() throws {
     // Other concurrent test runs may still own siblings.
     let parent = root.deletingLastPathComponent()
     _ = rmdir(parent.path)
+}
+
+@MainActor private func testLargeLibrary(_ root: URL) async throws {
+    let db = try Database(directory: root)
+    try db.sql.script("""
+        INSERT INTO decks(id,title,group_name,archived) VALUES('live','Live','Tests',0),('hidden','Hidden','Tests',1);
+        WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<305)
+        INSERT INTO cards(id,word,deck_id,freq_order) SELECT 'c'||n,'word'||n,'live',n FROM seq;
+        INSERT INTO cards(id,word,deck_id,starred) VALUES('old','Old','hidden',1);
+        UPDATE cards SET state=2,suspended=(id='c2') WHERE id IN ('c1','c2');
+        """)
+    let decks = try db.getDecksSummary()
+    try check(decks.first(where: { $0.str("id") == "live" })?.int("dueCount") == 1, "Due summary skips suspended cards")
+    try check(try db.searchCards(["deckId":"all","stateFilter":"due"]).int("total") == 1, "Due search agrees with summary")
+    try check(try db.searchCards(["deckId":"all"]).int("total") == 305, "All omits archived decks")
+    try check(try db.searchCards(["deckId":"starred"]).int("total") == 1, "Cross-deck stars retain their scope")
+    let page = try db.searchCards(["deckId":"live","limit":120,"offset":240])
+    try check((page["cards"] as? [Row])?.first?.str("id") == "c241", "Third page uses stable offset")
+    let queue = try db.getStudyQueue(deckId:"all", mode:"dictation", extraNew:0)["cards"] as? [Row] ?? []
+    try check(queue.count == 304 && queue.last?.str("id") == "c305", "Large dictation skips suspended and archived cards")
+    _ = try db.saveChat("card:c1", messages:[["role":"user","content":"one"]])
+    _ = try db.saveChat("card:c10", messages:[["role":"user","content":"ten"]])
+    _ = try db.deleteCard("c1")
+    try check(try db.getChat("card:c1").isEmpty && db.getChat("card:c10").count == 1, "Delete only this card's chat")
+
+    let text = "序言\r\n# 第一章\n一句。\n## 空章\n## 第二章\n二句。"
+    let library = try LibraryRPC(store:db, staging:root, testing:true, seedExamples:false)
+    let pasted = try await library.dispatch("importText", ["title":"课文","text":text])["book"] as? Row
+    let chapters = pasted?["chapters"] as? [Row] ?? []
+    try check(chapters.map { $0.str("title") } == ["课文","第一章","第二章"], "Pasted Markdown headings and preamble")
+    for ext in ["md", "txt"] {
+        let url = root.appendingPathComponent("课文." + ext)
+        try text.write(to:url, atomically:true, encoding:.utf8)
+        try check(try jsonString(Importers.read(url)["chapters"]!) == jsonString(chapters), "File and pasted chapters match")
+    }
 }
 
 private func testWAL(_ root: URL) throws {
@@ -197,6 +233,10 @@ private func testWAL(_ root: URL) throws {
     try Data([0x49, 0x44, 0x33]).write(to: media.appendingPathComponent(name.decomposedStringWithCanonicalMapping))
     let assets = Assets(Bundle.main.resourceURL!, cache: root, media: media)
     let cached = try assets.resource(URL(string: url)!)
+    for (ext, mime) in [("aac","audio/aac"), ("flac","audio/flac"), ("opus","audio/ogg"),
+                        ("webm","audio/webm"), ("mp3","audio/mpeg")] {
+        try check(try assets.resource(URL(string: "kotoba://cache/test." + ext)!).1 == mime, "MIME for " + ext)
+    }
     try check(cached.0.standardizedFileURL == destination.standardizedFileURL, "Cache route")
     let encoded = try assets.resource(URL(string: Database.audioURL(name))!)
     try check(FileManager.default.fileExists(atPath: encoded.0.path), "Unicode media URL round trip")

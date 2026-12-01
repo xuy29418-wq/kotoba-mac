@@ -3,7 +3,7 @@ import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js'
 // ⌘1 High-Speed FSRS-5 Study Stage — Editorial clarity, guided flow, and inline IME dictation mode.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, rpc, iosShell, haptic, isImeComposing, stopAudio, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, dictationKeys, isReplayKey, rpc, iosShell, haptic, isImeComposing, stopAudio, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -82,6 +82,7 @@ export class StudyView {
     this.aiDrawer = aiDrawer;
 
     this.queue = [];
+    this.queueIndex = 0;
     this.completed = [];
     this.requestId = 0;
     this.onCardsChanged = onCardsChanged;
@@ -101,10 +102,21 @@ export class StudyView {
   }
 
   get currentCard() {
-    return this.queue[0] || null;
+    return this.queue[this.queueIndex] || null;
   }
 
-  async loadQueue({ resetExtra = false, cram = false, overrideDeckId = null, cards = null } = {}) {
+  selectQueueCard(index) {
+    if (!Number.isInteger(index) || !this.queue[index] || index === this.queueIndex || this.busyRating || this.archiving) return;
+    stopAudio();
+    this.queueIndex = index;
+    this.revealed = false;
+    this.recallResult = null;
+    this.editingNote = false;
+    this.render();
+    this.onCardPresented();
+  }
+
+  async loadQueue({ resetExtra = false, cram = false, overrideDeckId = null, cards = null, resumeId = null } = {}) {
     const requestId = ++this.requestId;
     if (resetExtra) this.extraNew = 0;
     this.cramMode = cram;
@@ -120,6 +132,7 @@ export class StudyView {
       this.completed = res.completed || [];
       this.queue = cards || res.cards || [];
       if (!cards) this.queue = this.queue.slice(0,20);
+      this.queueIndex = Math.max(0, this.queue.findIndex(c => c.id === resumeId));
       this.roundTotal = this.queue.length;
       this.roundDeck = deckId;
       this.roundId = roundId();
@@ -175,8 +188,10 @@ export class StudyView {
     const card = this.currentCard;
     if (!card || this.revealed) return;
     haptic();
+    const scrollTop = this.container.querySelector('.study-stage-center')?.scrollTop || 0;
     this.revealed = true;
     this.render();
+    if (scrollTop) this.container.querySelector('.study-stage-center').scrollTop = scrollTop;
     const settings = this.getState().settings;
     const items = [];
     if (settings.autoPlayWord !== 'false') items.push(card);
@@ -239,8 +254,16 @@ export class StudyView {
       stopAudio();
       haptic(feedback);
       this.completed.unshift({id:res.reviewId, cardId:card.id, word:card.word, rating});
-      this.queue.shift();
-      if (res.requeueIntraday && res.card && !res.session) this.queue.splice(Math.min(3,this.queue.length),0,res.card);
+      this.queue.splice(this.queueIndex, 1);
+      if (this.queueIndex >= this.queue.length) this.queueIndex = 0;
+      if (res.requeueIntraday && res.card && !res.session) {
+        // Count from the next pending card, wrapping when the user jumped near the end.
+        const count = this.queue.length;
+        const after = this.queueIndex + Math.min(3, count);
+        const insertAt = after > count ? after - count : after;
+        this.queue.splice(insertAt, 0, res.card);
+        if (count && insertAt <= this.queueIndex) this.queueIndex++;
+      }
       this.roundItems = items;
       this.durationMs += durationMs;
       if (res?.todayStats) {
@@ -321,6 +344,7 @@ export class StudyView {
       if (logIndex >= 0) this.completed.splice(logIndex, 1);
       this.queue = this.queue.filter((c) => c.id !== restored.id);
       this.queue.unshift(restored);
+      this.queueIndex = 0;
       this.roundTotal = new Set([...this.queue.map(c => c.id), ...this.roundItems.map(i => i.cardId)]).size;
       this.revealed = false;
       this.recallResult = null;
@@ -364,10 +388,9 @@ export class StudyView {
 
   handleKeydown(e) {
     if (isImeComposing(e)) return false;
-    if (e.metaKey || e.ctrlKey || e.altKey) return false;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') {
-      if (e.key === 'Tab' && this.currentCard) {
+      if (isReplayKey(e) && this.currentCard) {
         e.preventDefault();
         if (e.shiftKey && this.currentCard.examples?.[0]) {
           playExampleAudio(this.currentCard.examples[0], { fallbackTts: true });
@@ -378,6 +401,7 @@ export class StudyView {
       }
       return false;
     }
+    if (e.metaKey || e.ctrlKey || e.altKey) return false;
 
     if (e.key === 'z' || e.key === 'Z') {
       e.preventDefault();
@@ -504,12 +528,12 @@ export class StudyView {
       return `
         <div class="card-front-stage">
           <div class="wave-row">
-            <button class="wave-audio-btn" id="front-replay-btn" title="重听发音 (Tab)">
+            <button class="wave-audio-btn" id="front-replay-btn" title="重听发音 (${dictationKeys.word})">
               ${ICON_SPEAKER}
               <span>重听单词</span>
-              <kbd>Tab</kbd>
+              <kbd>${dictationKeys.word}</kbd>
             </button>
-            ${ex0 ? `<button class="ghost-action-btn" id="front-sent-btn" title="听例句 (Shift+Tab)">▶ 例句 <kbd>⇧Tab</kbd></button>` : ''}
+            ${ex0 ? `<button class="ghost-action-btn" id="front-sent-btn" title="听例句 (${dictationKeys.sentence})">▶ 例句 <kbd>${dictationKeys.sentence}</kbd></button>` : ''}
           </div>
           <div class="front-meta-pills">
             ${card.pos ? `<span class="tag-subtle">${escapeHtml(card.pos)}</span>` : ''}

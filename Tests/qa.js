@@ -149,6 +149,12 @@
       await eventually('queue_shortcut_collapses', () => rect(queue).width <= 1);
       queueToggle.click();
       await eventually('queue_button_restores_width', () => Math.abs(rect(queue).width - 256) <= 1);
+      $('#queue-list [data-study-index="1"]').click();
+      assert('queue_click_selects_second_card', app.views.study.currentCard.id === 'qa-2' &&
+        $('#queue-list [aria-current=step]').dataset.studyIndex === '1');
+      await app.switchTab('bookshelf');
+      await app.switchTab('study');
+      assert('return_to_study_keeps_selected_card', app.views.study.currentCard.id === 'qa-2');
       for (const mode of ['listening', 'cloze', 'meaning']) {
         const control = document.querySelector(`[data-mode="${mode}"]`);
         control?.click();
@@ -159,6 +165,7 @@
             !/近づく|手掛かり|ちかづく|てがかり/.test(visibleQueue.innerText));
         }
       }
+      $('#queue-list [data-study-index="0"]').click();
     } else {
       assert('queue_toggle_available', false);
     }
@@ -328,6 +335,18 @@
     key(',', { metaKey: true }, $('#palette-input'));
     await eventually('settings_shortcut_from_palette', () => app.activeTab === 'settings' && !app.palette.isOpen &&
       $('#pref-form-chat [type=submit]')?.disabled === false);
+    const topics = [...document.querySelectorAll('#pref-guide details[name="kotoba-guide"]')];
+    assert('usage_guide_anchor_and_four_topics', !!$('#toolbar-modes [data-anchor=guide]') && topics.length === 4 &&
+      $('#pref-guide').textContent.includes('⌘/') && !$('#pref-guide').textContent.includes('下一步'));
+    for (const section of ['chat','tts']) {
+      const link = $(`#pref-guide [data-guide-action="${section}"]`);
+      link.closest('details').open = true;
+      link.click();
+      assert('usage_guide_targets_' + section, $(`#pref-${section}`).contains(document.activeElement));
+    }
+    $('#pref-guide [data-guide-action=import]').click();
+    assert('usage_guide_opens_importer', !!$('#import-center[open]'));
+    $('#import-center').close();
     assert('existing_custom_new_limit', $('#pref-dailyNewLimit').value === '37' &&
       !$('#pane-settings [data-limit=dailyNewLimit][aria-pressed=true]'));
     const reviewLimit = $('#pref-dailyReviewLimit');
@@ -503,8 +522,10 @@
     $('#tab-file').click();
     const transfer=new DataTransfer();
     transfer.items.add(new File(['meaning,word,reading\r\n开始,begin,/bɪˈɡɪn/\r\n参加,take part,/teɪk pɑːrt/'],'Mapped.csv',{type:'text/csv'}));
+    transfer.items.add(new File(['unused'], 'Second.csv', {type:'text/csv'}));
     $('.deck-content').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
     await eventually('csv_drop_column_preview',()=>!!$('#map-preview'));
+    assert('multiple_structured_files_name_first', $('#import-center .deck-status').textContent.includes('Mapped.csv'));
     assert('csv_header_fields_mapped', $('[data-col="0"]').value === 'meaning' && $('[data-col="1"]').value === 'word');
     $('#map-preview').click();
     await eventually('csv_mapped_words_ready',()=>$('#import-preview tbody')?.rows.length===2 && $('#import-preview [data-field=word]').value === 'begin');
@@ -516,9 +537,9 @@
     await app.views.study.rate(2);
     $('#finish-round').click();
     await eventually('desktop_round_archived',()=>!!$('dialog[open].session-sheet #retry-missed'));
+    assert('desktop_archive_destination_label', $('#record-home').textContent === '前往词书架');
     $('#record-home').click();
-    await eventually('desktop_recent_archive',()=>!!$('#pane-home .archive-row') && app.activeTab==='home');
-    $('#open-bookshelf').click();
+    await eventually('desktop_recent_archive',()=>app.activeTab==='bookshelf' && !!$('#open-bookshelf[aria-current=page]'));
     await eventually('desktop_bookshelf_mastery',()=>!!$('#pane-bookshelf .mastery-track'));
     const {sessions} = await callNative('listStudySessions',{deckId:imported.id});
     assert('desktop_saved_word_snapshot',sessions.length===1 && sessions[0].items[0].status==='miss');
@@ -609,10 +630,70 @@
     assert('lex_new_zero_matches_keeps_draft', lex.creatingNew && $('#ed-word')?.value === 'new draft');
     $('#lex-cancel-edit').click();
 
-    const tempBook = (await callNative('importText',{title:'QA 移除确认',text:'书架删除回归测试'})).book;
+    const {cards:large} = await callNative('qaSeed', {cards:Array.from({length:245}, (_, i) => ({
+      id:'p3-' + i, deckId:'p3', lang:'en', word:i === 244 ? 'needle' : 'row-' + i,
+      meaning:'needle ' + i, freqOrder:i,
+      examples:[{kanji:'old sentence',meaning:'旧',audio:'recording.wav'}],
+    }))});
+    await app.refreshSummary();
+    lex.query = ''; lex.deckFilter = 'p3'; await lex.loadAndSelect();
+    assert('lex_first_page_size', lex.cards.length === 120 && $('#lex-load-more').textContent.includes('120 / 共 245'));
+    $('#lex-load-more').click();
+    await eventually('lex_appends_page', () => lex.cards.length === 240 && $('.lex-row.active').dataset.cid === 'p3-0');
+    await app.switchTab('lexicon',large[244]);
+    assert('lex_deep_link_matches_inspector', $('.lex-row.active')?.dataset.cid === 'p3-244' &&
+      $('#lex-inspector .meaning-banner')?.textContent === 'needle 244' && !$('#lex-load-more'));
+    $('#lex-edit-btn').click();
+    $('#ed-ex-zh').value = '新译';
+    $('#ed-save-btn').click();
+    await eventually('translated_example_keeps_audio', () => !!$('#lex-edit-btn') &&
+      lex.selectedCard?.examples[0]?.meaning === '新译' && lex.selectedCard.examples[0].audio === 'recording.wav');
+    $('#lex-edit-btn').click(); $('#ed-ex-jp').value = 'new sentence'; $('#ed-save-btn').click();
+    await eventually('edited_sentence_drops_audio', async () => {
+      const card = (await callNative('searchCards',{cardIds:['p3-244']})).cards[0];
+      return !lex.editing && card.examples[0].kanji === 'new sentence' && !card.examples[0].audio && !card.examples[0].audioUrl;
+    });
+    await app.switchTab('bookshelf');
+    for (const scope of ['all','starred','mistakes-today','qa-en']) {
+      await app.setBook(scope);
+      await app.shelf.patch('p3', {pinned:scope === 'starred'});
+      assert('shelf_patch_preserves_' + scope, app.state.settings.activeDeckId === scope &&
+        (await callNative('bootstrap')).settings.activeDeckId === scope);
+    }
+    const allBefore = app.deckTotals.all;
+    await app.shelf.patch('p3', {archived:true});
+    assert('sidebar_all_omits_archived', app.deckTotals.all === allBefore - 245 &&
+      (await callNative('searchCards',{deckId:'all'})).total === app.deckTotals.all);
+    await app.shelf.patch('p3', {archived:false});
+    $('[data-menu="p3"]').click(); $('[data-op=active]').click();
+    await eventually('shelf_active_opens_study', () => app.activeTab === 'study' &&
+      app.views.study.roundDeck === 'p3' && !!$('.nav-tab[data-tab=study][aria-current=page]'));
+    await app.switchTab('bookshelf');
+    await app.setBook('starred');
+    $('[data-menu="p3"]').click(); $('[data-op=delete]').click(); $('#delete-confirm').click();
+    await eventually('shelf_delete_preserves_virtual_scope', () => !$('[data-menu="p3"]') &&
+      !document.querySelector('dialog.deck-sheet[open]') && app.state.settings.activeDeckId === 'starred');
+    const tempBook = (await callNative('importText',{title:'QA 移除确认',text:'# 第一章\n书架删除回归测试\n## 第二章\n' + '阅读段落。\n'.repeat(180)})).book;
+    assert('pasted_headings_reach_reader', tempBook.chapters.map(c=>c.title).join() === '第一章,第二章');
     await callNative('saveChat',{chatId:'book:'+tempBook.id,messages:[{role:'user',content:'伴读'}]});
     await callNative('saveCard',{card:{id:'p1-b',word:'beta',origin:{bookId:tempBook.id}}});
     await app.switchTab('reader');
+    const reader = app.views.reader;
+    await reader.openBook(tempBook.id); await reader.setChapter(1);
+    const paper = $('#reader-paper');
+    paper.scrollTop = 120; paper.dispatchEvent(new Event('scroll'));
+    const nextBook = reader.books.find(b=>b.id!==tempBook.id);
+    await reader.openBook(nextBook.id); await sleep(300);
+    const oldBook = (await callNative('getBook',{bookId:tempBook.id})).book;
+    assert('scroll_saved_to_original_book', oldBook.readingChapter === 1 && oldBook.readingScroll === 120 &&
+      (await callNative('getBook',{bookId:nextBook.id})).book.readingScroll === nextBook.readingScroll);
+    $('#btn-paste-text').click();
+    key('Escape',{},$('#paste-body-input'));
+    assert('escape_closes_paste_from_textarea', !$('#paste-text-modal'));
+    $('#btn-paste-text').click(); $('#paste-title-input').click();
+    assert('paste_card_click_keeps_open', !!$('#paste-text-modal'));
+    $('#paste-text-modal').click();
+    assert('backdrop_closes_paste', !$('#paste-text-modal'));
     const deleteButton = () => $(`.shelf-del-btn[data-del-book="${tempBook.id}"]`);
     deleteButton().click();
     const confirm = () => $('dialog.deck-sheet[open]');
@@ -629,6 +710,8 @@
       confirm()?.textContent.includes('还原前快照'));
     confirm().querySelector('[data-cancel]').click();
     assert('cancel_restore_preserves_library', (await callNative('listStudySessions',{deckId:'p1'})).sessions.length === 1);
+    $('#pref-guide [data-guide-action=dictation]').click();
+    await eventually('usage_guide_opens_dictation', () => app.activeTab === 'dictation');
     await callNative('saveSettings', { settings: { activeDeckId: 'qa-ja' } });
     await callNative('qaReport', { ok: checks.every(check => check.ok), failed:checks.filter(check=>!check.ok).length, checks, captures });
   } catch (err) {

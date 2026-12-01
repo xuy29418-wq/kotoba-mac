@@ -1,14 +1,12 @@
-import AVFoundation
 import AppKit
 import ScreenCaptureKit
-import Speech
 import UniformTypeIdentifiers
 import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
     var window: NSWindow!, web: WKWebView!
     let resources = Bundle.main.resourceURL!
-    var store: Database!, library: LibraryRPC!, voice = VoiceInput()
+    var store: Database!, library: LibraryRPC!
     let staging = FileManager.default.temporaryDirectory.appendingPathComponent("Kotoba-import-" + UUID().uuidString)
     private var flushing = false
     private var flushed = false
@@ -166,12 +164,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         return .terminateLater
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { voice.stop(); try? FileManager.default.removeItem(at: staging) }
+    func applicationWillTerminate(_ notification: Notification) { try? FileManager.default.removeItem(at: staging) }
     func webView(
         _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        decisionHandler(action.request.url?.scheme == "kotoba" && action.request.url?.host == "app" ? .allow : .cancel)
+        guard let url = action.request.url else { return decisionHandler(.cancel) }
+        if action.navigationType == .linkActivated, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            NSWorkspace.shared.open(url)
+        }
+        decisionHandler(url.scheme == "kotoba" && url.host == "app" ? .allow : .cancel)
     }
     func userContentController(
         _ controller: WKUserContentController, didReceive message: WKScriptMessage,
@@ -253,16 +255,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             guard await panel.beginSheetModal(for:window) == .OK, let url = panel.url else { return ["saved":false] }
             try await library.export(url, deckID: a.str("id"))
             return ["saved":true]
-        case "voiceStart":
-            try await voice.start { [weak self] text, done in
-                guard let json = try? jsonString(["text": text, "done": done]) else { return }
-                self?.web.evaluateJavaScript(
-                    "window.dispatchEvent(new CustomEvent('kotoba-transcript',{detail:\(json)}))")
-            }
-            return ["started": true]
-        case "voiceStop":
-            voice.stop()
-            return ["stopped": true]
         case "dragWindow":
             if let event = NSApp.currentEvent { window.performDrag(with: event) }
             return ["ok": true]

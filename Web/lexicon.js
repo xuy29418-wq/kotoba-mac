@@ -25,11 +25,13 @@ export class LexiconView {
   }
 
   async loadAndSelect(cardToSelect = null) {
+    clearTimeout(this.debounceTimer);
     if (iosShell) this.container.classList.toggle('phone-detail', Boolean(cardToSelect));
     if (cardToSelect) {
       this.selectedCard = cardToSelect;
       this.query = cardToSelect.word || '';
-      this.deckFilter = iosShell ? cardToSelect.deckId : 'all';
+      const archived = this.getState().decks.some(d => d.id === cardToSelect.deckId && d.archived);
+      this.deckFilter = iosShell || archived ? cardToSelect.deckId : 'all';
       this.stateFilter = 'all';
       this.creatingNew = false;
       this.editing = false;
@@ -38,30 +40,47 @@ export class LexiconView {
     const input = this.container.querySelector('#lex-search-input');
     if (input && input.value !== this.query) input.value = this.query;
     this.container.querySelector('#lex-search-clear')?.classList.toggle('hidden', !this.query);
-    await this.search();
+    await this.search({targetId:cardToSelect?.id});
   }
 
-  async search() {
+  async search({append = false, targetId} = {}) {
     const requestId = ++this.requestId;
+    const more = this.container.querySelector('#lex-load-more');
+    if (more) more.disabled = true;
+    const filters = {
+      query: this.query,
+      deckId: this.deckFilter,
+      stateFilter: this.stateFilter === 'starred' || this.stateFilter === 'all' ? '' : this.stateFilter,
+      starredOnly: this.stateFilter === 'starred',
+      limit: 120,
+    };
     try {
-      const res = await rpc('searchCards', {
-        query: this.query,
-        deckId: this.deckFilter === 'all' ? '' : this.deckFilter,
-        stateFilter: this.stateFilter === 'starred' || this.stateFilter === 'all' ? '' : this.stateFilter,
-        starredOnly: this.stateFilter === 'starred',
-        limit: 120,
-        offset: 0,
-      });
-      if (requestId !== this.requestId) return;
-      this.cards = Array.isArray(res?.cards) ? res.cards : [];
-      this.total = res?.total ?? this.cards.length;
+      const cards = append ? this.cards.slice() : [];
+      let total;
+      do {
+        const page = await rpc('searchCards', {...filters, offset:cards.length});
+        if (requestId !== this.requestId) return;
+        total = page.total;
+        cards.push(...page.cards);
+        if (!targetId || !page.cards.length || page.cards.some(c => c.id === targetId)) break;
+      } while (cards.length < total);
+      this.cards = cards;
+      this.total = total;
       const preserveDraft = (this.editing || this.creatingNew) && Boolean(this.container.querySelector("#ed-word"));
       if (!preserveDraft) {
-        this.selectedCard = this.cards.find(c => c.id === this.selectedCard?.id) || this.cards[0] || null;
+        const selected = cards.find(c => c.id === (targetId || this.selectedCard?.id));
+        this.selectedCard = selected || (targetId ? null : cards[0]) || null;
       }
       this.render(preserveDraft);
+      if (targetId) this.container.querySelector('.lex-row.active')?.scrollIntoView({block:'nearest'});
     } catch (err) {
-      this.container.innerHTML = `<div class="empty-stage">检索词库失败：${escapeHtml(err.message || err)}</div>`;
+      if (requestId !== this.requestId) return;
+      if (append) {
+        if (more) more.disabled = false;
+        showToast('加载更多失败：' + err.message, 'error');
+      } else {
+        this.container.innerHTML = `<div class="empty-stage">检索词库失败：${escapeHtml(err.message || err)}</div>`;
+      }
     }
   }
 
@@ -261,6 +280,9 @@ export class LexiconView {
     const clearBtn = this.container.querySelector('#lex-search-clear');
     searchInput?.addEventListener('input', () => {
       this.query = searchInput.value;
+      this.requestId++;
+      const more = this.container.querySelector('#lex-load-more');
+      if (more) more.disabled = true;
       clearBtn?.classList.toggle('hidden', !this.query);
       clearTimeout(this.debounceTimer);
       this.debounceTimer = setTimeout(() => this.search(), 120);
@@ -343,6 +365,14 @@ export class LexiconView {
           </div>
         `;
         }).join('');
+      if (this.cards.length < this.total) {
+        const more = document.createElement('button');
+        more.id = 'lex-load-more';
+        more.className = 'btn btn-secondary';
+        more.textContent = `加载更多（已显示 ${this.cards.length} / 共 ${this.total} 条）`;
+        more.onclick = () => this.search({append:true});
+        listEl.append(more);
+      }
     }
 
     const inspectorEl = this.container.querySelector('#lex-inspector');
@@ -464,6 +494,10 @@ export class LexiconView {
       if (exJp) {
         const prev = existingExamples[i] || {};
         const ex = { ...prev, type:prev.type || '', kanji:exJp, meaning:exZh, furigana:prev.kanji === exJp ? prev.furigana || '' : '' };
+        if (prev.kanji !== exJp) {
+          ex.audio = '';
+          delete ex.audioUrl;
+        }
         if (i < 0) existingExamples.push(ex); else existingExamples[i] = ex;
       } else if (i >= 0) existingExamples.splice(i, 1);
       for (const line of this.container.querySelector('#ed-forms').value.split('\n').filter(s => s.trim())) {
@@ -496,7 +530,7 @@ export class LexiconView {
         if (res?.card) this.selectedCard = res.card;
         showToast('词条已保存', 'success');
         this.onCardsChanged?.();
-        await this.search();
+        await this.search({targetId:res.card?.id});
       } catch (err) {
         showToast(`保存失败：${err.message || err}`, 'error');
       }

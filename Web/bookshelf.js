@@ -96,7 +96,11 @@ export class Bookshelf {
     const options = {active:'设为当前在学',pin:deck.pinned?'取消置顶':'置顶',rename:'重命名',archive:deck.archived?'恢复到书架':'归档',export:'导出 JSON',delete:'删除词书'};
     body.innerHTML = `<div class="deck-menu-list">${Object.entries(options).map(([id,t]) => `<button data-op="${id}">${t}</button>`).join('')}</div>`;
     const bind = (name,run) => action('[data-op="'+name+'"]',run);
-    bind('active',async()=>{ await this.app.deckHome(deck.id); d.close(); });
+    bind('active', async () => {
+      if (iosShell) await this.app.deckHome(deck.id);
+      else await this.app.selectDeck(deck.id);
+      d.close();
+    });
     bind('pin',async()=>{ await this.patch(deck.id,{pinned:!deck.pinned}); d.close(); });
     bind('archive',async()=>{ await this.patch(deck.id,{archived:!deck.archived}); d.close(); });
     bind('export',()=>rpc('exportDeck',{id:deck.id}));

@@ -125,7 +125,7 @@ final class Database {
             SELECT d.id,d.title,d.lang,d.group_name groupName,d.sort_order sortOrder,d.archived,d.pinned,count(c.id) total,
             count(c.id) FILTER(WHERE coalesce(c.state,0)=0) newCount,
             count(c.id) FILTER(WHERE \(Self.learning)) learningCount,
-            count(c.id) FILTER(WHERE c.state>0 AND c.due_at<?) dueCount,
+            count(c.id) FILTER(WHERE c.state>0 AND c.suspended=0 AND c.due_at<?) dueCount,
             count(c.id) FILTER(WHERE c.state=2 AND c.stability>=14) masteredCount,
             count(c.id) FILTER(WHERE c.starred=1) starredCount,
             count(c.id) FILTER(WHERE \(Self.mistake)) mistakesCount,
@@ -177,7 +177,7 @@ final class Database {
     // Scope predicates always refer to cards aliased as c.
     func scope(_ id: String) -> (String, [Any]) {
         switch id {
-        case "", "all": return ("1", [])
+        case "", "all": return ("c.deck_id IN (SELECT id FROM decks WHERE archived=0)", [])
         case "starred": return ("c.starred=1", [])
         case "mistakes-today":
             return (
@@ -248,10 +248,8 @@ final class Database {
         if mode == "cram" {
             rows = try sql.rows(base + " ORDER BY RANDOM() LIMIT 50", args)
         } else if mode == "dictation" {
-            let lim = 300
             rows = try sql.rows(
-                base + " ORDER BY (state IN (1,3)) DESC, (state=2) DESC, (starred=1) DESC, freq_order ASC, id LIMIT ?",
-                args + [lim])
+                base + " ORDER BY (state IN (1,3)) DESC, (state=2) DESC, (starred=1) DESC, freq_order ASC, id LIMIT 2000", args)
         } else {
             for i in 0..<max(due.count, fresh.count) {
                 if i < due.count { rows.append(due[i]) }

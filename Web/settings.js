@@ -1,4 +1,4 @@
-import { iosShell, rpc, showToast, stopAudio } from './bridge.js';
+import { dictationKeys, iosShell, rpc, showToast, stopAudio } from './bridge.js';
 import { icon, publishToolbar } from './chrome.js';
 import { openAnki, openImporter, sheet } from './decks.js';
 import { escapeHtml } from './japanese.js';
@@ -11,7 +11,35 @@ const groups = [
   ['chat', 'AI 导师', 'AI 导师', 'tutor'],
   ['tts', '语音朗读', '日英语音朗读', 'dictation'],
   ['storage', '数据与备份', '数据、Anki 与存储', 'inbox'],
+  ['guide', '使用说明', '使用说明', 'help'],
 ];
+
+function usageGuide() {
+  const topics = [
+    ['接入 AI 服务', 'chat', '前往 AI 导师设置', [
+      '在「AI 导师」选择服务预设，按服务商提供的信息填写 Base URL、模型名称和 API Key。',
+      '点击「测试连接」。若认证失败，检查密钥与服务地址是否匹配。测试成功后点击「保存 AI 设置」。',
+    ]],
+    ['把照片、文章整理成词书', 'import', '打开导入词书', [
+      '打开「AI 智能整理」，选择日语或英语，粘贴文章或添加照片，再点击「开始整理」。',
+      '照片默认在本机提取文字。勾选「多模态视觉直读原图」会把图片发给所选模型。',
+      '在预览中校对释义、勾选词条，选择目标词书后确认导入。CSV、TSV 和 Anki 牌组可从「结构化文件 · 免 AI」导入。',
+    ]],
+    ['配置 AI 朗读', 'tts', '前往语音朗读设置', [
+      '在「语音朗读」选择「AI 高质量语音」。使用 OpenAI 兼容 TTS 或 MiniMax 时，填写语音服务地址、模型、音色和语音 API Key。',
+      '使用本地 VOICEVOX 时先启动本机服务。点击「试听日语」或「试听英语」确认音色，再点击「保存语音设置」。',
+    ]],
+    ['用朗读练习听写', 'dictation', '进入双语听写', [
+      '选定词书，在「双语听写」选择「原形听写」。' + (iosShell ? '轻点「重听原声」播放单词。' : `按 ${dictationKeys.word} 重听单词，有例句时按 ${dictationKeys.sentence} 听语境。`),
+      '输入听到的词。使用日语输入法时先确认候选词，再核对答案。' + (iosShell ? '卡住时轻点「提示」。' : `需要提示时按 ${dictationKeys.hint}。`),
+    ]],
+  ];
+  return topics.map(([title, action, label, steps], i) => `
+    <details name="kotoba-guide" ${i === 0 ? 'open' : ''}><summary>${title}</summary>
+      <ol>${steps.map(step => `<li>${step}</li>`).join('')}</ol>
+      <button type="button" class="btn btn-secondary btn-sm" data-guide-action="${action}">${label}</button>
+    </details>`).join('');
+}
 
 function group(id, body) {
   const [, , title, glyph] = groups.find(g => g[0] === id);
@@ -87,6 +115,7 @@ export class SettingsView {
           iosShell ? '' : row('从完整 JSON 备份恢复', '<button class="btn btn-secondary" id="btn-restore-backup">恢复备份</button>'),
           row('备份与导出', '<div class="pref-buttons"><button class="btn btn-secondary" data-export="json">备份 JSON</button><button class="btn btn-secondary" data-export="tsv">导出词表 TSV</button></div>'),
         ].join(''))}
+        ${group('guide', usageGuide())}
       </div></div>`;
 
     this.bindPreferences();
@@ -172,6 +201,14 @@ export class SettingsView {
     buttons.forEach((button, index) => {
       button.onclick = () => sections[index].scrollIntoView({ block: 'start' });
     });
+    for (const button of this.container.querySelectorAll('[data-guide-action]')) button.onclick = () => {
+      const action = button.dataset.guideAction;
+      if (action === 'import') return openImporter(this.app);
+      if (action === 'dictation') return this.app.switchTab('dictation');
+      const section = this.container.querySelector('#pref-' + action);
+      section.scrollIntoView({block:'start'});
+      section.querySelector('select, input')?.focus({preventScroll:true});
+    };
     scroller.onscroll = () => {
       const top = scroller.getBoundingClientRect().top + 26;
       const current = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1 ? sections.at(-1) :

@@ -73,8 +73,6 @@ plist = {
     "CFBundleShortVersionString": "1.0.0",
     "LSMinimumSystemVersion": "13.0",
     "NSHighResolutionCapable": True,
-    "NSMicrophoneUsageDescription": "录入日语对话，转写后由你确认再发送。",
-    "NSSpeechRecognitionUsageDescription": "把你说的日语转成文字，用于对话练习。",
 }
 (CONTENTS / "Info.plist").write_bytes(plistlib.dumps(plist))
 for resource in RESOURCES.rglob("*"):
