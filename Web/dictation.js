@@ -3,7 +3,7 @@ import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js'
 // ⌘2 Japanese IME Dictation & Final-Exam Conjugation Drill — Crafted for macOS Japanese IME.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, windowsShell, iosShell, haptic, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, iosShell, haptic, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -79,13 +79,13 @@ export class DictationView {
     const settings = this.getState().settings;
     const deckId = settings.activeDeckId || 'all';
     const requestId = ++this.requestId;
-    this.syncFsrs = windowsShell ? this.syncFsrs : settings.dictationSyncFsrs === 'true';
+    this.syncFsrs = settings.dictationSyncFsrs === 'true';
     try {
       await this.writes;
       const drills = ['word','conjugation','mock'];
       const [res,...saved] = await Promise.all([
         rpc('getStudyQueue',{deckId,mode:'dictation',extraNew:40}),
-        ...drills.map(drillType => windowsShell ? {} : rpc('getDictationProgress',{deckId,drillType}))
+        ...drills.map(drillType => rpc('getDictationProgress',{deckId,drillType}))
       ]);
       if (requestId !== this.requestId) return;
       this.progress = Object.fromEntries(drills.map((type,i) => [type,saved[i].progress]));
@@ -159,7 +159,7 @@ export class DictationView {
   duration() { return this.elapsedMs + Math.max(0,Math.round(performance.now()-this.startedAt)); }
 
   persist(rating) {
-    if (windowsShell || this.saved || !this.deckId || !this.items.length) return Promise.resolve();
+    if (this.saved || !this.deckId || !this.items.length) return Promise.resolve();
     const {diffHtml, ...checked} = this.checked || {};
     const p = {deckId:this.deckId,drillType:this.drillType,roundId:this.roundId,order:this.items.map(c=>c.id),
       currentIndex:this.drillType === 'mock' ? this.mockFocusIdx : this.index, conjIndex:this.conjIndex,
@@ -183,7 +183,7 @@ export class DictationView {
   }
 
   async archive() {
-    if (windowsShell || this.saved || this.archiving) return;
+    if (this.saved || this.archiving) return;
     this.archiving = true;
     const type = this.drillType, id = this.roundId;
     const score = Math.round(this.entries.reduce((n,i)=>n+(i.status === 'perfect'?1:i.status === 'kana_only'?0.6:0),0)*100/this.entries.length);
@@ -204,7 +204,7 @@ export class DictationView {
 
   async restart() {
     await this.flush();
-    if (!windowsShell) await rpc('resetDictationProgress',{deckId:this.deckId,drillType:this.drillType});
+    await rpc('resetDictationProgress',{deckId:this.deckId,drillType:this.drillType});
     delete this.progress[this.drillType];
     this.applyDrillFilter();
   }
@@ -387,7 +387,7 @@ export class DictationView {
       durationMs:Math.min(60000, Math.max(300,Math.round(performance.now()-this.shownAt)))} : null;
     this.savingGrade = true;
     try {
-      const res = windowsShell && grade ? await rpc('rateCard',grade) : await this.persist(grade);
+      const res = await this.persist(grade);
       if (res?.todayStats) {
         this.completed.unshift({cardId:card.id,word:card.word,rating});
         this.onStatsUpdated?.(res.todayStats,res.decks);
@@ -486,8 +486,7 @@ export class DictationView {
       this.presentCurrent();
     } else {
       if (this.saved) this.onArchive(this.saved);
-      else if (!windowsShell) this.archive();
-      else this.loadItems();
+      else this.archive();
     }
   }
 
@@ -871,7 +870,7 @@ export class DictationView {
                         placeholder="再写一遍「${escapeHtml(this.checked.expected)}」"
                         autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off" enterkeyhint="done" lang="${card.lang}" />
                     ` : `<span class="muted-hint">输入准确流畅，继续保持节奏</span>`}
-                    <button class="btn btn-primary" id="dict-next-btn">${this.index === this.items.length-1 && !windowsShell ? '查看本轮存档' : '下一词'} <kbd>↵</kbd></button>
+                    <button class="btn btn-primary" id="dict-next-btn">${this.index === this.items.length-1 ? '查看本轮存档' : '下一词'} <kbd>↵</kbd></button>
                   </div>
                 </div>
               `}
@@ -948,11 +947,9 @@ export class DictationView {
     });
     this.container.querySelector('#dict-sync-fsrs')?.addEventListener('change', (e) => {
       this.syncFsrs = e.target.checked;
-      if (!windowsShell) {
-        const value = String(this.syncFsrs);
-        this.getState().settings.dictationSyncFsrs = value;
-        rpc('saveSettings',{settings:{dictationSyncFsrs:value}}).catch(err=>showToast(String(err),'error'));
-      }
+      const value = String(this.syncFsrs);
+      this.getState().settings.dictationSyncFsrs = value;
+      rpc('saveSettings',{settings:{dictationSyncFsrs:value}}).catch(err=>showToast(String(err),'error'));
     });
     this.container.querySelector('#dict-go-study')?.addEventListener('click', () => this.onGoStudy?.());
 

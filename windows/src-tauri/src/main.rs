@@ -5,6 +5,7 @@ mod files;
 mod fsrs;
 mod native;
 mod providers;
+mod sessions;
 mod store;
 #[cfg(test)]
 mod tests;

@@ -3,7 +3,7 @@ import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js'
 // ⌘1 High-Speed FSRS-5 Study Stage — Editorial clarity, guided flow, and inline IME dictation mode.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, rpc, windowsShell, iosShell, haptic, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, rpc, iosShell, haptic, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -118,7 +118,7 @@ export class StudyView {
       if (requestId !== this.requestId) return;
       this.completed = res.completed || [];
       this.queue = cards || res.cards || [];
-      if (!windowsShell && !cards) this.queue = this.queue.slice(0,20);
+      if (!cards) this.queue = this.queue.slice(0,20);
       this.roundTotal = this.queue.length;
       this.roundDeck = deckId;
       this.roundId = roundId();
@@ -222,22 +222,14 @@ export class StudyView {
     try {
       const grade = {cardId:card.id, rating, durationMs, mode:this.cramMode ? 'cram' : 'srs'};
       const item = {...practiceItem(card,rating >= 3 ? 'perfect' : 'miss',this.recallResult?.typed),durationMs};
-      const last = !windowsShell && this.queue.length === 1;
+      const last = this.queue.length === 1;
       const res = last ? await rpc('saveStudySession',{...this.sessionPayload([...this.roundItems,item],this.durationMs+durationMs),finalRating:grade})
         : await rpc('rateCard',grade);
       haptic(feedback);
       this.completed.unshift({ cardId: card.id, word: card.word, rating });
       this.queue.shift();
-      if (!windowsShell) {
-        this.roundItems.push(item);
-        this.durationMs += durationMs;
-      }
-      const updated = res?.card;
-      const shouldRequeue = windowsShell && !this.cramMode && Boolean(res?.requeueIntraday);
-      if (shouldRequeue && updated) {
-        const offset = rating === 1 ? Math.min(this.queue.length, 3) : Math.min(this.queue.length, 7);
-        this.queue.splice(offset, 0, updated);
-      }
+      this.roundItems.push(item);
+      this.durationMs += durationMs;
       if (res?.todayStats) {
         this.onStatsUpdated?.(res.todayStats, res.decks);
       }
@@ -662,7 +654,7 @@ export class StudyView {
           <button id="btn-star-card" aria-pressed="${!!card.starred}" title="重点星标 F">${icon('star')}</button>
           <button id="btn-ai-card" title="AI 助教 A">${icon('tutor')}<span>AI 助教</span></button>
         </div>` : ''}
-        ${!iosShell && !windowsShell && (card || this.roundItems.length) ? `<div class="round-head"><span>第 ${Math.min(this.roundItems.length+1,this.roundTotal)} / ${this.roundTotal} 词</span>
+        ${!iosShell && (card || this.roundItems.length) ? `<div class="round-head"><span>第 ${Math.min(this.roundItems.length+1,this.roundTotal)} / ${this.roundTotal} 词</span>
           <progress max="${this.roundTotal}" value="${this.roundItems.length+1}"></progress>
           <button id="finish-round" ${this.roundItems.length ? '' : 'disabled'}>结束本轮</button></div>` : ''}
         <div class="study-stage-center">

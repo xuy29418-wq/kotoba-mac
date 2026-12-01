@@ -24,25 +24,29 @@ pub fn register(db: &Connection) -> Result<()> {
     Ok(())
 }
 pub fn open(path: &std::path::Path) -> Result<Connection> {
-    let db = Connection::open(path)?;
+    let mut db = Connection::open(path)?;
     register(&db)?;
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
-    db.execute_batch(include_str!("schema.sql"))?;
+    let migration = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    migration.execute_batch(include_str!("schema.sql"))?;
     for (table, col, def) in [
         ("decks", "lang", "TEXT NOT NULL DEFAULT 'ja'"),
+        ("decks", "archived", "INTEGER NOT NULL DEFAULT 0"),
+        ("decks", "pinned", "INTEGER NOT NULL DEFAULT 0"),
         ("cards", "lang", "TEXT NOT NULL DEFAULT 'ja'"),
         ("cards", "user_edited", "INTEGER NOT NULL DEFAULT 0"),
     ] {
-        if !rows(&db, &format!("PRAGMA table_info({table})"), [])?
+        if !rows(&migration, &format!("PRAGMA table_info({table})"), [])?
             .iter()
             .any(|r| s(r, "name") == col)
         {
-            db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"))?;
+            migration.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"))?;
         }
     }
-    db.execute_batch(
+    migration.execute_batch(
         "CREATE INDEX IF NOT EXISTS card_identity ON cards(nfkc(word),nfkc(reading));",
     )?;
+    migration.commit()?;
     Ok(db)
 }
 pub fn rows(db: &Connection, sql: &str, p: impl Params) -> Result<Vec<J>> {
@@ -76,6 +80,7 @@ const PREFS: &[(&str, &str)] = &[
     ("autoPlayWord", "true"),
     ("autoPlaySentence", "false"),
     ("reviewMode", "meaning"),
+    ("dictationSyncFsrs", "false"),
 ];
 fn prefs(db: &Connection) -> Result<J> {
     let mut out = json!({});
@@ -87,11 +92,37 @@ fn prefs(db: &Connection) -> Result<J> {
     }
     Ok(out)
 }
+const LEARNING: &str = "(c.state IN (1,3) OR (c.state=2 AND c.stability<14))";
+const MASTERED: &str = "c.state=2 AND c.stability>=14";
+const MISTAKE: &str = "(EXISTS(SELECT 1 FROM revlog r WHERE r.card_id=c.id AND r.rating<=2
+    AND date(r.reviewed_at,'unixepoch','localtime')=date('now','localtime'))
+    OR (SELECT rating FROM revlog r WHERE r.card_id=c.id ORDER BY r.id DESC LIMIT 1)<=2)";
+
 pub fn decks(db: &Connection) -> Result<Vec<J>> {
-    rows(db,"SELECT d.id,d.title,d.lang,d.group_name groupName,d.sort_order sortOrder,count(c.id) total,
-    count(*) FILTER(WHERE state=0 AND suspended=0) newCount,count(*) FILTER(WHERE state IN(1,3) AND suspended=0) learningCount,
-    count(*) FILTER(WHERE state=2 AND due_at<unixepoch('now','localtime','start of day','+1 day','utc') AND suspended=0) dueCount,
-    count(*) FILTER(WHERE state=2 AND stability>=21) masteredCount FROM decks d LEFT JOIN cards c ON c.deck_id=d.id GROUP BY d.id ORDER BY d.sort_order",[])
+    let mut decks = rows(db, &format!(
+        "WITH day AS (SELECT unixepoch('now','localtime','start of day','utc') start,
+                         unixepoch('now','localtime','start of day','+1 day','utc') end)
+         SELECT d.id,d.title,d.lang,d.group_name groupName,d.sort_order sortOrder,d.archived,d.pinned,
+                count(c.id) total,
+                count(c.id) FILTER(WHERE c.state=0) newCount,
+                count(c.id) FILTER(WHERE {LEARNING}) learningCount,
+                count(c.id) FILTER(WHERE c.state>0 AND c.due_at<day.end) dueCount,
+                count(c.id) FILTER(WHERE {MASTERED}) masteredCount,
+                count(c.id) FILTER(WHERE c.starred=1) starredCount,
+                count(c.id) FILTER(WHERE {MISTAKE}) mistakesCount,
+                (SELECT count(*) FROM (
+                    SELECT card_id FROM revlog WHERE deck_id=d.id AND reviewed_at>=day.start AND reviewed_at<day.end
+                    UNION
+                    SELECT json_extract(item.value,'$.cardId') FROM study_sessions sess, json_each(sess.items_json) item
+                    WHERE sess.deck_id=d.id AND sess.kind!='study' AND sess.created_at>=day.start AND sess.created_at<day.end
+                )) completedToday
+         FROM day CROSS JOIN decks d LEFT JOIN cards c ON c.deck_id=d.id
+         GROUP BY d.id ORDER BY d.pinned DESC,d.sort_order,d.id"), [])?;
+    for deck in &mut decks {
+        deck["archived"] = json!(flag(deck, "archived"));
+        deck["pinned"] = json!(flag(deck, "pinned"));
+    }
+    Ok(decks)
 }
 fn stats(db: &Connection) -> Result<J> {
     let mut r=one(db,"SELECT count(*) reviewedCount,count(*) FILTER(WHERE json_extract(prev_state_json,'$.state')=0) newLearnedCount,
@@ -338,9 +369,27 @@ fn bootstrap(db: &Connection) -> Result<J> {
 }
 const SCOPE:&str="(?1 IN ('','all') OR (?1='starred' AND c.starred=1) OR (?1='mistakes-today' AND c.id IN (SELECT card_id FROM revlog WHERE rating<=2 AND date(reviewed_at,'unixepoch','localtime')=date('now','localtime'))) OR c.deck_id=?1)";
 fn search(db: &Connection, a: &J) -> Result<J> {
-    let state=match a["stateFilter"].as_str().map(String::from).unwrap_or_else(||a["stateFilter"].to_string()).as_str(){
-        "new"|"0"=>"state=0","learning"=>"state IN(1,3)","1"=>"state=1","review"|"2"=>"state=2","3"|"relearning"=>"state=3","suspended"=>"suspended=1","mastered"=>"state=2 AND stability>=21","due"=>"state>0 AND suspended=0 AND due_at<unixepoch('now','localtime','start of day','+1 day','utc')",_=>"1"};
-    let from=format!("FROM cards c WHERE {SCOPE} AND {state} AND (?2=0 OR starred=1) AND (word LIKE ?3 ESCAPE '\\' OR reading LIKE ?3 ESCAPE '\\' OR meaning LIKE ?3 ESCAPE '\\' OR examples_json LIKE ?3 ESCAPE '\\')");
+    let filter = &a["stateFilter"];
+    let state = match filter.as_str().unwrap_or(&filter.to_string()) {
+        "new" | "0" => "state=0",
+        "learning" => LEARNING,
+        "1" => "state=1",
+        "review" | "2" => "state=2",
+        "3" | "relearning" => "state=3",
+        "suspended" => "suspended=1",
+        "mastered" => MASTERED,
+        "mistakes" => MISTAKE,
+        "due" => "state>0 AND suspended=0 AND due_at<unixepoch('now','localtime','start of day','+1 day','utc')",
+        _ => "1",
+    };
+    let ids = a["cardIds"]
+        .as_array()
+        .filter(|ids| ids.iter().all(J::is_string))
+        .map(serde_json::to_string)
+        .transpose()?;
+    let from=format!("FROM cards c WHERE {SCOPE} AND {state} AND (?2=0 OR starred=1)
+        AND (?4 IS NULL OR c.id IN (SELECT value FROM json_each(?4)))
+        AND (word LIKE ?3 ESCAPE '\\' OR reading LIKE ?3 ESCAPE '\\' OR meaning LIKE ?3 ESCAPE '\\' OR examples_json LIKE ?3 ESCAPE '\\')");
     let q = format!(
         "%{}%",
         s(a, "query")
@@ -353,15 +402,16 @@ fn search(db: &Connection, a: &J) -> Result<J> {
     let total = one(
         db,
         &format!("SELECT count(*) n {from}"),
-        params![id, star, q],
+        params![id, star, q, ids],
     )?;
     let r = rows(
         db,
-        &format!("SELECT * {from} ORDER BY freq_order,id LIMIT ?4 OFFSET ?5"),
+        &format!("SELECT * {from} ORDER BY freq_order,id LIMIT ?5 OFFSET ?6"),
         params![
             id,
             star,
             q,
+            ids,
             a["limit"].as_i64().unwrap_or(50).clamp(1, 1000),
             int(a, "offset").max(0)
         ],
@@ -409,7 +459,7 @@ fn snapshot(db: &Connection, id: &str, v: &J) -> Result<()> {
     }
     Ok(())
 }
-fn rate(db: &Connection, a: &J) -> Result<J> {
+pub(super) fn rate(db: &Connection, a: &J) -> Result<J> {
     let id = s(a, "cardId");
     let grade = int(a, "rating");
     ensure!((1..=4).contains(&grade), "无效评分");
@@ -444,7 +494,7 @@ fn analytics(db: &Connection, id: &str) -> Result<J> {
     result["forecast"] = json!((0..14)
         .map(|i| json!({"dayOffset":i,"date":&day(i)[5..],"due":count(&due,&day(i))}))
         .collect::<Vec<_>>());
-    result["stateBreakdown"]=one(db,&format!("SELECT count(*) FILTER(WHERE state=0) new,count(*) FILTER(WHERE state IN(1,3)) learning,count(*) FILTER(WHERE state=2 AND stability<21) review,count(*) FILTER(WHERE state=2 AND stability>=21) mastered FROM cards c WHERE {SCOPE}"),[id])?;
+    result["stateBreakdown"]=one(db,&format!("SELECT count(*) FILTER(WHERE state=0) new,count(*) FILTER(WHERE state IN(1,3)) learning,count(*) FILTER(WHERE state=2 AND stability<14) review,count(*) FILTER(WHERE {MASTERED}) mastered FROM cards c WHERE {SCOPE}"),[id])?;
     Ok(result)
 }
 const BOOK:&str="id,title,filename,format,original_file originalFile,ocr,json_array_length(chapters_json) chapterCount,reading_chapter readingChapter,reading_scroll readingScroll,imported_at importedAt";
@@ -474,30 +524,46 @@ pub fn save_book(db: &Connection, b: &J) -> Result<J> {
     book(db, &id)
 }
 fn save_deck(db: &Connection, a: &J) -> Result<String> {
-    let title = s(a, "title").trim();
-    let lang = s(a, "lang");
+    let id = s(a, "id");
+    let current = if id.is_empty() {
+        J::Null
+    } else {
+        rows(db, "SELECT * FROM decks WHERE id=?", [id])?
+            .pop()
+            .context("找不到词书")?
+    };
+    let title = a["title"].as_str().unwrap_or(s(&current, "title")).trim();
+    let lang = a["lang"].as_str().unwrap_or(s(&current, "lang"));
     ensure!(
         !title.is_empty() && ["ja", "en"].contains(&lang),
         "请填写词书名称和语言"
     );
-    let group = if s(a, "groupName").trim().is_empty() {
+    let group = a["groupName"]
+        .as_str()
+        .unwrap_or(s(&current, "group_name"))
+        .trim();
+    let group = if group.is_empty() {
         "我的词书"
     } else {
-        s(a, "groupName").trim()
+        group
     };
-    let id = s(a, "id");
+    let archived = a["archived"]
+        .as_bool()
+        .unwrap_or(flag(&current, "archived"));
+    let pinned = a["pinned"].as_bool().unwrap_or(flag(&current, "pinned"));
     if !id.is_empty() {
-        ensure!(
-            db.execute(
-                "UPDATE decks SET title=?,lang=?,group_name=? WHERE id=?",
-                params![title, lang, group, id]
-            )? == 1,
-            "找不到词书"
-        );
+        db.execute(
+            "UPDATE decks SET title=?,lang=?,group_name=?,archived=?,pinned=? WHERE id=?",
+            params![title, lang, group, archived, pinned, id],
+        )?;
         return Ok(id.to_owned());
     }
     let id = uid("deck");
-    db.execute("INSERT INTO decks(id,title,lang,group_name,sort_order) SELECT ?,?,?,?,coalesce(max(sort_order),0)+1 FROM decks",params![id,title,lang,group])?;
+    db.execute(
+        "INSERT INTO decks(id,title,lang,group_name,archived,pinned,sort_order)
+                SELECT ?,?,?,?,?,?,coalesce(max(sort_order),0)+1 FROM decks",
+        params![id, title, lang, group, archived, pinned],
+    )?;
     Ok(id)
 }
 pub fn vocabulary(c: &J) -> Result<J> {
@@ -575,6 +641,8 @@ pub fn backup(db: &Connection, tsv: bool) -> Result<Vec<u8>> {
         "books",
         "chats",
         "anki_source_notes",
+        "study_sessions",
+        "dictation_progress",
     ] {
         out[table] = json!(rows(db, &format!("SELECT * FROM {table}"), [])?)
     }
@@ -589,6 +657,15 @@ pub fn rpc(db: &Connection, method: &str, a: &J) -> Result<J> {
         "rateCard" => rate(db, a)?,
         "searchCards" => search(db, a)?,
         "getAnalytics" => analytics(db, s(a, "deckId"))?,
+        "saveStudySession" => sessions::save(db, a)?,
+        "listStudySessions" => sessions::list(db, a)?,
+        "deleteStudySession" => {
+            db.execute("DELETE FROM study_sessions WHERE id=?", [s(a, "id")])?;
+            json!({"ok":true})
+        }
+        "getDictationProgress" => sessions::get_progress(db, a)?,
+        "saveDictationProgress" => sessions::save_progress(db, a)?,
+        "resetDictationProgress" => sessions::reset_progress(db, a)?,
         "undoReview" => {
             let log=one(db,"SELECT * FROM revlog WHERE date(reviewed_at,'unixepoch','localtime')=date('now','localtime') ORDER BY id DESC LIMIT 1",[])?;
             let id = s(&log, "card_id");
@@ -644,6 +721,7 @@ pub fn rpc(db: &Connection, method: &str, a: &J) -> Result<J> {
                 [id],
             )?;
             db.execute("DELETE FROM cards WHERE deck_id=?", [id])?;
+            db.execute("DELETE FROM dictation_progress WHERE deck_id=?", [id])?;
             db.execute("DELETE FROM decks WHERE id=?", [id])?;
             db.execute(
                 "UPDATE settings SET value='all' WHERE key='activeDeckId' AND value=?",

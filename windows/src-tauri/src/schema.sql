@@ -3,6 +3,8 @@ CREATE TABLE IF NOT EXISTS decks (
   title TEXT NOT NULL,
   lang TEXT NOT NULL DEFAULT 'ja',
   group_name TEXT NOT NULL,
+  archived INTEGER NOT NULL DEFAULT 0,
+  pinned INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0
 );
 
@@ -84,6 +86,29 @@ CREATE TABLE IF NOT EXISTS chats (
   id TEXT PRIMARY KEY,
   messages_json TEXT NOT NULL DEFAULT '[]',
   updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS study_sessions (
+  id TEXT PRIMARY KEY,
+  deck_id TEXT NOT NULL,
+  deck_title TEXT NOT NULL DEFAULT '',
+  deck_lang TEXT NOT NULL DEFAULT 'ja',
+  kind TEXT NOT NULL,
+  total_count INTEGER NOT NULL DEFAULT 0,
+  correct_count INTEGER NOT NULL DEFAULT 0,
+  score INTEGER,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  items_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_created ON study_sessions(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_deck ON study_sessions(deck_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS dictation_progress (
+  deck_id TEXT NOT NULL,
+  drill_type TEXT NOT NULL,
+  progress_json TEXT NOT NULL,
+  PRIMARY KEY (deck_id, drill_type)
 );
 
 CREATE TABLE IF NOT EXISTS settings (

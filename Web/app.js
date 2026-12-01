@@ -73,7 +73,7 @@ class KotobaApp {
           ${TABS.map(t => `<button class="nav-tab side-row" data-tab="${t.id}" title="${t.label} ${modifierLabel}${t.key}">
             ${icon(t.id)}<span>${t.label}</span><small>${modifierLabel}${t.key}</small></button>`).join('')}
           <div class="deck-actions"><button id="open-importer" class="btn btn-primary">导入词书</button><button id="manage-decks" class="btn btn-ghost">管理</button></div>
-          ${!iosShell && !windowsShell ? '<button class="side-row" id="open-bookshelf">词书架与学习存档 ›</button>' : ''}
+          ${!iosShell ? '<button class="side-row" id="open-bookshelf">词书架与学习存档 ›</button>' : ''}
           <div id="dynamic-decks"></div>
         </nav>
         <footer class="sidebar-footer">
@@ -279,7 +279,7 @@ class KotobaApp {
       <summary class="group-label">${escapeHtml(group)}${icon('chevron')}</summary>${items.map(d => `
       <button class="side-row deck-row ${d.id === settings.activeDeckId ? 'selected' : ''}" data-deck="${escapeHtml(d.id)}" aria-pressed="${d.id === settings.activeDeckId}">
         ${d.lang ? `<b class="lang-badge">${d.lang === 'en' ? 'EN' : 'JP'}</b>` : icon('deck')}
-        <span>${escapeHtml(d.title)}${d.lang && !iosShell && !windowsShell ? `<i class="side-mastery" aria-label="已掌握 ${d.masteredCount}，学习中 ${d.learningCount}">
+        <span>${escapeHtml(d.title)}${d.lang && !iosShell ? `<i class="side-mastery" aria-label="已掌握 ${d.masteredCount}，学习中 ${d.learningCount}">
         <i style="width:${100*d.masteredCount/Math.max(1,d.total)}%"></i><i style="width:${100*d.learningCount/Math.max(1,d.total)}%"></i></i>` : ''}</span><small>${totals[d.id] || 0}</small></button>`).join('')}</details>`).join('');
   }
 

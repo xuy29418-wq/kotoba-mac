@@ -3,7 +3,7 @@ import { openAnki, openImporter } from './decks.js';
 
 import { publishToolbar } from './chrome.js';
 import { sessionList } from './sessions.js';
-import { windowsShell, iosShell, rpc, showToast } from './bridge.js';
+import { iosShell, rpc, showToast } from './bridge.js';
 import { escapeHtml } from './japanese.js';
 
 export class AnalyticsView {
@@ -130,7 +130,7 @@ export class AnalyticsView {
           </section>
         </div>
 
-        ${windowsShell ? '' : '<section class="panel-card bento"><div class="panel-head"><h3>全部学习存档</h3></div><div class="session-list"></div></section>'}
+        <section class="panel-card bento"><div class="panel-head"><h3>全部学习存档</h3></div><div class="session-list"></div></section>
         <div class="analytics-two-col">
           <section class="panel-card bento">
             <div class="panel-head">
@@ -208,7 +208,7 @@ export class AnalyticsView {
       </div>
     `;
 
-    if (!windowsShell) sessionList(this.container.querySelector('.session-list'),window.__kotobaApp);
+    sessionList(this.container.querySelector('.session-list'),window.__kotobaApp);
     this.bindEvents();
     publishToolbar(this.container);
   }

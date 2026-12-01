@@ -411,3 +411,296 @@ fn local_anki_sync_preserves_reviews_and_edits_on_reimport() -> Result<()> {
     assert_eq!(result["cards"][0]["meaning"], "personal edit");
     Ok(())
 }
+
+#[test]
+fn legacy_deck_progress_matches_bookshelf_filters_and_survives_migration() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("kotoba.db");
+    Connection::open(&path)?.execute_batch(
+        "CREATE TABLE decks(id TEXT PRIMARY KEY,title TEXT NOT NULL,group_name TEXT NOT NULL,sort_order INTEGER NOT NULL);
+         INSERT INTO decks VALUES('d','Practice','Shelf',2),('empty','Empty','Shelf',1);",
+    )?;
+    let app = App::open(dir.path().into())?;
+    let initial = app.sync_rpc("bootstrap", &J::Null)?;
+    let empty = &initial["decks"][0];
+    assert_eq!(empty["id"], "empty");
+    for key in [
+        "total",
+        "newCount",
+        "learningCount",
+        "masteredCount",
+        "dueCount",
+        "starredCount",
+        "mistakesCount",
+        "completedToday",
+    ] {
+        assert_eq!(empty[key], 0, "{key}");
+    }
+    for key in ["archived", "pinned"] {
+        assert_eq!(initial["decks"][1][key], false);
+    }
+    assert_eq!(initial["settings"]["dictationSyncFsrs"], "false");
+    app.sync_rpc("saveDeck", &json!({"id":"d","pinned":true}))?;
+    app.sync_rpc("saveDeck", &json!({"id":"d","archived":true}))?;
+    assert!(app
+        .sync_rpc("saveDeck", &json!({"id":"missing","pinned":true}))
+        .is_err());
+    app.transaction(|db| {
+        db.execute_batch("INSERT INTO cards(id,word,deck_id,state,stability,due_at,suspended,starred) VALUES
+            ('new','new','d',0,0,0,1,0),('learn','learn','d',1,0,0,0,1),
+            ('again','again','d',3,0,0,0,0),('low','low','d',2,13.99,0,1,0),
+            ('master','master','d',2,14,unixepoch('now','localtime','start of day','+1 day','utc'),0,1);
+            INSERT INTO revlog(card_id,deck_id,rating,prev_state_json,new_state,scheduled_days,reviewed_at) VALUES
+            ('new','d',1,'{}',0,0,0),('again','d',2,'{}',0,0,unixepoch()),('again','d',4,'{}',0,0,unixepoch()),
+            ('low','d',2,'{}',0,0,0),('low','d',4,'{}',0,0,0);")?;
+        Ok(())
+    })?;
+    app.sync_rpc(
+        "saveStudySession",
+        &json!({"kind":"mock","deckId":"d",
+        "items":[{"cardId":"again"},{"cardId":"low"},{"cardId":"low"}]}),
+    )?;
+    app.sync_rpc(
+        "saveStudySession",
+        &json!({"kind":"study","deckId":"d","items":[{"cardId":"new"}]}),
+    )?;
+    drop(app);
+    let app = App::open(dir.path().into())?;
+    let result = app.sync_rpc("bootstrap", &J::Null)?;
+    assert_eq!(
+        result["decks"][0],
+        json!({"id":"d","title":"Practice","groupName":"Shelf","lang":"ja",
+        "sortOrder":2,"archived":true,"pinned":true,"total":5,"newCount":1,"learningCount":3,
+        "masteredCount":1,"dueCount":3,"starredCount":2,"mistakesCount":2,"completedToday":2})
+    );
+    for (filter, count) in [("learning", 3), ("mastered", 1), ("mistakes", 2)] {
+        let view = app.sync_rpc("searchCards", &json!({"deckId":"d","stateFilter":filter}))?;
+        assert_eq!(view["total"], count, "{filter}");
+    }
+    let retry = app.sync_rpc(
+        "searchCards",
+        &json!({"deckId":"d","cardIds":["master","other"]}),
+    )?;
+    assert_eq!(retry["total"], 1);
+    assert_eq!(retry["cards"][0]["id"], "master");
+    assert_eq!(
+        app.sync_rpc("searchCards", &json!({"cardIds":[]}))?["total"],
+        0
+    );
+    assert_eq!(
+        app.sync_rpc("getAnalytics", &json!({"deckId":"d"}))?["stateBreakdown"]["mastered"],
+        1
+    );
+    app.sync_rpc(
+        "saveDeck",
+        &json!({"id":"d","archived":false,"pinned":false}),
+    )?;
+    let saved = app.sync_rpc(
+        "saveDeck",
+        &json!({"title":"New","lang":"en","archived":true,"pinned":true}),
+    )?;
+    let result = app.sync_rpc("bootstrap", &J::Null)?;
+    assert_eq!(result["decks"][0]["id"], saved["deckId"]);
+    assert_eq!(result["decks"][0]["archived"], true);
+    assert_eq!(result["decks"][0]["pinned"], true);
+    assert_eq!(result["decks"][2]["archived"], false);
+    Ok(())
+}
+
+#[test]
+fn session_archives_snapshot_page_and_commit_the_final_rating_once() -> Result<()> {
+    let dir = tempdir()?;
+    let app = App::open(dir.path().into())?;
+    let deck = app.sync_rpc(
+        "importDeck",
+        &json!({"deck":{"title":"Practice","lang":"en"},
+        "cards":[{"word":"first"}]}),
+    )?["deckId"]
+        .clone();
+    let card = app.sync_rpc("searchCards", &json!({"deckId":deck}))?["cards"][0]["id"].clone();
+    let items = json!([{"cardId":card,"word":"first","status":"perfect"},{"word":"two","status":"miss","typed":"too"},{"word":"three","status":"perfect"}]);
+    let mut payload = json!({"id":"finished","deckId":deck,"deckTitle":"old","kind":"study","items":items,
+        "finalRating":{"cardId":card,"rating":3},"durationMs":750});
+    let saved = app.sync_rpc("saveStudySession", &payload)?;
+    let stamp = saved["session"]["createdAt"].as_i64().unwrap();
+    assert!(stamp.abs_diff(now()) < 5);
+    assert_eq!(saved["sessionId"], "finished");
+    assert_eq!(saved["card"]["reps"], 1);
+    assert_eq!(
+        saved["session"],
+        json!({"id":"finished","deckId":deck,"deckTitle":"Practice","deckLang":"en",
+        "kind":"study","items":items,"totalCount":3,"correctCount":2,"score":67,"durationMs":750,"createdAt":stamp})
+    );
+    payload["score"] = json!(10);
+    let retry = app.sync_rpc("saveStudySession", &payload)?;
+    assert_eq!(
+        retry,
+        json!({"sessionId":"finished","session":saved["session"]})
+    );
+    payload["id"] = json!("invalid");
+    payload["finalRating"]["rating"] = json!(0);
+    assert!(app.sync_rpc("saveStudySession", &payload).is_err());
+    payload["finalRating"]["rating"] = json!(4);
+    payload["drillType"] = json!("invalid");
+    assert!(app.sync_rpc("saveStudySession", &payload).is_err());
+    assert_eq!(
+        app.sync_rpc("searchCards", &json!({"cardIds":[card]}))?["cards"][0]["reps"],
+        1
+    );
+    for bad in [
+        json!({"kind":"other","deckId":"all","items":[{}]}),
+        json!({"kind":"study","deckId":"all","items":[1]}),
+        json!({"kind":"mock","deckId":"all","items":[]}),
+        json!({"kind":"study","deckId":"all","items":[{}],"score":101}),
+    ] {
+        assert!(app.sync_rpc("saveStudySession", &bad).is_err());
+    }
+    let second = app.sync_rpc(
+        "saveStudySession",
+        &json!({"kind":"dictation","deckId":"all","deckTitle":"Everything",
+        "deckLang":"ja","durationMs":-1,"items":[{"status":"kana_only"}],"score":60}),
+    )?;
+    assert!(uuid::Uuid::parse_str(s(&second, "sessionId")).is_ok());
+    assert_eq!(second["session"]["durationMs"], 0);
+    assert_eq!(second["session"]["score"], 60);
+    assert_eq!(second["session"]["deckTitle"], "Everything");
+    app.sync_rpc("deleteDeck", &json!({"id":deck}))?;
+    drop(app);
+    let app = App::open(dir.path().into())?;
+    assert_eq!(
+        app.sync_rpc("listStudySessions", &json!({"deckId":deck}))?,
+        json!({"sessions":[saved["session"]]})
+    );
+    for (offset, session) in [(0, &second["session"]), (1, &saved["session"])] {
+        assert_eq!(
+            app.sync_rpc("listStudySessions", &json!({"limit":1,"offset":offset}))?,
+            json!({"sessions":[session]})
+        );
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            app.sync_rpc("deleteStudySession", &json!({"id":"finished"}))?,
+            json!({"ok":true})
+        );
+    }
+    assert_eq!(
+        app.sync_rpc("listStudySessions", &J::Null)?,
+        json!({"sessions":[second["session"]]})
+    );
+    Ok(())
+}
+
+#[test]
+fn dictation_progress_round_trips_by_deck_and_drill_with_atomic_ratings() -> Result<()> {
+    let dir = tempdir()?;
+    let app = App::open(dir.path().into())?;
+    app.sync_rpc("bootstrap", &J::Null)?;
+    let card = app.sync_rpc("searchCards", &json!({"deckId":"starter-en","limit":1}))?["cards"][0]
+        ["id"]
+        .clone();
+    let key = json!({"deckId":"starter-en","drillType":"word"});
+    let other = json!({"deckId":"starter-en","drillType":"mock"});
+    let other_deck = json!({"deckId":"inbox","drillType":"word"});
+    assert_eq!(
+        app.sync_rpc("getDictationProgress", &key)?,
+        json!({"progress":null})
+    );
+    let payload = json!({"deckId":"starter-en","drillType":"word","roundId":"original","order":[card],
+        "currentIndex":0,"draft":"ephe","checked":null,"completedCardIds":[card],"forms":{"a":3},
+        "entries":[{"cardId":card,"status":"perfect","typed":"ephemeral"}],"updatedAt":1,
+        "rating":{"cardId":card,"rating":3,"mode":"dictation"}});
+    let rated = app.sync_rpc("saveDictationProgress", &payload)?;
+    assert_eq!(rated["card"]["reps"], 1);
+    assert_eq!(
+        app.sync_rpc("saveDictationProgress", &payload)?,
+        json!({"ok":true})
+    );
+    let original = app.sync_rpc("getDictationProgress", &key)?["progress"].clone();
+    let mut expected = payload.clone();
+    expected.as_object_mut().unwrap().remove("rating");
+    expected["updatedAt"] = original["updatedAt"].clone();
+    assert!(int(&original, "updatedAt") >= now() * 1000 - 1000);
+    assert_eq!(original, expected);
+    app.sync_rpc("saveDictationProgress", &other)?;
+    app.sync_rpc("saveDictationProgress", &other_deck)?;
+    assert!(
+        int(
+            &app.sync_rpc("getDictationProgress", &other)?["progress"],
+            "updatedAt"
+        ) > int(&original, "updatedAt")
+    );
+    let mut invalid = payload.clone();
+    invalid["roundId"] = json!("bad");
+    invalid["rating"]["cardId"] = json!("missing");
+    assert!(app.sync_rpc("saveDictationProgress", &invalid).is_err());
+    assert_eq!(
+        app.sync_rpc("getDictationProgress", &key)?["progress"],
+        original
+    );
+    for method in [
+        "saveDictationProgress",
+        "getDictationProgress",
+        "resetDictationProgress",
+    ] {
+        for bad_key in [
+            json!({"deckId":"","drillType":"word"}),
+            json!({"deckId":"inbox","drillType":"typo"}),
+        ] {
+            assert!(app.sync_rpc(method, &bad_key).is_err());
+        }
+    }
+    app.sync_rpc(
+        "saveSettings",
+        &json!({"settings":{"dictationSyncFsrs":true}}),
+    )?;
+    drop(app);
+    let app = App::open(dir.path().into())?;
+    assert_eq!(
+        app.sync_rpc("bootstrap", &J::Null)?["settings"]["dictationSyncFsrs"],
+        "true"
+    );
+    assert_eq!(
+        app.sync_rpc("getDictationProgress", &key)?,
+        json!({"progress":original})
+    );
+    let mut next = key.clone();
+    next["roundId"] = json!("retry");
+    next["restore"] = original.clone();
+    app.sync_rpc("saveDictationProgress", &next)?;
+    let mut archive = json!({"id":"retry","deckId":"starter-en","drillType":"word","kind":"dictation","items":payload["entries"]});
+    app.sync_rpc("saveStudySession", &archive)?;
+    assert_eq!(
+        app.sync_rpc("getDictationProgress", &key)?["progress"],
+        original
+    );
+    app.sync_rpc("saveStudySession", &archive)?;
+    assert_eq!(
+        app.sync_rpc("getDictationProgress", &key)?["progress"],
+        original
+    );
+    let backup: J = serde_json::from_slice(&app.transaction(|db| store::backup(db, false))?)?;
+    assert_eq!(array(&backup, "study_sessions").len(), 1);
+    assert_eq!(array(&backup, "dictation_progress").len(), 3);
+    assert_eq!(array(&backup, "revlog").len(), 1);
+    archive["id"] = json!("original");
+    app.sync_rpc("saveStudySession", &archive)?;
+    assert_eq!(
+        app.sync_rpc("getDictationProgress", &key)?,
+        json!({"progress":null})
+    );
+    assert_eq!(
+        app.sync_rpc("resetDictationProgress", &other_deck)?,
+        json!({"ok":true})
+    );
+    assert_eq!(
+        app.sync_rpc("getDictationProgress", &other_deck)?,
+        json!({"progress":null})
+    );
+    assert!(app.sync_rpc("getDictationProgress", &other)?["progress"].is_object());
+    app.sync_rpc("deleteDeck", &json!({"id":"starter-en"}))?;
+    assert_eq!(
+        app.sync_rpc("getDictationProgress", &other)?,
+        json!({"progress":null})
+    );
+    Ok(())
+}
