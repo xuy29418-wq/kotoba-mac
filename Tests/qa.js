@@ -335,10 +335,10 @@
     await snapshot('lexicon-list.png');
     $('#lex-listen-btn').click();
     await eventually('listen_player_opens_card_view', () => !!$('#kotoba-listen-dialog[open]') && !!$('#listen-card-surface'));
-    assert('rim_chibi_open_icon_loaded', $('#listen-eye-btn img')?.getAttribute('src') === 'assets/rim-open.svg');
+    assert('rim_chibi_open_icon_loaded', $('#listen-eye-btn img')?.getAttribute('src') === 'assets/rim-open.png');
     await snapshot('listen-player.png');
     $('#listen-eye-btn').click();
-    assert('rim_chibi_cover_icon_toggles', $('#listen-eye-btn img')?.getAttribute('src') === 'assets/rim-cover.svg' && !!$('.rim-peek-sticker'));
+    assert('rim_chibi_cover_icon_toggles', $('#listen-eye-btn img')?.getAttribute('src') === 'assets/rim-cover.png' && !!$('.rim-peek-sticker'));
     await snapshot('listen-player-masked.png');
     $('#listen-eye-btn').click();
     $('#kotoba-listen-dialog [data-view="list"]').click();

@@ -840,12 +840,12 @@ export class StudyView {
 
   renderEmptyStage() {
     const st = this.getState();
-    if (this.saved) return `<div class="study-done-card"><img class="rim-done-sticker" src="assets/rim-listen.svg" alt="" /><h2>本轮学习已存档</h2>
+    if (this.saved) return `<div class="study-done-card"><img class="rim-done-sticker" src="assets/rim-listen.png" alt="" /><h2>本轮学习已存档</h2>
       <p>${this.saved.totalCount} 词 · 记住 ${this.saved.correctCount} 词 · 響く言葉，稳稳收下了</p><button class="btn" id="study-record">查看本轮存档</button></div>`;
     const todayDone = st.todayStats?.reviewedCount || 0;
     return `
       <div class="study-done-card">
-        <img class="rim-done-sticker" src="assets/rim-listen.svg" alt="" />
+        <img class="rim-done-sticker" src="assets/rim-listen.png" alt="" />
         <h2>${this.completed.length ? '今日队列已完成' : '当前词书暂无待学词条'}</h2>
         <p class="muted-hint">今天已复习 <strong>${todayDone}</strong> 次。${this.completed.length ? '戴上耳机休息一下，或继续加练。' : '可以切换词书，或继续加练。'}</p>
         <div class="done-actions">
