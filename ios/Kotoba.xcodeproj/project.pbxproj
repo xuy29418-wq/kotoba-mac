@@ -54,6 +54,16 @@
 			isa = PBXBuildFile;
 			fileRef = EE15863D3EAB025385B7FD97 /* Decks.swift */;
 		};
+		B1320B45670DEF1234567890 /* Sessions.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Sessions.swift";
+			sourceTree = "<group>";
+		};
+		B1320B45670DEF1234567891 /* Sessions.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B1320B45670DEF1234567890 /* Sessions.swift */;
+		};
 		72FA2D278C91180B6C42A7B8 /* DocumentArchive.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -242,6 +252,7 @@
 				A70892609485187C9A90C4A2 /* Database.swift */,
 				A8D52BA963AB7C710A6BB3D5 /* DeckFiles.swift */,
 				EE15863D3EAB025385B7FD97 /* Decks.swift */,
+				B1320B45670DEF1234567890 /* Sessions.swift */,
 				72FA2D278C91180B6C42A7B8 /* DocumentArchive.swift */,
 				A748B6D79CD1A490913374F9 /* FSRS.swift */,
 				B54F605C53C9196E96FEE0FE /* Importers.swift */,
@@ -380,6 +391,7 @@
 				97993D1C46FEE259C6E8CDF7 /* Database.swift in Sources */,
 				90B74EF7D9BC8FF21FB67B4E /* DeckFiles.swift in Sources */,
 				123E8D10B7DF9ADFF67A2BEE /* Decks.swift in Sources */,
+				B1320B45670DEF1234567891 /* Sessions.swift in Sources */,
 				5EC264E28AD96ED73E995F0F /* DocumentArchive.swift in Sources */,
 				92A14F383D765A17B933A60A /* FSRS.swift in Sources */,
 				DFA85403CC280B38B28E742C /* Importers.swift in Sources */,

@@ -2,7 +2,8 @@ import { openAnki, openImporter } from './decks.js';
 // ⌘5 Analytics Heatmap, FSRS Forecast & System Settings.
 
 import { publishToolbar } from './chrome.js';
-import { iosShell, rpc, showToast } from './bridge.js';
+import { sessionList } from './sessions.js';
+import { windowsShell, iosShell, rpc, showToast } from './bridge.js';
 import { escapeHtml } from './japanese.js';
 
 export class AnalyticsView {
@@ -87,7 +88,7 @@ export class AnalyticsView {
         <button data-scroll-to="summary">学习概览</button><button data-scroll-to="settings">偏好设置</button>
       </div>
       <div class="analytics-scroll">
-        <h1 class="document-title" id="analytics-summary">学习概览</h1>
+        <h1 class="document-title" id="analytics-summary">${iosShell ? '我的' : '学习概览'}</h1>
         <div class="kpi-grid bento">
           <div class="kpi-card">
             <span class="kpi-label">今日复习次数</span>
@@ -129,6 +130,7 @@ export class AnalyticsView {
           </section>
         </div>
 
+        ${windowsShell ? '' : '<section class="panel-card bento"><div class="panel-head"><h3>全部学习存档</h3></div><div class="session-list"></div></section>'}
         <div class="analytics-two-col">
           <section class="panel-card bento">
             <div class="panel-head">
@@ -136,7 +138,7 @@ export class AnalyticsView {
               <span class="muted-hint">${decks.length} 本</span>
             </div>
             <div class="deck-progress-list">
-              ${decks.map((dk) => {
+              ${decks.filter(dk => !dk.archived).map((dk) => {
                 const total = Math.max(1, dk.total || 0);
                 const pMaster = Math.round(((dk.masteredCount || 0) / total) * 100);
                 const pLearn = Math.round((((dk.total - dk.newCount - (dk.masteredCount || 0)) || 0) / total) * 100);
@@ -206,6 +208,7 @@ export class AnalyticsView {
       </div>
     `;
 
+    if (!windowsShell) sessionList(this.container.querySelector('.session-list'),window.__kotobaApp);
     this.bindEvents();
     publishToolbar(this.container);
   }

@@ -119,6 +119,7 @@ private func testImporters() throws {
     try testWAL(root.appendingPathComponent("wal"))
     try await testAudio(root.appendingPathComponent("audio"))
     try await runProviderSelfTests(in: root.appendingPathComponent("providers"))
+    try testArchives(root.appendingPathComponent("archives"))
     try testBilingual(root.appendingPathComponent("v2"))
     try FileManager.default.removeItem(at: root)
     // Other concurrent test runs may still own siblings.
@@ -229,4 +230,64 @@ private func testBilingual(_ root: URL) throws {
     let card = try migrated.rawCard("old")
     try check(card.str("lang") == "ja" && card.int("reps") == 7 && card.str("audio_file") == "cache:original.mp3", "Legacy migration preserved audio and FSRS")
     try check(try migrated.sql.count("SELECT count(*) FROM cards") == 1, "No starter rows in existing library")
+}
+
+private func testArchives(_ root: URL) throws {
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    do {
+        let old = try SQL(path: root.appendingPathComponent("kotoba.db").path)
+        try old.script("CREATE TABLE decks(id TEXT PRIMARY KEY,title TEXT NOT NULL,group_name TEXT NOT NULL,sort_order INTEGER DEFAULT 0,lang TEXT DEFAULT 'ja')")
+        try old.execute("INSERT INTO decks VALUES('d','Practice','Shelf',1,'en')")
+    }
+    let key: Row = ["deckId":"d", "drillType":"word"]
+    do {
+        let db = try Database(directory: root)
+        var d = try db.getDecksSummary()[0]
+        try check(!d.flag("archived") && !d.flag("pinned") && d.int("newCount")==0, "Legacy empty deck migration")
+        _ = try db.saveDeck(["id":"d","pinned":true])
+        _ = try db.saveDeck(["id":"d","archived":true])
+        for (i,state) in [0,1,3,2,2].enumerated() {
+            try db.sql.execute("INSERT INTO cards(id,word,deck_id,state,stability,due_at) VALUES(?,?,'d',?,?,?)",
+                ["c"+String(i),"word"+String(i),state,i==4 ? 14.0 : 13.9,i==4 ? db.tomorrow : db.tomorrow-1])
+        }
+        d = try db.getDecksSummary()[0]
+        try check(d.flag("pinned") && d.flag("archived") && d.str("title")=="Practice" && d.str("groupName")=="Shelf" && d.str("lang")=="en", "Patch preserves deck metadata")
+        try check(d.int("total")==5 && d.int("newCount")==1 && d.int("learningCount")==3 && d.int("masteredCount")==1 && d.int("dueCount")==3, "Mastery threshold and end-of-day boundary")
+        let session: Row = ["id":"round","deckId":"d","kind":"mock","durationMs":4400,"score":50,
+                            "items":[["cardId":"c0","word":"one","status":"perfect"],["cardId":"c1","word":"two","status":"miss","typed":"too"]]]
+        _ = try db.saveStudySession(session)
+        _ = try db.saveStudySession(session)
+        var progress = key
+        progress["currentIndex"] = 1
+        progress["completedCardIds"] = ["c0"]
+        progress["missedCardIds"] = ["c0"]
+        progress["mockOffset"] = 10
+        _ = try db.saveDictationProgress(progress)
+    }
+    let reopened = try Database(directory: root)
+    let sessions = try reopened.listStudySessions(["deckId":"d"])["sessions"] as? [Row] ?? []
+    try check(sessions.count==1 && sessions[0].int("correctCount")==1 && sessions[0].str("deckTitle")=="Practice"
+              && (sessions[0]["items"] as? [Row])?.last?.str("typed")=="too", "Archive survives reopen and retry")
+    try check((try reopened.listStudySessions(["deckId":"other"])["sessions"] as? [Row])?.isEmpty == true, "Archive deck scope")
+    let cursor = try reopened.getDictationProgress(key)["progress"] as? Row ?? [:]
+    try check(cursor.int("currentIndex")==1 && cursor.int("mockOffset")==10 && cursor["missedCardIds"] as? [String]==["c0"], "Resume survives reopen")
+    let other = ["deckId":"d","drillType":"mock"]
+    _ = try reopened.saveDictationProgress(other)
+    let latest = try reopened.getDictationProgress(other)["progress"] as? Row ?? [:]
+    try check(latest.int("updatedAt") > cursor.int("updatedAt"), "Drill recency is ordered across rapid saves")
+
+    let rating: Row = ["cardId":"c0","rating":2,"durationMs":350]
+    let final: Row = ["id":"last","kind":"study","deckId":"d","items":[["cardId":"c0","word":"one","status":"miss"]],
+                      "finalRating":rating]
+    _ = try reopened.saveStudySession(final)
+    _ = try reopened.saveStudySession(final)
+    try check(try reopened.sql.count("SELECT count(*) FROM revlog WHERE card_id='c0'") == 1, "Final rating and archive retry together")
+    _ = try reopened.rateCard(["cardId":"c2","rating":1],now:reopened.today-1)
+    _ = try reopened.rateCard(["cardId":"c0","rating":4])
+    _ = try reopened.updateCardMeta(["cardId":"c2","starred":true])
+    let summary = try reopened.getDecksSummary()[0]
+    try check(summary.int("starredCount")==1 && summary.int("mistakesCount")==2, "Starred, last miss and today's recovered miss")
+    try check(summary.int("completedToday")==2, "Dictation and study archive count each completed card once")
+    _ = try reopened.resetDictationProgress(key)
+    try check(try reopened.getDictationProgress(key)["progress"] is NSNull, "Explicit reset")
 }

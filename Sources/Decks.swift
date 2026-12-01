@@ -13,18 +13,22 @@ extension Database {
     }
 
     func saveDeck(_ input: Row) throws -> String {
-        let title = input.str("title").trimmingCharacters(in: .whitespacesAndNewlines)
-        let group = input.str("groupName").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, ["ja", "en"].contains(input.str("lang")) else { throw fail("请填写词书名称和语言。") }
-        let args: [Any] = [title, group.isEmpty ? "我的词书" : group, input.str("lang")]
         let id = input.str("id")
+        let current = try sql.rows("SELECT * FROM decks WHERE id=?", [id]).first
+        if !id.isEmpty && current == nil { throw fail("找不到词书") }
+        let title = (input["title"] as? String ?? current?.str("title") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let group = (input["groupName"] as? String ?? current?.str("group_name") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let lang = input["lang"] as? String ?? current?.str("lang") ?? ""
+        guard !title.isEmpty, ["ja","en"].contains(lang) else { throw fail("请填写词书名称和语言。") }
+        let archived = input["archived"] as? Bool ?? current?.flag("archived") ?? false
+        let pinned = input["pinned"] as? Bool ?? current?.flag("pinned") ?? false
+        let args: [Any] = [title, group.isEmpty ? "我的词书" : group, lang, archived, pinned]
         if !id.isEmpty {
-            guard try sql.count("SELECT count(*) FROM decks WHERE id=?", [id]) == 1 else { throw fail("找不到词书") }
-            try sql.execute("UPDATE decks SET title=?,group_name=?,lang=? WHERE id=?", args + [id])
+            try sql.execute("UPDATE decks SET title=?,group_name=?,lang=?,archived=?,pinned=? WHERE id=?", args + [id])
             return id
         }
         let newID = "deck-" + UUID().uuidString
-        try sql.execute("INSERT INTO decks(title,group_name,lang,id,sort_order) SELECT ?,?,?,?,coalesce(max(sort_order),0)+1 FROM decks", args + [newID])
+        try sql.execute("INSERT INTO decks(title,group_name,lang,archived,pinned,id,sort_order) SELECT ?,?,?,?,?,?,coalesce(max(sort_order),0)+1 FROM decks", args + [newID])
         return newID
     }
 
@@ -35,6 +39,7 @@ extension Database {
             }
             try sql.execute("DELETE FROM chats WHERE id IN (SELECT 'card:'||id FROM cards WHERE deck_id=?)", [id])
             try sql.execute("DELETE FROM cards WHERE deck_id=?", [id])
+            try sql.execute("DELETE FROM dictation_progress WHERE deck_id=?", [id])
             try sql.execute("DELETE FROM decks WHERE id=?", [id])
             try sql.execute("UPDATE settings SET value='all' WHERE key='activeDeckId' AND value=?", [id])
             return ["decks": try getDecksSummary()]

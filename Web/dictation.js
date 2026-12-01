@@ -1,8 +1,9 @@
+import { practiceItem, roundId, summaryMarkup } from './sessions.js';
 import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js';
 // ⌘2 Japanese IME Dictation & Final-Exam Conjugation Drill — Crafted for macOS Japanese IME.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, iosShell, haptic, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, windowsShell, iosShell, haptic, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -18,10 +19,13 @@ function hasKanji(text) {
 }
 
 export class DictationView {
-  constructor({ container, getState, onStatsUpdated, onGoStudy, aiDrawer }) {
+  constructor({ container, getState, onStatsUpdated, onGoStudy, onArchive, aiDrawer }) {
     this.container = container;
     this.getState = getState;
     this.onStatsUpdated = onStatsUpdated;
+    this.onArchive = onArchive;
+    this.writes = Promise.resolve();
+    this.progress = {};
     this.onGoStudy = onGoStudy;
     this.aiDrawer = aiDrawer;
 
@@ -41,10 +45,6 @@ export class DictationView {
     this.mockFocusIdx = 0;
     this.mockResults = null;
     this.mockOffset = 0;
-    this.sessionTotal = 0;
-    this.sessionPerfect = 0;
-    this.sessionKanaOk = 0;
-    this.streak = 0;
     this.shownAt = 0;
     this.isPlaying = false;
     this.imeActive = false;
@@ -75,55 +75,157 @@ export class DictationView {
     return Math.floor(Math.random() * list.length);
   }
 
-  async loadItems() {
-    const st = this.getState();
-    const deckId = st.settings.activeDeckId || 'all';
+  async loadItems({resumeLatest = false, retry = null} = {}) {
+    const settings = this.getState().settings;
+    const deckId = settings.activeDeckId || 'all';
     const requestId = ++this.requestId;
+    this.syncFsrs = windowsShell ? this.syncFsrs : settings.dictationSyncFsrs === 'true';
     try {
-      const res = await rpc('getStudyQueue', { deckId, mode: 'dictation', extraNew: 40 });
+      await this.writes;
+      const drills = ['word','conjugation','mock'];
+      const [res,...saved] = await Promise.all([
+        rpc('getStudyQueue',{deckId,mode:'dictation',extraNew:40}),
+        ...drills.map(drillType => windowsShell ? {} : rpc('getDictationProgress',{deckId,drillType}))
+      ]);
       if (requestId !== this.requestId) return;
+      this.progress = Object.fromEntries(drills.map((type,i) => [type,saved[i].progress]));
+      if (resumeLatest || this.deckId === undefined || this.deckId !== deckId) {
+        this.drillType = saved.map(r=>r.progress).filter(Boolean).sort((a,b)=>b.updatedAt-a.updatedAt)[0]?.drillType || 'word';
+      }
       this.completed = res.completed || [];
-      this.mockOffset = 0;
-      this.allFetched = (res?.cards || []).filter((c) => c.word);
+      this.deckId = deckId;
+      this.allFetched = (res.cards || []).filter(c => c.word);
+      // The scheduler can move a saved question outside the next 300 suggestions.
+      const fetched = new Set(this.allFetched.map(c=>c.id));
+      const missing = [...new Set(saved.flatMap(r=>r.progress?.order || []).filter(id=>!fetched.has(id)))];
+      if (missing.length) {
+        const {cards} = await rpc('searchCards',{deckId,cardIds:missing,limit:missing.length});
+        if (requestId !== this.requestId) return;
+        this.allFetched.push(...cards);
+      }
+      if (retry) {
+        this.drillType = retry.session.kind === 'mock' ? 'mock' : retry.session.items[0]?.drillType || 'word';
+        const prior = this.progress[this.drillType];
+        const ids = retry.cards.map(c=>c.id);
+        const known = new Set(this.allFetched.map(c=>c.id));
+        this.allFetched.push(...retry.cards.filter(c=>!known.has(c.id)));
+        this.progress[this.drillType] = {roundId:roundId(),order:ids,mockIds:ids,currentIndex:0,
+          forms:Object.fromEntries(retry.session.items.map(i=>[i.cardId,i.conjIndex || 0])),
+          restore:prior?.restore || prior || null};
+      }
       this.applyDrillFilter();
+      if (retry) { this.resume = false; await this.persist(); this.render(); }
     } catch (err) {
       this.container.innerHTML = `<div class="empty-stage">加载听写词单失败：${escapeHtml(err.message || err)}</div>`;
     }
   }
 
   applyDrillFilter() {
-    if (this.drillType === 'conjugation') {
-      this.items = this.allFetched.filter((c) => this.getCardConjugations(c).length > 0);
-    } else {
-      this.items = [...this.allFetched];
-    }
-    this.index = 0;
-    this.conjIndex = this.pickNextConjIndex(this.items[0]);
-    this.hintLevel = this.alwaysShowMeaning ? 1 : 0;
-    this.checked = null;
+    const p = this.progress[this.drillType];
+    this.items = this.drillType === 'conjugation' ? this.allFetched.filter(c => this.getCardConjugations(c).length) : [...this.allFetched];
+    const all = new Map(this.items.map(c=>[c.id,c]));
+    if (p?.order) this.items = p.order.map(id=>all.get(id)).filter(Boolean);
+    this.index = Math.max(0,Math.min(this.items.length-1,p?.currentIndex || 0));
+    const cursor = p?.order?.[p.currentIndex];
+    if (cursor && all.has(cursor)) this.index = this.items.findIndex(c => c.id === cursor);
+    this.forms = p?.forms || {};
+    this.restore = p?.restore || null;
+    this.conjIndex = p?.conjIndex ?? this.forms[this.currentCard?.id] ?? this.pickNextConjIndex(this.currentCard);
+    this.hintLevel = p?.hintLevel ?? (this.alwaysShowMeaning ? 1 : 0);
+    this.checked = p?.checked && cursor === this.currentCard?.id ? {...p.checked} : null;
+    if (this.checked) this.checked.diffHtml = this.buildCharDiff(this.checked.typed || '',this.checked.expected || '');
+    this.entries = p?.entries || [];
+    this.roundId = p?.roundId || roundId();
+    this.elapsedMs = p?.durationMs || 0;
+    this.startedAt = performance.now();
+    this.resume = Boolean(p);
+    this.draft = p?.draft || '';
+    this.saved = null;
+    this.mockResults = null;
+    this.mockOffset = p?.mockOffset || 0;
     if (this.drillType === 'mock') {
-      this.startMockQuiz(this.items.slice(this.mockOffset, this.mockOffset + 10));
-      return;
+      this.mockItems = p?.mockIds?.map(id=>all.get(id)).filter(Boolean) || this.items.slice(this.mockOffset,this.mockOffset+10);
+      this.mockAnswers = this.mockItems.map(c=>p?.mockAnswers?.[p.mockIds.indexOf(c.id)] || '');
+      this.mockFocusIdx = Math.max(0,Math.min(this.mockItems.length-1,p?.currentIndex || 0));
     }
     this.render();
-    this.presentCurrent();
+    if (p?.finished) { this.archive(); return; }
+    if (p && this.drillType === 'mock') {
+      this.container.querySelector('.mock-sheet-row.is-active')?.scrollIntoView({block:'nearest'});
+    }
+    if (this.drillType !== 'mock' && !this.checked) this.presentCurrent();
+  }
+
+  duration() { return this.elapsedMs + Math.max(0,Math.round(performance.now()-this.startedAt)); }
+
+  persist(rating) {
+    if (windowsShell || this.saved || !this.deckId || !this.items.length) return Promise.resolve();
+    const {diffHtml, ...checked} = this.checked || {};
+    const p = {deckId:this.deckId,drillType:this.drillType,roundId:this.roundId,order:this.items.map(c=>c.id),
+      currentIndex:this.drillType === 'mock' ? this.mockFocusIdx : this.index, conjIndex:this.conjIndex,
+      completedCardIds:this.entries.map(i=>i.cardId),missedCardIds:this.entries.filter(i=>i.status !== 'perfect').map(i=>i.cardId),
+      entries:[...this.entries],checked:this.checked ? checked : null, hintLevel:this.hintLevel,draft:this.draft,
+      mockOffset:this.mockOffset,
+      mockIds:this.drillType === 'mock' ? this.mockItems.map(c=>c.id) : [],
+      mockAnswers:this.drillType === 'mock' ? [...this.mockAnswers] : [],
+      forms:this.forms,restore:this.restore,durationMs:this.duration(),updatedAt:Date.now(),finished:this.isFinished()};
+    this.progress[this.drillType] = p;
+    const write = this.writes.then(()=>rpc('saveDictationProgress',rating ? {...p,rating} : p));
+    this.writes = write.catch(err=>showToast('听写进度保存失败 · ' + err.message,'error'));
+    return write;
+  }
+
+  flush() { return this.writes; }
+
+  isFinished() {
+    return this.entries.length > 0 && (this.drillType === 'mock' ? this.entries.length === this.mockItems.length
+      : this.index === this.items.length-1 && Boolean(this.checked));
+  }
+
+  async archive() {
+    if (windowsShell || this.saved || this.archiving) return;
+    this.archiving = true;
+    const type = this.drillType, id = this.roundId;
+    const score = Math.round(this.entries.reduce((n,i)=>n+(i.status === 'perfect'?1:i.status === 'kana_only'?0.6:0),0)*100/this.entries.length);
+    try {
+      await this.flush();
+      const {session} = await rpc('saveStudySession',{id,deckId:this.deckId,drillType:type,kind:type==='mock'?'mock':'dictation',
+        score,durationMs:this.duration(),items:this.entries});
+      if (this.roundId !== id) return;
+      this.saved = session;
+      this.progress[type] = this.restore;
+      this.render();
+      if (iosShell && !this.container.classList.contains('hidden-pane')) this.onArchive(session);
+    } catch (err) {
+      showToast('存档失败 · ' + err.message,'error');
+      this.render();
+    } finally { this.archiving = false; }
+  }
+
+  async restart() {
+    await this.flush();
+    if (!windowsShell) await rpc('resetDictationProgress',{deckId:this.deckId,drillType:this.drillType});
+    delete this.progress[this.drillType];
+    this.applyDrillFilter();
   }
 
   startMockQuiz(subset) {
-    const list = (subset && subset.length ? subset : this.items.slice(0, 10)).slice(0, 10);
-    this.mockItems = list;
-    this.mockAnswers = list.map(() => '');
+    this.roundId = roundId();
+    this.saved = null;
+    this.entries = [];
+    this.elapsedMs = 0;
+    this.startedAt = performance.now();
+    this.resume = false;
+    this.mockItems = subset.slice(0,10);
+    this.mockAnswers = this.mockItems.map(()=>'');
     this.mockFocusIdx = 0;
     this.mockResults = null;
+    this.persist();
     this.render();
-    if (list[0]) {
-      playCardAudio(list[0]);
-      setTimeout(() => this.container.querySelector('.mock-input[data-midx="0"]')?.focus(), 40);
-    }
   }
 
-  gradeMockQuiz() {
-    if (!this.mockItems.length) return;
+  async gradeMockQuiz() {
+    if (this.savingGrade || this.mockResults || !this.mockItems.length) return;
     const prevDrill = this.drillType;
     this.drillType = 'word'; // reuse exact word evaluator
     const results = this.mockItems.map((card, i) => {
@@ -140,7 +242,11 @@ export class DictationView {
     });
     this.drillType = prevDrill;
     this.mockResults = results;
+    this.entries = results.map(r=>practiceItem(r.card,r.status,r.typed));
     this.render();
+    this.savingGrade = true;
+    try { await this.persist(); await this.archive(); }
+    finally { this.savingGrade = false; }
   }
 
   async triggerWordAudio() {
@@ -174,7 +280,7 @@ export class DictationView {
     this.shownAt = performance.now();
     this.imeActive = false;
     this.triggerWordAudio();
-    setTimeout(() => this.container.querySelector('#dict-input')?.focus(), 30);
+    if (!iosShell) setTimeout(() => this.container.querySelector('#dict-input')?.focus(), 30);
   }
 
   advanceHint() {
@@ -182,6 +288,7 @@ export class DictationView {
     const maxLevel = this.drillType === 'conjugation' && this.currentCard?.lang !== 'en' ? 2 : 3;
     if (this.hintLevel < maxLevel) {
       this.hintLevel += 1;
+      this.persist();
       const val = this.container.querySelector('#dict-input')?.value || '';
       this.render();
       const input = this.container.querySelector('#dict-input');
@@ -266,24 +373,29 @@ export class DictationView {
     return { status: 'miss', expected: cleanWord || normWord };
   }
 
-  async syncRating(card, rating) {
-    if (!this.syncFsrs) return;
+  async recordGrade(card,rating) {
+    this.entries.push({...practiceItem(card,this.checked.status,this.checked.typed), expected:this.checked.expected,
+      drillType:this.drillType,conjIndex:this.conjIndex});
+    const grade = this.syncFsrs ? {cardId:card.id,rating,mode:'dictation',
+      durationMs:Math.min(60000, Math.max(300,Math.round(performance.now()-this.shownAt)))} : null;
+    this.savingGrade = true;
     try {
-      const durationMs = Math.min(60000, Math.max(300, Math.round(performance.now() - this.shownAt)));
-      const res = await rpc('rateCard', {
-        cardId: card.id,
-        rating,
-        durationMs,
-        mode: 'dictation',
-      });
-      this.completed.unshift({ cardId: card.id, word: card.word, rating });
-      if (res?.todayStats) this.onStatsUpdated?.(res.todayStats, res.decks);
-    } catch (_) {}
+      const res = windowsShell && grade ? await rpc('rateCard',grade) : await this.persist(grade);
+      if (res?.todayStats) {
+        this.completed.unshift({cardId:card.id,word:card.word,rating});
+        this.onStatsUpdated?.(res.todayStats,res.decks);
+      }
+      if (this.isFinished()) await this.archive();
+    } catch (err) {
+      this.entries.pop(); this.checked = null;
+      showToast('保存作答失败 · ' + err.message,'error');
+    } finally { this.savingGrade = false; }
+    this.render();
   }
 
   async submitAnswer() {
     const card = this.currentCard;
-    if (!card) return;
+    if (!card || this.savingGrade) return;
     if (this.checked) {
       this.nextCard();
       return;
@@ -296,17 +408,6 @@ export class DictationView {
     }
 
     const { status, expected } = this.evaluateInput(typed, card);
-    this.sessionTotal += 1;
-    if (status === 'perfect') {
-      this.sessionPerfect += 1;
-      this.streak += 1;
-    } else if (status === 'kana_only') {
-      this.sessionKanaOk += 1;
-      this.streak += 1;
-    } else {
-      this.streak = 0;
-    }
-
     haptic(status === 'miss' ? 'miss' : 'correct');
     this.checked = {
       status,
@@ -317,7 +418,7 @@ export class DictationView {
     };
 
     playCardAudio(card);
-    await this.syncRating(card, status === 'perfect' ? 3 : status === 'kana_only' ? 2 : 1);
+    await this.recordGrade(card, status === 'perfect' ? 3 : status === 'kana_only' ? 2 : 1);
     this.render();
     if (status !== 'perfect') {
       setTimeout(() => this.container.querySelector('#dict-retype-input')?.focus(), 30);
@@ -330,8 +431,6 @@ export class DictationView {
     const expected = this.drillType === 'conjugation' && this.currentTargetConj
       ? this.currentTargetConj.kanji
       : card.word;
-    this.sessionTotal += 1;
-    this.streak = 0;
     haptic('miss');
     this.checked = {
       status: 'miss',
@@ -341,7 +440,7 @@ export class DictationView {
       retypedOk: false,
     };
     playCardAudio(card);
-    await this.syncRating(card, 1);
+    await this.recordGrade(card, 1);
     this.render();
     setTimeout(() => this.container.querySelector('#dict-retype-input')?.focus(), 30);
   }
@@ -368,16 +467,20 @@ export class DictationView {
   }
 
   nextCard() {
+    if (this.savingGrade) return;
     if (this.index + 1 < this.items.length) {
       this.index += 1;
-      this.conjIndex = this.pickNextConjIndex(this.items[this.index]);
+      this.draft = '';
+      this.conjIndex = this.forms[this.currentCard?.id] ?? this.pickNextConjIndex(this.currentCard);
       this.hintLevel = this.alwaysShowMeaning ? 1 : 0;
       this.checked = null;
+      this.persist();
       this.render();
       this.presentCurrent();
     } else {
-      showToast('本组听写测试完成！已重新开始一轮', 'success');
-      this.loadItems();
+      if (this.saved) this.onArchive(this.saved);
+      else if (!windowsShell) this.archive();
+      else this.loadItems();
     }
   }
 
@@ -602,9 +705,11 @@ export class DictationView {
     this.container.innerHTML = `
       <div class="study-shell dictation-shell">
         <div class="mode-seg" data-toolbar="modes" aria-label="听写模式">
-          ${[['word','原形听写'], ['conjugation',this.allFetched[0]?.lang === 'en' ? '词形变化' : '变形听写'], ['mock','10词模拟考']].map(([id, label]) =>
+          ${[['word','原形听写'], ['conjugation',iosShell || this.allFetched[0]?.lang === 'en' ? '词形变化' : '变形听写'], ['mock','10词模拟考']].map(([id, label]) =>
             `<button class="seg-btn ${this.drillType === id ? 'active' : ''}" aria-pressed="${this.drillType === id}" data-drill="${id}">${label}</button>`).join('')}
         </div>
+        ${this.saved ? `<div class="resume-line"><strong>✓ 本轮学习已存档</strong><button id="dict-record">查看存档</button><button id="dict-reset">重新开始</button></div>` :
+          this.resume ? `<div class="resume-line"><span>已续接上次进度 · 第 ${this.drillType==='mock'?this.mockFocusIdx+1:this.index+1} / ${this.drillType==='mock'?this.mockItems.length:this.items.length} 题</span><button id="dict-reset">重新开始</button></div>` : ''}
         ${card ? `<div class="action-group" data-toolbar="actions">
           <button id="dict-toolbar-play" title="重听当前词">${ICON_SPEAKER}</button>
           ${this.checked ? `<button id="dict-toolbar-ai" title="AI 助教">${icon('tutor')}<span>AI 助教</span></button>` : ''}
@@ -629,7 +734,9 @@ export class DictationView {
         </div>` : ''}
 
         <div class="study-stage-center">
-          ${this.drillType === 'mock' ? this.renderMockQuizCard() : !card ? `
+          ${this.drillType === 'mock' ? this.renderMockQuizCard() : this.saved && !iosShell ?
+            `<article class="dictation-stage-card"><h1 class="document-title">本轮学习已存档</h1>${summaryMarkup(this.saved)}
+              <button class="btn" id="dict-summary-actions">复习与返回词书首页</button></article>` : !card ? `
             <div class="study-done-card">
               <h3>${isConjMode ? '当前词书暂未收录可变形词条' : '当前范围内暂无可听写词条'}</h3>
               <p class="muted-hint">${isConjMode ? '请选择包含词形变化的词书。' : '可以先在「刷词」学几个高频词，或切换词书开始听写。'}</p>
@@ -676,7 +783,7 @@ export class DictationView {
                   ${this.renderProgressiveHints(card)}
 
                   <div class="ime-typing-zone">
-                    <input id="dict-input" class="ime-underline-input" type="text"
+                    <input id="dict-input" class="ime-underline-input" type="text" value="${escapeHtml(this.draft)}"
                       placeholder="${isConjMode && targetConj ? `输入「${escapeHtml(card.word)}」的${escapeHtml(targetConj.label)}…` : card.lang === 'en' ? '输入听到的英语单词或短语…' : '用日语输入法输入听到的单词…'}"
                       autocomplete="off" spellcheck="false" lang="${card.lang}" />
                     <div class="ime-status-row">
@@ -758,7 +865,7 @@ export class DictationView {
                         placeholder="再写一遍「${escapeHtml(this.checked.expected)}」"
                         autocomplete="off" spellcheck="false" lang="${card.lang}" />
                     ` : `<span class="muted-hint">输入准确流畅，继续保持节奏</span>`}
-                    <button class="btn btn-primary" id="dict-next-btn">下一词 <kbd>↵</kbd></button>
+                    <button class="btn btn-primary" id="dict-next-btn">${this.index === this.items.length-1 && !windowsShell ? '查看本轮存档' : '下一词'} <kbd>↵</kbd></button>
                   </div>
                 </div>
               `}
@@ -774,11 +881,15 @@ export class DictationView {
 
   bindEvents() {
     this.container.querySelector('#phone-dict-queue')?.addEventListener('click', () => document.getElementById('queue-toggle').click());
+    this.container.querySelector('#dict-summary-actions')?.addEventListener('click',()=>this.onArchive(this.saved));
+    this.container.querySelector('#dict-reset')?.addEventListener('click',()=>this.restart());
+    this.container.querySelector('#dict-record')?.addEventListener('click',()=>this.onArchive(this.saved));
     this.container.querySelectorAll('.seg-btn[data-drill]').forEach((b) => {
       b.addEventListener('click', () => {
-        if (this.drillType === b.dataset.drill) return;
+        if (this.drillType === b.dataset.drill || this.savingGrade || this.archiving) return;
         this.drillType = b.dataset.drill;
         this.applyDrillFilter();
+        if (!this.saved && !this.isFinished()) this.persist();
       });
     });
     this.container.querySelector('#dict-toolbar-play')?.addEventListener('click', () => {
@@ -799,6 +910,11 @@ export class DictationView {
     });
     this.container.querySelector('#dict-sync-fsrs')?.addEventListener('change', (e) => {
       this.syncFsrs = e.target.checked;
+      if (!windowsShell) {
+        const value = String(this.syncFsrs);
+        this.getState().settings.dictationSyncFsrs = value;
+        rpc('saveSettings',{settings:{dictationSyncFsrs:value}}).catch(err=>showToast(String(err),'error'));
+      }
     });
     this.container.querySelector('#dict-go-study')?.addEventListener('click', () => this.onGoStudy?.());
 
@@ -816,12 +932,15 @@ export class DictationView {
         inp.addEventListener('focus', () => {
           this.mockFocusIdx = idx;
           this.container.querySelectorAll('.mock-sheet-row').forEach((r, ri) => r.classList.toggle('is-active', ri === idx));
+          this.persist();
           this.container.dispatchEvent(new Event('queue-focus', { bubbles: true }));
           const curBtn = this.container.querySelector('#mock-replay-cur');
           if (curBtn) curBtn.innerHTML = `重听第 ${idx + 1} 题 <kbd>Tab</kbd>`;
         });
         inp.addEventListener('input', () => {
+          this.mockFocusIdx = idx;
           this.mockAnswers[idx] = inp.value;
+          this.persist();
         });
         inp.addEventListener('keydown', (e) => {
           if (isImeComposing(e)) return;
@@ -863,6 +982,7 @@ export class DictationView {
     this.container.querySelector('#dict-reroll-conj')?.addEventListener('click', () => {
       this.conjIndex += 1;
       this.hintLevel = 0;
+      this.persist();
       this.render();
       setTimeout(() => this.container.querySelector('#dict-input')?.focus(), 20);
     });
@@ -881,6 +1001,7 @@ export class DictationView {
     const input = this.container.querySelector('#dict-input');
     const ind = this.container.querySelector('#dict-ime-indicator');
     if (input) {
+      input.addEventListener('input',()=>{this.draft = input.value; this.persist();});
       input.addEventListener('compositionstart', () => {
         this.imeActive = true;
         if (ind) {

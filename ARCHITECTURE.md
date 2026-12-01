@@ -8,12 +8,14 @@ The application library is in `~/Library/Application Support/Kotoba`. An additiv
 
 | Table | Purpose |
 | --- | --- |
-| decks | User-visible title, group, ordering and language |
+| decks | Title, group, order, language, pin and archive flags |
 | cards | Vocabulary, pronunciation, examples, origins and FSRS state |
 | revlog | Ratings and state snapshots for exact undo |
 | books | Chapters, attached originals and reading position |
 | chats | Per-card or per-book conversation history |
-| settings | Ordinary learning preferences |
+| study_sessions | Completed Apple study, dictation and exam rounds, with a snapshot of each practiced word |
+| dictation_progress | Apple dictation cursor, question order, drafts and grades per deck and drill |
+| settings | Ordinary learning preferences, including optional FSRS sync for dictation |
 | anki_source_notes | Prior source explanations for read-only Anki sync |
 
 English cards use reading for IPA, pitch for an optional level and an empty furigana field. In both languages examples with type `変` carry a named form. Study, dictation, reader and lexicon share the phonetic renderer. Each rating changes the card and appends its undo log in one transaction.
@@ -25,11 +27,15 @@ The bridge accepts calls from the main app frame. `kotoba://app/` serves bundled
 | Operation | RPC entry points |
 | --- | --- |
 | Startup and review | bootstrap, getStudyQueue, rateCard, undoReview |
+| Apple session history | saveStudySession, listStudySessions, deleteStudySession |
+| Apple dictation resume | getDictationProgress, saveDictationProgress, resetDictationProgress |
 | Cards and decks | searchCards, saveCard, batchSaveCards, updateCardMeta, deleteCard, saveDeck, deleteDeck, importDeck, exportDeck |
 | Sources | pickDeckFiles, readDeckFile, extractBatch, cancelExtraction, listAnki, syncAnki |
 | Books | listBooks, getBook, saveBookProgress, importText, importFiles, pasteImage, deleteBook |
 | Tutor and audio | chat, getChat, saveChat, lookup, providerStatus, providerVoices, providerTest, providerSave, providerSkip, providerPreview, providerStop, tts |
 | Preferences and backup | getAnalytics, saveSettings, exportBackup, revealData |
+
+The iPhone and Mac hosts both dispatch learning calls through `LibraryRPC`. Each Apple study round draws up to 20 cards. A reviewed card reaches mastered status at 14 days of FSRS stability. Archiving a deck keeps its cards, while session snapshots retain their original words and titles even after a deck is deleted.
 
 Database work runs on one writer queue. Deck imports and deletion use transactions. The importer extracts and previews editable vocabulary before committing it. PDFKit, Vision and the existing document parser handle local text. Only the multimodal option supplies image data to a provider. Provider settings store endpoint-scoped random references. Secret bytes stay in the login Keychain. Backups exclude provider configuration. Sharing a vocabulary deck omits personal notes, reading origins, chat history and learning progress.
 

@@ -5,12 +5,13 @@ import shutil
 import subprocess
 import time
 import zipfile
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = "org.kotoba.ios"
-CHECKS = ["imports", "interactions", "photos", "files", "reader-files", "share-deck", "share-backup"]
-SCREENS = ["study-jp", "study-en", "dictation", "drawer", "analytics", "light", "import-preview"]
+CHECKS = ["imports", "interactions", "bookshelf-management", "photos", "files", "reader-files", "share-deck", "share-backup", "resume-write", "resume-read"]
+SCREENS = ["r1-home", "r1-bookshelf", "r1-deck-detail", "r1-study-focus", "r1-session-summary", "r1-light"]
 
 
 def simctl(*args):
@@ -36,9 +37,12 @@ def run(args):
     marker = container / "tmp/ios-qa-marker.json"
     prepare_fixtures(container / "tmp/qa-inputs")
     args.output.mkdir(parents=True, exist_ok=True)
+    run_id = str(uuid.uuid4())
     for scene in args.views:
         marker.unlink(missing_ok=True)
         extra = ["--ios-qa-compact"] if args.compact else []
+        if scene.startswith("resume-"):
+            extra += ["--qa-library", run_id]
         simctl("launch", "--terminate-running-process", args.device, BUNDLE, "--ios-qa", scene, *extra)
         deadline = time.monotonic() + 60
         while not marker.exists():
@@ -49,11 +53,11 @@ def run(args):
         if info["scenario"] != scene or not info.get("ok"):
             raise RuntimeError(info)
         if scene in SCREENS:
-            if info["header"]["y"] < info["safeTop"] or info["tabs"]["bottom"] > info["viewport"]["height"] - info["safeBottom"]:
+            if info["header"]["y"] < info["safeTop"] or info["tabs"] and info["tabs"]["bottom"] > info["viewport"]["height"] - info["safeBottom"]:
                 raise RuntimeError(f"Content outside safe area: {info}")
             if args.compact and info["viewport"] != {"width": 393, "height": 852}:
                 raise RuntimeError(f"Incorrect compact viewport: {info}")
-            simctl("io", args.device, "screenshot", args.output / f"ios-{scene}.png")
+            simctl("io", args.device, "screenshot", args.output / f"{scene}.png")
         print(json.dumps(info, ensure_ascii=False), flush=True)
 
 

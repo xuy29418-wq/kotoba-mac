@@ -53,7 +53,16 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
             let files = FileManager.default
             try files.createDirectory(at: staging, withIntermediateDirectories: true)
             let documents = files.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let directory = (testing ? staging : documents).appendingPathComponent("Kotoba")
+            var libraryRoot = testing ? staging : documents
+            #if targetEnvironment(simulator)
+            // The two relaunch checks share only their own temporary fixture database.
+            let args = ProcessInfo.processInfo.arguments
+            if testing, let i = args.firstIndex(of: "--qa-library"), i + 1 < args.count,
+               let run = UUID(uuidString: args[i + 1]) {
+                libraryRoot = files.temporaryDirectory.appendingPathComponent(run.uuidString)
+            }
+            #endif
+            let directory = libraryRoot.appendingPathComponent("Kotoba")
             let store = try Database(directory: directory)
             library = try LibraryRPC(store: store, staging: staging, testing: testing, seedExamples: true)
             let config = WKWebViewConfiguration()

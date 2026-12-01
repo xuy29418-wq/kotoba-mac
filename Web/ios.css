@@ -263,3 +263,33 @@ html.platform-ios {
   html.platform-ios .topbar { padding-top: calc(env(safe-area-inset-top) + 4px); gap: 5px; grid-template: "title modes actions" auto / minmax(0,1fr) auto auto; }
   html.platform-ios .card-front-stage { padding-top: 8px; }
 }
+
+html.platform-ios {
+  & #phone-tabs { grid-template-columns:repeat(4,1fr); }
+  & #app :is(#sidebar-expand,#btn-cmd-palette) { display:none; }
+  & #phone-deck-picker,& #focus-back { display:none; }
+  & [data-page=home] #phone-deck-picker { display:block; max-width:100%; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  & [data-page=home] .window-title,& .focus-mode .window-title { display:none; }
+  & .focus-mode #focus-back { display:inline-flex; padding:6px 10px; }
+  & .focus-mode #phone-tabs { display:none; }
+  & .focus-mode .workspace-body { margin-bottom:calc(env(safe-area-inset-bottom) + 10px); }
+  & .focus-mode #phone-theme { display:none; }
+  & :is([data-page=bookshelf],[data-page=analytics]) .topbar { display:none; }
+  & :is([data-page=bookshelf],[data-page=analytics]) .workspace-body { padding-top:calc(env(safe-area-inset-top) + 7px); }
+  & :is([data-page=home],[data-page=reader]) .topbar { gap:6px; }
+  & .book-page { padding:14px 19px 24px; }
+  & .home-hero { background:linear-gradient(138deg,#364039,#2d312e 46%,#282929); }
+  &[data-theme=paper] .home-hero { background:linear-gradient(135deg,#e8eee6,#f7f7f0 75%); border-color:#d5dcd1; }
+  & .book-pill { background:var(--phone-surface); border-color:var(--phone-rim); min-height:40px; }
+  & .home-tiles > div { background:#ffffff0b; }
+  &[data-theme=paper] .home-tiles > div { background:#7083660e; }
+  & .round-head { padding:8px 20px 12px; }
+  & .focus-mode .topbar { gap:3px; }
+  & .focus-mode #toolbar-modes:not(:empty) { margin-top:2px; }
+  & .book-page .shelf-list { min-height:0; }
+  & .session-sheet { max-width:100%; }
+  & .session-sheet header h2 { font-size:25px; }
+  & .session-sheet .record-actions { align-items:stretch; }
+  & .session-sheet .record-actions button { padding-inline:7px; }
+  & [data-page=lexicon] #toolbar-modes { display:none; }
+}

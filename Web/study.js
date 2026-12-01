@@ -1,8 +1,9 @@
+import { practiceItem, roundId } from './sessions.js';
 import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js';
 // ⌘1 High-Speed FSRS-5 Study Stage — Editorial clarity, guided flow, and inline IME dictation mode.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, rpc, iosShell, haptic, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, rpc, windowsShell, iosShell, haptic, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -20,10 +21,12 @@ const MODES = [
 ];
 
 export class StudyView {
-  constructor({ container, getState, onStatsUpdated, onCardsChanged, onGoDictation, aiDrawer }) {
+  constructor({ container, getState, onStatsUpdated, onCardsChanged, onGoDictation, onArchive, aiDrawer }) {
     this.container = container;
     this.getState = getState;
     this.onStatsUpdated = onStatsUpdated;
+    this.roundItems = [];
+    this.onArchive = onArchive;
     this.onGoDictation = onGoDictation;
     this.aiDrawer = aiDrawer;
 
@@ -50,7 +53,7 @@ export class StudyView {
     return this.queue[0] || null;
   }
 
-  async loadQueue({ resetExtra = false, cram = false, overrideDeckId = null } = {}) {
+  async loadQueue({ resetExtra = false, cram = false, overrideDeckId = null, cards = null } = {}) {
     const requestId = ++this.requestId;
     if (resetExtra) this.extraNew = 0;
     this.cramMode = cram;
@@ -64,7 +67,14 @@ export class StudyView {
       });
       if (requestId !== this.requestId) return;
       this.completed = res.completed || [];
-      this.queue = Array.isArray(res?.cards) ? res.cards : [];
+      this.queue = cards || res.cards || [];
+      if (!windowsShell && !cards) this.queue = this.queue.slice(0,20);
+      this.roundTotal = this.queue.length;
+      this.roundDeck = deckId;
+      this.roundId = roundId();
+      this.roundItems = [];
+      this.durationMs = 0;
+      this.saved = null;
       this.counts = res?.counts || { intraday: 0, due: 0, newAvailable: 0, completedToday: 0 };
       this.revealed = false;
       this.recallResult = null;
@@ -156,21 +166,24 @@ export class StudyView {
 
   async rate(rating) {
     const card = this.currentCard;
-    if (!card || !this.revealed || this.busyRating) return;
+    if (!card || !this.revealed || this.busyRating || this.archiving) return;
     this.busyRating = true;
     const durationMs = Math.min(60000, Math.max(200, Math.round(performance.now() - this.cardShownAt)));
     try {
-      const res = await rpc('rateCard', {
-        cardId: card.id,
-        rating,
-        durationMs,
-        mode: this.cramMode ? 'cram' : 'srs',
-      });
+      const grade = {cardId:card.id, rating, durationMs, mode:this.cramMode ? 'cram' : 'srs'};
+      const item = {...practiceItem(card,rating >= 3 ? 'perfect' : 'miss',this.recallResult?.typed),durationMs};
+      const last = !windowsShell && this.queue.length === 1;
+      const res = last ? await rpc('saveStudySession',{...this.sessionPayload([...this.roundItems,item],this.durationMs+durationMs),finalRating:grade})
+        : await rpc('rateCard',grade);
       haptic();
       this.completed.unshift({ cardId: card.id, word: card.word, rating });
       this.queue.shift();
+      if (!windowsShell) {
+        this.roundItems.push(item);
+        this.durationMs += durationMs;
+      }
       const updated = res?.card;
-      const shouldRequeue = !this.cramMode && Boolean(res?.requeueIntraday);
+      const shouldRequeue = windowsShell && !this.cramMode && Boolean(res?.requeueIntraday);
       if (shouldRequeue && updated) {
         const offset = rating === 1 ? Math.min(this.queue.length, 3) : Math.min(this.queue.length, 7);
         this.queue.splice(offset, 0, updated);
@@ -181,8 +194,13 @@ export class StudyView {
       this.revealed = false;
       this.recallResult = null;
       this.editingNote = false;
+      if (res.session) {
+        this.saved = res.session;
+        this.roundItems = [];
+      }
       this.render();
-      this.onCardPresented();
+      if (res.session) this.onArchive(res.session);
+      else this.onCardPresented();
     } catch (err) {
       showToast(`评分保存失败：${err.message || err}`, 'error');
     } finally {
@@ -190,8 +208,29 @@ export class StudyView {
     }
   }
 
+  sessionPayload(items,durationMs) {
+    const titles = {all:'全部词书',starred:'重点星标','mistakes-today':'今日错词'};
+    return {id:this.roundId, deckId:this.roundDeck, deckTitle:titles[this.roundDeck] || '',
+      deckLang:this.currentCard?.lang || 'ja', kind:'study',items,durationMs};
+  }
+
+  async finish(show = true) {
+    if (!this.roundItems.length) return;
+    if (this.archiving) return this.archiving;
+    const items = this.roundItems.slice();
+    this.archiving = rpc('saveStudySession',this.sessionPayload(items,this.durationMs)).then(({session}) => {
+        this.saved = session;
+        this.roundItems = [];
+        this.queue = [];
+        this.render();
+        if (show) this.onArchive(session);
+      }).catch(err => { showToast('存档失败 · ' + err.message,'error'); throw err; })
+      .finally(() => { this.archiving = null; });
+    return this.archiving;
+  }
+
   async undo() {
-    if (this.busyRating) return;
+    if (this.busyRating || this.archiving) return;
     try {
       const res = await rpc('undoReview', {});
       if (!res?.restoredCard) {
@@ -199,6 +238,14 @@ export class StudyView {
         return;
       }
       const restored = res.restoredCard;
+      if (this.saved) {
+        this.saved = null;
+        this.roundId = roundId();
+        this.roundTotal = 1;
+        this.durationMs = 0;
+        this.roundDeck = restored.deckId;
+      }
+      if (this.roundItems.at(-1)?.cardId === restored.id) this.durationMs -= this.roundItems.pop().durationMs;
       const logIndex = this.completed.findIndex(c => c.cardId === restored.id);
       if (logIndex >= 0) this.completed.splice(logIndex, 1);
       this.queue = this.queue.filter((c) => c.id !== restored.id);
@@ -530,6 +577,8 @@ export class StudyView {
 
   renderEmptyStage() {
     const st = this.getState();
+    if (this.saved) return `<div class="study-done-card"><div class="done-check">✓</div><h2>本轮学习已存档</h2>
+      <p>${this.saved.totalCount} 词 · 记住 ${this.saved.correctCount} 词</p><button class="btn" id="study-record">查看本轮存档</button></div>`;
     const todayDone = st.todayStats?.reviewedCount || 0;
     return `
       <div class="study-done-card">
@@ -563,12 +612,15 @@ export class StudyView {
           <button id="btn-star-card" aria-pressed="${!!card.starred}" title="重点星标 F">${icon('star')}</button>
           <button id="btn-ai-card" title="AI 助教 A">${icon('tutor')}<span>AI 助教</span></button>
         </div>` : ''}
+        ${!windowsShell && (card || this.roundItems.length) ? `<div class="round-head"><span>第 ${Math.min(this.roundItems.length+1,this.roundTotal)} / ${this.roundTotal} 词</span>
+          <progress max="${this.roundTotal}" value="${this.roundItems.length+1}"></progress>
+          <button id="finish-round" ${this.roundItems.length ? '' : 'disabled'}>结束本轮</button></div>` : ''}
         <div class="study-stage-center">
           ${!card ? this.renderEmptyStage() : `
             <article lang="${card.lang}" class="flashcard ${this.revealed ? 'is-revealed' : 'is-front anim-card-enter'}">
               <div class="card-top-quiet">
                 <span class="card-state-dot ${stateClasses[card.state] || 'st-new'}">${stateLabels[card.state] || '新词'}</span>
-                ${iosShell ? `<button id="phone-progress" class="phone-count" aria-label="查看学习队列"></button>` : ''}
+
                 <span class="card-order-meta">${card.freqOrder && card.freqOrder < 900000 ? `词序 ${card.freqOrder}` : escapeHtml(card.deckId)}</span>
               </div>
               ${this.revealed ? this.renderBack(card) : this.renderFront(card)}
@@ -614,7 +666,8 @@ export class StudyView {
   }
 
   bindEvents() {
-    this.container.querySelector('#phone-progress')?.addEventListener('click', () => document.getElementById('queue-toggle').click());
+    this.container.querySelector('#finish-round')?.addEventListener('click', () => { if (!this.busyRating) this.finish(); });
+    this.container.querySelector('#study-record')?.addEventListener('click', () => this.onArchive(this.saved));
     this.container.querySelectorAll('.seg-btn[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => this.setMode(btn.dataset.mode));
     });

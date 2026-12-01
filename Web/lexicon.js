@@ -29,7 +29,7 @@ export class LexiconView {
     if (cardToSelect) {
       this.selectedCard = cardToSelect;
       this.query = cardToSelect.word || '';
-      this.deckFilter = 'all';
+      this.deckFilter = iosShell ? cardToSelect.deckId : 'all';
       this.stateFilter = 'all';
       this.creatingNew = false;
       this.editing = false;
@@ -350,7 +350,8 @@ export class LexiconView {
     if (inspectorEl) {
       inspectorEl.innerHTML = (iosShell ? '<button class="phone-back" id="lex-back">‹ 词条列表</button>' : '') + this.renderInspector();
       inspectorEl.querySelector('#lex-back')?.addEventListener('click', () => {
-        this.container.classList.remove('phone-detail');
+        const app = window.__kotobaApp;
+        app.switchTab('bookshelf',{id:this.selectedCard?.deckId || this.deckFilter,preserve:true});
       });
     }
 

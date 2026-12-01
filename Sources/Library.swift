@@ -139,7 +139,7 @@ extension Database {
         result["heatmap"] = heatmap
         result["forecast"] = forecast
         result["stateBreakdown"] = try sql.rows(
-            "SELECT count(*) FILTER(WHERE state=0) new,count(*) FILTER(WHERE state IN (1,3)) learning,count(*) FILTER(WHERE state=2 AND stability<21) review,count(*) FILTER(WHERE state=2 AND stability>=21) mastered FROM cards c WHERE "
+            "SELECT count(*) FILTER(WHERE state=0) new,count(*) FILTER(WHERE state IN (1,3)) learning,count(*) FILTER(WHERE state=2 AND stability<14) review,count(*) FILTER(WHERE state=2 AND stability>=14) mastered FROM cards c WHERE "
                 + filter, args)[0]
         return result
     }

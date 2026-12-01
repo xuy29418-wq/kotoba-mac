@@ -1,5 +1,6 @@
 // Compact line symbols share the same inline SVG convention as the audio and search controls.
 const paths = {
+  profile: '<circle cx="10" cy="6.4" r="3.2"/><path d="M3 17c.5-6.6 13.5-6.6 14 0Z"/>',
   sidebar: '<rect x="2" y="3.5" width="16" height="13" rx="2.6"/><path d="M7.2 4v12M4.4 7h.6m-.6 3h.6"/>',
   queue: '<rect x="2" y="3.5" width="16" height="13" rx="2.6"/><path d="M9 4v12M4.5 7.5h2m-2 3h2"/>',
   add: '<path d="M10 4v12M4 10h12"/>',

@@ -16,8 +16,10 @@
     const transitions = document.getAnimations().filter(animation =>
       animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime),
     );
-    await Promise.allSettled(transitions.map(animation => animation.finished));
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    // WebKit can suspend the compositor when another simulator window takes focus.
+    // The native capture reactivates the QA window and verifies its full bounds.
+    await Promise.race([Promise.allSettled(transitions.map(animation => animation.finished)), sleep(1200)]);
+    await Promise.race([new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))), sleep(350)]);
     const result = await callNative('qaSnapshot', { name });
     captures[name] = result.capture;
     assert("full_window_" + name, result.capture === "window", result.capture);
@@ -426,6 +428,25 @@
     $('#map-preview').click();
     await eventually('csv_mapped_words_ready',()=>$('#import-preview tbody')?.rows.length===2 && $('#import-preview [data-field=word]').value === 'begin');
     $('#import-center').close();
+
+    await app.switchTab('study');
+    await app.selectDeck(imported.id);
+    app.views.study.reveal();
+    await app.views.study.rate(2);
+    $('#finish-round').click();
+    await eventually('desktop_round_archived',()=>!!$('dialog[open].session-sheet #retry-missed'));
+    $('#record-home').click();
+    await eventually('desktop_recent_archive',()=>!!$('#pane-home .archive-row') && app.activeTab==='home');
+    $('#open-bookshelf').click();
+    await eventually('desktop_bookshelf_mastery',()=>!!$('#pane-bookshelf .mastery-track'));
+    const {sessions} = await callNative('listStudySessions',{deckId:imported.id});
+    assert('desktop_saved_word_snapshot',sessions.length===1 && sessions[0].items[0].status==='miss');
+    await app.selectDeck('qa-en');
+    await app.switchTab('dictation',{resumeLatest:true});
+    $('[data-drill="word"]').click();
+    assert('desktop_restores_graded_word',dict.checked?.typed==='EpHeMeRaL' && !!$('#pane-dictation .resume-line'));
+    const exams = await callNative('listStudySessions',{deckId:'qa-en'});
+    assert('desktop_saved_mock_scorecard',exams.sessions.some(s=>s.kind==='mock' && s.score===100 && s.items.length===10));
 
     await callNative('saveSettings', { settings: { activeDeckId: 'qa-ja' } });
     await callNative('qaReport', { ok: checks.every(check => check.ok), failed:checks.filter(check=>!check.ok).length, checks, captures });

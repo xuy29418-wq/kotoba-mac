@@ -60,6 +60,14 @@ final class LibraryRPC {
         case "deleteCard": return try store.deleteCard(a.str("cardId"))
         case "saveSettings": return try store.saveSettings(a["settings"] as? Row ?? [:])
         case "getAnalytics": return try store.getAnalytics(a.str("deckId"))
+        case "saveStudySession": return try store.saveStudySession(a)
+        case "listStudySessions": return try store.listStudySessions(a)
+        case "deleteStudySession":
+            try store.sql.execute("DELETE FROM study_sessions WHERE id=?", [a.str("id")])
+            return ["ok":true]
+        case "getDictationProgress": return try store.getDictationProgress(a)
+        case "saveDictationProgress": return try store.saveDictationProgress(a)
+        case "resetDictationProgress": return try store.resetDictationProgress(a)
         case "saveDeck": return ["deckId":try store.saveDeck(a)]
         case "deleteDeck": return try store.removeDeck(a.str("id"))
         case "importDeck":
@@ -186,7 +194,7 @@ final class LibraryRPC {
             } else {
                 data = try self.store.sql.transaction {
                     var snapshot: Row = ["version": 2, "settings":try self.store.sql.rows("SELECT * FROM settings").filter { Database.settings[$0.str("key")] != nil }]
-                    for table in ["decks", "cards", "revlog", "books", "chats", "anki_source_notes"] {
+                    for table in ["decks", "cards", "revlog", "books", "chats", "anki_source_notes", "study_sessions", "dictation_progress"] {
                         snapshot[table] = try self.store.sql.rows("SELECT * FROM " + table)
                     }
                     return try jsonData(snapshot)

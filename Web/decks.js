@@ -2,7 +2,7 @@ import { iosShell, rpc, showToast } from './bridge.js';
 import { escapeHtml as esc } from './japanese.js';
 import { language } from './language.js';
 
-function sheet(title) {
+export function sheet(title) {
   const d = document.createElement('dialog');
   d.className = 'deck-sheet';
   d.innerHTML = `<header><h2>${esc(title)}</h2><button type="button" class="glass round" aria-label="关闭">×</button></header><section class="deck-content"></section><output class="deck-status" role="status"></output>`;

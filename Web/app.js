@@ -1,3 +1,5 @@
+import { Bookshelf } from './bookshelf.js';
+import { showSession } from './sessions.js';
 import { openImporter, manageDecks } from './decks.js';
 import { lengthHint } from './language.js';
 // Kotoba · Mac — Apple-Native Unified Window Shell, Segmented Toolbar & Global Router.
@@ -21,6 +23,11 @@ const TABS = [
   { id: 'analytics', label: '统计与设置', key: '5' },
 ];
 
+const PHONE_TABS = [
+  {id:'home',label:'学习',icon:'study'}, {id:'bookshelf',label:'词书',icon:'lexicon'},
+  {id:'reader',label:'阅读',icon:'reader'}, {id:'analytics',label:'我的',icon:'profile'}
+];
+const PANES = [...TABS,{id:'home',label:'学习'},{id:'bookshelf',label:'词书'}];
 const COLLECTIONS = { all:'全部词书', starred:'重点星标', 'mistakes-today':'今日错词' };
 const $ = (id) => document.getElementById(id);
 
@@ -41,7 +48,7 @@ class KotobaApp {
       providers: {},
       directory: '',
     };
-    this.activeTab = 'study';
+    this.activeTab = iosShell ? 'home' : 'study';
     this.sidebarOpen = !iosShell;
     this.queueOpen = !iosShell;
   }
@@ -65,6 +72,7 @@ class KotobaApp {
           ${TABS.map(t => `<button class="nav-tab side-row" data-tab="${t.id}" title="${t.label} ${modifierLabel}${t.key}">
             ${icon(t.id)}<span>${t.label}</span><small>${modifierLabel}${t.key}</small></button>`).join('')}
           <div class="deck-actions"><button id="open-importer" class="btn btn-primary">导入词书</button><button id="manage-decks" class="btn btn-ghost">管理</button></div>
+          ${!iosShell && !windowsShell ? '<button class="side-row" id="open-bookshelf">词书架与学习存档 ›</button>' : ''}
           <div id="dynamic-decks"></div>
         </nav>
         <footer class="sidebar-footer">
@@ -78,14 +86,15 @@ class KotobaApp {
         </footer>
       </aside>
       ${iosShell ? `<button id="phone-scrim" aria-label="关闭面板" hidden></button>
-        <nav id="phone-tabs" aria-label="学习空间">${TABS.map((tab, i) =>
-          `<button class="nav-tab" data-tab="${tab.id}">${icon(tab.id)}<span>${['刷词','听写','阅读','词库','统计'][i]}</span></button>`).join('')}</nav>` : ''}
+        <nav id="phone-tabs" aria-label="学习空间">${PHONE_TABS.map(tab =>
+          `<button class="nav-tab" data-tab="${tab.id}">${icon(tab.icon)}<span>${tab.label}</span></button>`).join('')}</nav>` : ''}
       <div id="workspace">
         <header class="topbar" data-drag-region>
           <div class="topbar-left">
             <button class="glass round" id="sidebar-expand" aria-label="展开侧边栏 ${modifierLabel}\\"
               aria-controls="app-sidebar" hidden>${icon('sidebar')}</button>
             <button class="glass round" id="queue-toggle" aria-label="折叠队列 ${modifierLabel}." aria-controls="app-queue">${icon('queue')}</button>
+            ${iosShell ? '<button class="book-pill" id="phone-deck-picker"></button><button class="book-back" id="focus-back">‹ 返回</button>' : ''}
             <div class="window-title"><strong id="window-title"></strong><span id="window-subtitle"></span></div>
           </div>
           <div class="toolbar-slot" id="toolbar-modes"></div>
@@ -101,7 +110,7 @@ class KotobaApp {
             <div class="queue-scroll" id="queue-list"></div>
           </aside>
           <main id="view-stage" class="view-stage" tabindex="-1">
-            ${TABS.map(t => `<section id="pane-${t.id}" aria-label="${t.label}" class="view-pane hidden-pane"></section>`).join('')}
+            ${PANES.map(t => `<section id="pane-${t.id}" aria-label="${t.label}" class="view-pane hidden-pane"></section>`).join('')}
           </main>
         </div>
       </div>
@@ -128,12 +137,16 @@ class KotobaApp {
       },
     });
 
+    this.shelf = new Bookshelf(this);
     this.views = {
+      home: {container:$('pane-home')},
+      bookshelf: {container:$('pane-bookshelf')},
       study: new StudyView({
         container: document.getElementById('pane-study'),
         getState: () => this.state,
         onStatsUpdated: onStatsAndDecks,
         onCardsChanged: () => this.refreshSummary(),
+        onArchive: session => showSession(this,session,true),
         onGoDictation: () => this.switchTab('dictation'),
         aiDrawer: this.aiDrawer,
       }),
@@ -141,6 +154,7 @@ class KotobaApp {
         container: document.getElementById('pane-dictation'),
         getState: () => this.state,
         onStatsUpdated: onStatsAndDecks,
+        onArchive: session => showSession(this,session,true),
         onGoStudy: () => this.switchTab('study'),
         aiDrawer: this.aiDrawer,
       }),
@@ -172,6 +186,7 @@ class KotobaApp {
       }),
     };
 
+    if ($('open-bookshelf')) $('open-bookshelf').onclick = () => this.switchTab('bookshelf');
     $('open-importer').onclick = () => { this.closePhonePanels(); openImporter(this); };
     $('manage-decks').onclick = () => { this.closePhonePanels(); manageDecks(this); };
     window.addEventListener('kotoba-providers-changed', e => {
@@ -194,12 +209,13 @@ class KotobaApp {
       if (data?.importWarning) {
         showToast(`Anki 自动同步提示：${data.importWarning}`, 'warn', 4000);
       }
+      if (iosShell) await this.ensureBook();
       this.applyTheme();
       this.renderDeckSelector();
       this.renderHeaderMeta();
 
       await this.switchTab(this.activeTab);
-      await window.KotobaSetup.maybeOpen(data.wasEmpty, this.state.providers);
+      if (!iosShell) await window.KotobaSetup.maybeOpen(data.wasEmpty, this.state.providers);
     } catch (err) {
       document.getElementById('pane-study').innerHTML = `<div class="empty-stage">初始化失败：${escapeHtml(err.message || err)}</div>`;
     }
@@ -249,7 +265,7 @@ class KotobaApp {
     totals.all = decks.reduce((sum, d) => sum + d.total, 0);
     this.deckTotals = totals;
     const groups = new Map();
-    for (const d of decks) {
+    for (const d of decks.filter(d => !d.archived)) {
       if (!groups.has(d.groupName)) groups.set(d.groupName, []);
       groups.get(d.groupName).push(d);
     }
@@ -258,7 +274,8 @@ class KotobaApp {
       <summary class="group-label">${escapeHtml(group)}${icon('chevron')}</summary>${items.map(d => `
       <button class="side-row deck-row ${d.id === settings.activeDeckId ? 'selected' : ''}" data-deck="${escapeHtml(d.id)}" aria-pressed="${d.id === settings.activeDeckId}">
         ${d.lang ? `<b class="lang-badge">${d.lang === 'en' ? 'EN' : 'JP'}</b>` : icon('deck')}
-        <span>${escapeHtml(d.title)}</span><small>${totals[d.id] || 0}</small></button>`).join('')}</details>`).join('');
+        <span>${escapeHtml(d.title)}${d.lang && !iosShell && !windowsShell ? `<i class="side-mastery" aria-label="已掌握 ${d.masteredCount}，学习中 ${d.learningCount}">
+        <i style="width:${100*d.masteredCount/Math.max(1,d.total)}%"></i><i style="width:${100*d.learningCount/Math.max(1,d.total)}%"></i></i>` : ''}</span><small>${totals[d.id] || 0}</small></button>`).join('')}</details>`).join('');
   }
 
   get hasQueue() {
@@ -316,16 +333,33 @@ class KotobaApp {
     // A card may be both reviewed today and due again. Its history must not give away the pending answer.
     const history = v.completed;
     $('queue-count').textContent = `${items.length} 词`;
-    if (iosShell) {
-      const counter = this.views.study.container.querySelector('#phone-progress');
-      if (study && counter) {
-        const total = history.length + items.length;
-        counter.textContent = `${Math.min(history.length + 1, total)} / ${total}`;
-      }
-    }
     $('queue-list').innerHTML = rows.join('') +
       (history.length ? '<h3>今日已完成</h3>' + history.map(c => row(pending.has(c.word) ? '本轮待测词' : c.word, ['重来', '困难', '良好', '简单'][c.rating - 1] || '', '✓')).join('') : '') +
       (!rows.length && !history.length ? '<p class="empty-inline">当前词书暂无待学词条</p>' : '');
+  }
+
+  async setBook(id) {
+    if (this.state.settings.activeDeckId === id) return;
+    await rpc('saveSettings',{settings:{activeDeckId:id}});
+    this.state.settings.activeDeckId = id;
+    this.renderDeckSelector();
+  }
+
+  async ensureBook() {
+    const books = this.state.decks.filter(d => !d.archived);
+    if (!books.some(d => d.id === this.state.settings.activeDeckId)) await this.setBook(books[0]?.id || '');
+  }
+
+  async deckHome(id) {
+    if (this.state.decks.some(d => d.id === id && !d.archived)) await this.setBook(id);
+    else await this.ensureBook();
+    await this.switchTab('home');
+  }
+
+  async startRetry(session,cards) {
+    await this.setBook(session.deckId);
+    if (session.kind === 'study') await this.switchTab('study',{cards});
+    else await this.switchTab('dictation',{retry:{session,cards}});
   }
 
   async selectDeck(id) {
@@ -338,7 +372,7 @@ class KotobaApp {
     this.views.lexicon.editing = this.views.lexicon.creatingNew = false;
     this.renderDeckSelector();
     const saving = rpc('saveSettings', { settings: { activeDeckId: id } });
-    await Promise.all([saving, this.switchTab(this.hasQueue || this.activeTab === 'lexicon' ? this.activeTab : 'study')]);
+    await Promise.all([saving, this.switchTab(iosShell ? 'home' : this.hasQueue || this.activeTab === 'lexicon' ? this.activeTab : 'study')]);
   }
 
   async newWord() {
@@ -351,12 +385,17 @@ class KotobaApp {
     const deck = this.state.decks.find(d => d.id === id);
     const view = this.views?.[this.activeTab];
     const title = deck?.title || COLLECTIONS[id] || id;
-    $('window-title').textContent = this.hasQueue ? title : TABS.find(t => t.id === this.activeTab).label;
+    $('window-title').textContent = this.hasQueue ? title : PANES.find(t => t.id === this.activeTab).label;
     let subtitle = '学习记录与偏好';
     if (this.hasQueue) subtitle = `${this.deckTotals?.[id] || 0} 词 · 今日已学 ${this.state.todayStats.reviewedCount || 0}`;
     if (this.activeTab === 'reader') subtitle = view?.activeBook?.title || '我的书架';
     if (this.activeTab === 'lexicon') subtitle = `${view?.total || 0} 个词条`;
     $('window-subtitle').textContent = subtitle;
+    if (iosShell) {
+      $('app').dataset.page = this.activeTab;
+      $('app').classList.toggle('focus-mode',this.hasQueue);
+      $('phone-deck-picker').textContent = deck ? (deck.lang === 'en' ? 'EN' : 'JP') + '  ' + deck.title + '  ⌄' : '选择词书 ⌄';
+    }
     const numEl = document.getElementById('header-today-num');
     const ringEl = document.getElementById('header-ring-fg');
     const rev = Number(this.state.todayStats?.reviewedCount || 0);
@@ -369,6 +408,17 @@ class KotobaApp {
 
   async switchTab(tabId, payload = null) {
     if (!this.views[tabId]) return;
+    if (this.views.study.busyRating || this.views.dictation.savingGrade || this.views.dictation.archiving) return;
+    const navigation = this.navigation = (this.navigation || 0) + 1;
+    if (this.activeTab === 'study' && this.views.study.roundItems?.length) {
+      await this.views.study.finish(false);
+      if (navigation !== this.navigation) return;
+    }
+    if (this.activeTab === 'dictation') {
+      await this.views.dictation.flush();
+      if (navigation !== this.navigation) return;
+      this.views.dictation.requestId++;
+    }
     if (this.activeTab !== tabId) haptic();
     this.closePhonePanels();
     this.activeTab = tabId;
@@ -378,20 +428,28 @@ class KotobaApp {
     $('toolbar-modes').replaceChildren();
     $('toolbar-actions').replaceChildren();
     document.querySelectorAll('.nav-tab[data-tab]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.tab === tabId);
-      if (b.dataset.tab === tabId) b.setAttribute('aria-current', 'page');
+      const selected = b.dataset.tab === (b.closest('#phone-tabs') && tabId === 'lexicon' ? 'bookshelf' : tabId);
+      b.classList.toggle('active', selected);
+      if (selected) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
-    TABS.forEach((t) => {
+    PANES.forEach((t) => {
       document.getElementById(`pane-${t.id}`)?.classList.toggle('hidden-pane', t.id !== tabId);
     });
     this.updateLayout();
     this.renderHeaderMeta();
 
-    if (tabId === 'study') {
-      await this.views.study.loadQueue();
+    if (tabId === 'home') {
+      await this.refreshSummary();
+      await this.ensureBook();
+      this.renderHeaderMeta();
+      await this.shelf.home();
+    } else if (tabId === 'bookshelf') {
+      await this.shelf.open(payload?.id || '',payload?.preserve);
+    } else if (tabId === 'study') {
+      await this.views.study.loadQueue({cards:payload?.cards});
     } else if (tabId === 'dictation') {
-      await this.views.dictation.loadItems();
+      await this.views.dictation.loadItems(payload || {});
     } else if (tabId === 'reader') {
       await this.views.reader.loadBooks();
     } else if (tabId === 'lexicon') {
@@ -402,7 +460,7 @@ class KotobaApp {
   }
 
   buildPaletteActions() {
-    const choices = this.state.decks;
+    const choices = this.state.decks.filter(d => !d.archived);
     const deckSwitches = choices.map(d => ({
       badge: '切换词书', title: d.title, keywords: `deck ${d.id} ${d.title}`,
       run: () => this.selectDeck(d.id),
@@ -455,6 +513,12 @@ class KotobaApp {
       this.renderQueue();
     });
     if (iosShell) {
+      $('phone-deck-picker').onclick = () => this.switchTab('bookshelf');
+      $('focus-back').onclick = () => {
+        if (this.views.study.busyRating || this.views.dictation.savingGrade) return;
+        if (this.activeTab === 'study' && this.views.study.roundItems.length) this.views.study.finish(true);
+        else this.switchTab('home');
+      };
       $('phone-theme').onclick = () => this.toggleTheme();
       $('phone-tabs').onclick = e => {
         const tab = e.target.closest('[data-tab]')?.dataset.tab;

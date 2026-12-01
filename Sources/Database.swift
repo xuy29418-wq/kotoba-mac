@@ -7,7 +7,7 @@ final class Database {
     var cacheDir: URL { directory.appendingPathComponent("audio_cache") }
     static let settings = [
         "activeDeckId": "starter-ja", "dailyNewLimit": "25", "dailyReviewLimit": "200", "theme": "dark",
-        "autoPlayWord": "true", "autoPlaySentence": "false", "reviewMode": "meaning",
+        "autoPlayWord": "true", "autoPlaySentence": "false", "reviewMode": "meaning", "dictationSyncFsrs": "false",
     ]
     let calendar = Calendar.current
     var today: Int64 { Int64(calendar.startOfDay(for: Date()).timeIntervalSince1970) }
@@ -42,6 +42,7 @@ final class Database {
         try sql.script("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
         try sql.script(databaseSchema)
         for (table, column, definition) in [("cards", "user_edited", "INTEGER NOT NULL DEFAULT 0"),
+            ("decks", "archived", "INTEGER NOT NULL DEFAULT 0"), ("decks", "pinned", "INTEGER NOT NULL DEFAULT 0"),
             ("cards", "lang", "TEXT NOT NULL DEFAULT 'ja'"), ("decks", "lang", "TEXT NOT NULL DEFAULT 'ja'")] {
             if try !sql.rows("PRAGMA table_info(\(table))").contains(where: { $0.str("name") == column }) {
                 try sql.script("ALTER TABLE \(table) ADD COLUMN \(column) \(definition)")
@@ -88,7 +89,7 @@ final class Database {
                 let string: String
                 if let s = value as? String {
                     string = s
-                } else if key.hasPrefix("autoPlay"), let b = value as? Bool {
+                } else if (key.hasPrefix("autoPlay") || key == "dictationSyncFsrs"), let b = value as? Bool {
                     string = b ? "true" : "false"
                 } else if let n = value as? NSNumber {
                     string = n.stringValue
@@ -103,16 +104,36 @@ final class Database {
         }
         return ["settings": try settingsValues()]
     }
+    // Both the bookshelf and its word filters use these predicates.
+    static let learning = "(c.state IN (1,3) OR (c.state=2 AND c.stability<14))"
+    static let mistake = """
+        (EXISTS(SELECT 1 FROM revlog r WHERE r.card_id=c.id AND r.rating<=2
+            AND r.reviewed_at>=? AND r.reviewed_at<?)
+        OR (SELECT rating FROM revlog r WHERE r.card_id=c.id ORDER BY r.id DESC LIMIT 1)<=2)
+        """
     func getDecksSummary() throws -> [Row] {
         try sql.rows(
             """
-            SELECT d.id,d.title,d.lang,d.group_name groupName,d.sort_order sortOrder,count(c.id) total,
-            count(*) FILTER(WHERE c.state=0 AND suspended=0) newCount,
-            count(*) FILTER(WHERE c.state IN (1,3) AND suspended=0) learningCount,
-            count(*) FILTER(WHERE c.state=2 AND due_at<? AND suspended=0) dueCount,
-            count(*) FILTER(WHERE c.state=2 AND stability>=21) masteredCount
-            FROM decks d LEFT JOIN cards c ON c.deck_id=d.id GROUP BY d.id ORDER BY d.sort_order
-            """, [tomorrow])
+            SELECT d.id,d.title,d.lang,d.group_name groupName,d.sort_order sortOrder,d.archived,d.pinned,count(c.id) total,
+            count(c.id) FILTER(WHERE coalesce(c.state,0)=0) newCount,
+            count(c.id) FILTER(WHERE \(Self.learning)) learningCount,
+            count(c.id) FILTER(WHERE c.state>0 AND c.due_at<?) dueCount,
+            count(c.id) FILTER(WHERE c.state=2 AND c.stability>=14) masteredCount,
+            count(c.id) FILTER(WHERE c.starred=1) starredCount,
+            count(c.id) FILTER(WHERE \(Self.mistake)) mistakesCount,
+            (SELECT count(*) FROM (
+                SELECT card_id FROM revlog WHERE deck_id=d.id AND reviewed_at>=? AND reviewed_at<?
+                UNION
+                SELECT json_extract(item.value,'$.cardId') FROM study_sessions sess, json_each(sess.items_json) item
+                WHERE sess.deck_id=d.id AND sess.kind!='study' AND sess.created_at>=? AND sess.created_at<?
+            )) completedToday
+            FROM decks d LEFT JOIN cards c ON c.deck_id=d.id GROUP BY d.id ORDER BY d.pinned DESC,d.sort_order,d.id
+            """, [tomorrow, today, tomorrow, today, tomorrow, today, tomorrow]).map { row in
+                var deck = row
+                deck["archived"] = row.flag("archived")
+                deck["pinned"] = row.flag("pinned")
+                return deck
+            }
     }
     func getTodayStats() throws -> Row {
         var r = try sql.rows(
@@ -251,30 +272,32 @@ final class Database {
             keys.map { snapshot[$0] ?? 0 } + [id])
     }
     func rateCard(_ a: Row, now: Int64 = epoch()) throws -> Row {
+        try sql.transaction { try applyRating(a, now: now) }
+    }
+
+    func applyRating(_ a: Row, now: Int64) throws -> Row {
         let rating = a.int("rating")
         let id = a.str("cardId")
         guard (1...4).contains(rating) else { throw fail("评分必须在 1 到 4 之间") }
-        return try sql.transaction {
-            let old = try rawCard(id)
-            var next = FSRS.outcomes(old, now: now)[rating - 1]
-            next["updated_at"] = now
-            let previous = old.filter { FSRS.fields.contains($0.key) || $0.key == "updated_at" }
-            try writeSnapshot(next, id: id)
-            try sql.execute(
-                """
-                INSERT INTO revlog(card_id,deck_id,rating,mode,prev_state_json,new_state,scheduled_days,duration_ms,reviewed_at)
-                VALUES(?,?,?,?,?,?,?,?,?)
-                """,
-                [
-                    id, old.str("deck_id"), rating, a["mode"] ?? "srs", try jsonString(previous), next.int("state"),
-                    next.int("scheduled_days"), max(0, a.int("durationMs")), now,
-                ])
-            return [
-                "card": try cardObject(rawCard(id), now: now), "todayStats": try getTodayStats(),
-                "decks": try getDecksSummary(),
-                "requeueIntraday": next.int("state") != 2,
-            ]
-        }
+        let old = try rawCard(id)
+        var next = FSRS.outcomes(old, now: now)[rating - 1]
+        next["updated_at"] = now
+        let previous = old.filter { FSRS.fields.contains($0.key) || $0.key == "updated_at" }
+        try writeSnapshot(next, id: id)
+        try sql.execute(
+            """
+            INSERT INTO revlog(card_id,deck_id,rating,mode,prev_state_json,new_state,scheduled_days,duration_ms,reviewed_at)
+            VALUES(?,?,?,?,?,?,?,?,?)
+            """,
+            [
+                id, old.str("deck_id"), rating, a["mode"] ?? "srs", try jsonString(previous), next.int("state"),
+                next.int("scheduled_days"), max(0, a.int("durationMs")), now,
+            ])
+        return [
+            "card": try cardObject(rawCard(id), now: now), "todayStats": try getTodayStats(),
+            "decks": try getDecksSummary(),
+            "requeueIntraday": next.int("state") != 2,
+        ]
     }
     func undoReview() throws -> Row {
         try sql.transaction {
@@ -296,14 +319,22 @@ final class Database {
     }
     func searchCards(_ a: Row) throws -> Row {
         var (filter, args) = scope(a.str("deckId"))
+        if let ids = a["cardIds"] as? [String] {
+            filter += " AND c.id IN (SELECT value FROM json_each(?))"
+            args.append(try jsonString(ids))
+        }
         if a.flag("starredOnly") { filter += " AND c.starred=1" }
         let state = (a["stateFilter"] as? NSNumber)?.stringValue ?? a.str("stateFilter")
         let filters = [
-            "0": "state=0", "new": "state=0", "1": "state=1", "learning": "state IN (1,3)", "2": "state=2",
+            "0": "state=0", "new": "state=0", "1": "state=1", "learning": Self.learning, "2": "state=2",
             "review": "state=2", "3": "state=3", "relearning": "state=3", "suspended": "suspended=1",
-            "mastered": "state=2 AND stability>=21",
+            "mastered": "state=2 AND stability>=14",
         ]
         if let f = filters[state] { filter += " AND " + f }
+        if state == "mistakes" {
+            filter += " AND " + Self.mistake
+            args += [today, tomorrow]
+        }
         if state == "due" {
             filter += " AND state>0 AND due_at<? AND suspended=0"
             args.append(tomorrow)
