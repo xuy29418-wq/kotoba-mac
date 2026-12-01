@@ -50,6 +50,7 @@
     for (let i = 0; i < 60 && !window.__kotobaApp; i += 1) await sleep(100);
     const app = window.__kotobaApp;
     assert('app_bootstrapped', Boolean(app), 'KotobaApp attached');
+    assert('fresh_install_uses_dark_theme', document.documentElement.dataset.theme === 'dark');
 
     await eventually('onboarding_shown', () => !!$('#kotoba-setup[open]'));
     assert('byok_key_masked_input_and_presets', $('#kotoba-setup input[name=chatKey]').type === 'password' && $('#kotoba-setup select[name=preset]').options.length === 12);
@@ -500,15 +501,34 @@
     await eventually('native_settings_dismisses_shortcuts', () => !rect($('#shortcuts-modal')).width &&
       app.activeTab === 'settings' && $('#pref-readerFontSize')?.value === '23');
 
-    // Capture Apple Porcelain Light theme snapshot on Study Back!
+    const themeSelect = $('#pref-theme');
+    assert('settings_offers_all_three_themes', [...themeSelect.options].map(option => option.value).join(',') === 'dark,paper,rim');
+    await eventually('rim_badge_art_loaded', () => $('#pref-plan img[src="assets/rim-listen.png"]')?.naturalWidth > 0);
+    const rimBadge = $('.pref-rim-badge');
+    assert('rim_is_opt_in', themeSelect.value === 'dark' && rimBadge.getAttribute('aria-pressed') === 'false');
+    rimBadge.click();
+    await eventually('badge_selects_rim', () => themeSelect.value === 'rim' && rimBadge.getAttribute('aria-pressed') === 'true');
+    editSetting(themeSelect, 'paper');
+    await eventually('settings_can_leave_rim', async () => document.documentElement.dataset.theme === 'paper' &&
+      rimBadge.getAttribute('aria-pressed') === 'false' && (await callNative('bootstrap')).settings.theme === 'paper');
+    editSetting(themeSelect, 'rim');
+    await eventually('rim_preference_persisted', async () => document.documentElement.dataset.theme === 'rim' &&
+      (await callNative('bootstrap')).settings.theme === 'rim');
+    await app.bootstrapData();
+    assert('bootstrap_restores_rim_selection', document.documentElement.dataset.theme === 'rim' && $('#pref-theme').value === 'rim');
     await app.switchTab('study');
     app.views.study.reveal();
+    await snapshot('study-rim.png');
+    $('#btn-theme-toggle').click();
+    await eventually('sidebar_returns_rim_to_dark', async () => document.documentElement.dataset.theme === 'dark' &&
+      (await callNative('bootstrap')).settings.theme === 'dark');
     key('l', { metaKey: true, shiftKey: true });
     await eventually('study_light_appearance', () => document.documentElement.dataset.theme === 'paper');
     await sleep(1200);
     await snapshot('study-light.png');
     await app.toggleTheme();
-    await sleep(80);
+    assert('light_returns_to_dark', document.documentElement.dataset.theme === 'dark' &&
+      (await callNative('bootstrap')).settings.theme === 'dark');
 
     key('k', { metaKey: true });
     assert('palette_opens_with_keyboard', app.palette.isOpen);

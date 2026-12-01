@@ -11,7 +11,7 @@ Japanese and English vocabulary practice for iPhone, macOS and Windows. [English
 
 ## 30 秒上手
 
-1. **macOS** 用户在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上打开 `Kotoba-v1.0.0-macOS.dmg`，将 Kotoba 拖入 Applications。**Windows 10/11 x64** 用户运行 NSIS 安装向导（`.exe`）或 Windows Installer 安装包（`.msi`），任选一个即可。
+1. **macOS** 用户在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上打开 `Kotoba-v1.1.0-macOS.dmg`，将 Kotoba 拖入 Applications。**Windows 10/11 x64** 用户运行 NSIS 安装向导（`.exe`）或 Windows Installer 安装包（`.msi`），任选一个即可。
 2. 启动后选择「稍后配置，先体验示范词」，从侧栏进入日语或英语体验词书。按 **Space** 揭晓，按 **1–4** 评分，按 **Z** 撤销。
 3. 按 **⌘2** 开始听写，或点击「导入词书」创建自己的词书。初始示范包含 16 个日语词、12 个英语词和两篇原创短文。
 
@@ -20,7 +20,7 @@ Windows 版通过 Tauri v2 和 Microsoft Edge WebView2 加载与 Mac 相同的�
 macOS 安装包采用 ad-hoc 签名，尚未经过 Apple 公证。先核对下载的镜像和校验文件，在同一目录执行以下命令。
 
 ```sh
-shasum -a 256 -c Kotoba-v1.0.0-macOS.dmg.sha256
+shasum -a 256 -c Kotoba-v1.1.0-macOS.dmg.sha256
 ```
 
 确认来源和校验值后，如 Gatekeeper 仍阻止运行，可移除已安装应用的隔离标记。

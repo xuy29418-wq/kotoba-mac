@@ -37,6 +37,40 @@ test('native errors reach UI as Error objects', async () => {
   await assert.rejects(win.rpc('tts'), { message: '语音不可用' });
 });
 
+test('RIM control and text palette meets the WCAG AA small-text threshold', async () => {
+  const css = await readFile(new URL('../Web/styles.css', import.meta.url), 'utf8');
+  const block = css.match(/html\[data-theme="rim"\]\s*\{([^}]*)\}/)[1];
+  const palette = new Map([...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, key, value]) => [key, value]));
+  function luminance(token) {
+    const value = palette.get(token);
+    const alias = /^var\(--([\w-]+)\)$/.exec(value);
+    if (alias) return luminance(alias[1]);
+    assert.match(value, /^#[\da-f]{6}$/i, token);
+    const [r, g, b] = value.slice(1).match(/../g).map(pair => {
+      const channel = parseInt(pair, 16) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  function check(foregrounds, backgrounds) {
+    for (const foreground of foregrounds) {
+      for (const background of backgrounds) {
+        const a = luminance(foreground), b = luminance(background);
+        const contrast = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        assert.ok(contrast >= 4.5, `${foreground} on ${background}: ${contrast.toFixed(2)}:1`);
+      }
+    }
+  }
+  check(['fg-primary', 'fg-secondary', 'fg-muted', 'accent'], [
+    'bg-canvas', 'bg-card', 'queue', 'bg-subtle', 'bg-hover', 'glass-hover', 'selection', 'segment',
+    'matte', 'accent-soft', // Includes selected tabs, choice labels and keyboard badges.
+  ]);
+  for (const rating of ['again', 'hard', 'good', 'easy']) {
+    check(['c-' + rating, 'fg-muted'], ['bg-card', 'c-' + rating + '-bg']);
+  }
+  check(['on-primary'], ['primary', 'primary-hover', 'crimson', 'c-easy']); // Includes play and pause.
+});
+
 test('Windows study and dictation views call the persistent round RPCs', async () => {
   const card = {id: 'c', word: 'begin', lang: 'en'};
   const calls = [];

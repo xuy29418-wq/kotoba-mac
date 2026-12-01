@@ -91,6 +91,51 @@
   color-scheme: light;
 }
 
+/* RIM's hood, iris and hair accents. Keep small foregrounds lighter than solid control fills. */
+html[data-theme="rim"] {
+  color-scheme: dark;
+  --bg-canvas: #10121b;
+  --bg-card: #181b28;
+  --canvas-surface: linear-gradient(145deg, #1b2033, var(--bg-canvas) 62%);
+  --bg-sidebar: rgba(25, 28, 43, .95);
+  --bar: rgba(23, 26, 40, .94);
+  --queue: #141722;
+  --bg-subtle: #202434;
+  --bg-hover: #2a3045;
+  --selection: #2e3550;
+  --glass: rgba(36, 41, 62, .91);
+  --glass-hover: #30374d;
+  --glass-rim: rgba(166, 178, 243, .21);
+  --rim-top: inset 0 1px 0 rgba(176, 188, 255, .09);
+  --matte: #131622;
+  --segment: #303955;
+  --sheet: rgba(25, 28, 43, .97);
+  --primary: #6f86ff;
+  --primary-hover: #899cff;
+  --primary-rim: #8d9fff;
+  --on-primary: #0b0e18;
+  --hairline: rgba(159, 173, 235, .15);
+  --border-strong: #687491;
+  --fg-primary: #f0f2fc;
+  --fg-secondary: #cbd1e4;
+  --fg-muted: #afb7ce;
+  --accent: #a7b7ff;
+  --icon-tint: var(--accent);
+  --accent-soft: #252c47;
+  --hl-bg: var(--accent-soft);
+  --hl-fg: #d5dcff;
+  --crimson: #f24b63;
+  --c-again: #ff91a1;
+  --c-hard: #e4c08e;
+  --c-good: var(--accent);
+  --c-easy: #2ee58a;
+  --c-again-bg: #3c212d;
+  --c-hard-bg: #342c26;
+  --c-good-bg: var(--accent-soft);
+  --c-easy-bg: #16332c;
+  background: var(--bg-canvas);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -1945,6 +1990,17 @@ ruby rt {
   background: var(--segment); color: var(--fg-primary); box-shadow: var(--shadow-thumb); }
 .pref-anchors { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .pref-anchors button { flex: none; white-space: nowrap; }
+.pref-rim-badge {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 34px;
+  padding: 2px 11px 2px 5px; border: 1px solid var(--glass-rim); border-radius: 99px;
+  background: var(--matte); color: var(--fg-secondary); font: inherit; font-size: 12px; cursor: pointer;
+}
+.pref-rim-badge img { width: 28px; height: 28px; object-fit: contain; }
+.pref-rim-badge:hover, .pref-rim-badge[aria-pressed=true] { color: var(--fg-primary); background: var(--accent-soft); border-color: var(--accent); }
+@media (max-width: 640px) {
+  .pref-row:has(.pref-rim-badge) { flex-wrap: wrap; }
+  .pref-rim-badge { min-height: 44px; }
+}
 .pref-size { gap: 10px; }
 .pref-size input { width: clamp(92px, 14vw, 180px); }
 .pref-size output { min-width: 40px; text-align: right; color: var(--fg-secondary); font-variant-numeric: tabular-nums; }
@@ -2067,10 +2123,9 @@ ruby rt {
 }
 .lex-row-audio {
   flex: none; width: 30px; height: 30px; border-radius: 99px; border: 0;
-  background: transparent; color: #f26457; display: grid; place-items: center;
+  background: transparent; color: var(--fg-secondary); display: grid; place-items: center;
   cursor: pointer; transition: background .12s ease, transform .12s ease;
 }
-[data-theme=paper] .lex-row-audio { color: #d94b3d; }
 .lex-row-audio:hover { background: var(--accent-soft); transform: scale(1.06); }
 .lex-row-audio svg { width: 15px; height: 15px; }
 
@@ -2100,8 +2155,7 @@ ruby rt {
 }
 .lex-listen-fab:disabled { opacity: .35; cursor: default; }
 .lex-listen-label { display: inline-flex; align-items: center; gap: 4px; }
-.lex-listen-tri { font-size: 13px; line-height: 1; color: #f26457; }
-[data-theme=paper] .lex-listen-tri { color: #d94b3d; }
+.lex-listen-tri { font-size: 13px; line-height: 1; color: var(--fg-secondary); }
 
 .book-word { cursor: default; padding: 8px 1px; }
 .book-word-main {
@@ -2166,7 +2220,7 @@ ruby rt {
 .listen-phonetics { display: inline-flex; align-items: center; gap: 8px; }
 .listen-replay-btn {
   width: 34px; height: 34px; border-radius: 99px; border: .5px solid var(--hairline);
-  background: var(--matte); color: #f26457; display: grid; place-items: center; cursor: pointer;
+  background: var(--matte); color: var(--fg-secondary); display: grid; place-items: center; cursor: pointer;
 }
 .listen-replay-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
 .listen-answer-zone {
@@ -2272,8 +2326,8 @@ ruby rt {
 .listen-icon-ctl:hover { border-color: var(--border-strong); background: var(--segment); }
 .listen-play-main {
   width: 46px; height: 46px; border-radius: 99px; border: 0;
-  background: #f26457; color: #fff; font-size: 17px; cursor: pointer;
-  box-shadow: 0 4px 16px #f2645744; transition: transform .12s ease;
+  background: var(--fg-primary); color: var(--bg-card); font-size: 17px; cursor: pointer;
+  box-shadow: 0 4px 16px #0002; transition: transform .12s ease;
 }
 .listen-play-main:hover { transform: scale(1.05); }
 .listen-play-main.is-playing {
@@ -2326,3 +2380,38 @@ ruby rt {
   .choice-grid { grid-template-columns: minmax(0, 1fr); }
   .choice-kbd { display: none; }
 }
+
+html:not([data-theme="rim"]) :is(.rim-chibi-ico, .rim-chibi-mini, .rim-peek-sticker,
+  .rim-head-avatar, .rim-fab-avatar, .rim-done-sticker) { display: none; }
+
+[data-theme="rim"] .book-page { --book-green: var(--c-easy); --book-amber: var(--primary); }
+[data-theme="rim"] .book-cover { background: linear-gradient(90deg, #242c4a 6%, #414e7d 8%, #303c65 14%, #3a456c); }
+[data-theme="rim"] .book-cover.en { background: linear-gradient(90deg, #352538 6%, #674152 8%, #4c3343 14%, #563b4b); }
+[data-theme="rim"] .prog-seg-master { background: var(--c-easy); }
+
+[data-theme="rim"] :is(.btn-primary, .btn-reveal-wide, .book-primary) { background: var(--primary); color: var(--on-primary); }
+[data-theme="rim"] :is(.btn-primary, .btn-reveal-wide, .book-primary):enabled:hover { background: var(--primary-hover); }
+[data-theme="rim"] ::placeholder { color: var(--fg-muted); opacity: 1; }
+[data-theme="rim"] .apple-search-clear { background: var(--fg-muted); color: var(--on-primary); }
+[data-theme="rim"] .btn-primary kbd { background: var(--matte); color: var(--fg-primary); }
+[data-theme="rim"] button:disabled { opacity: 1; color: var(--fg-muted); background: var(--bg-subtle); }
+[data-theme="rim"] :is(.key-whisper, .lex-pipe) { opacity: 1; }
+[data-theme="rim"] .rate-again .rate-top { color: var(--c-again); }
+[data-theme="rim"] .rate-again.is-primary-choice { background: var(--c-again-bg); }
+[data-theme="rim"] .rate-easy .rate-top { color: var(--c-easy); }
+[data-theme="rim"] .dot-again { background: var(--crimson); }
+[data-theme="rim"] .dot-good { background: var(--primary); }
+[data-theme="rim"] .apple-switch input:checked + .apple-slider::before { background: var(--on-primary); }
+
+[data-theme="rim"] :is(.starred, .star-mark, .lex-row-audio, .lex-listen-tri, .listen-replay-btn,
+    .wave-audio-btn, .mock-play-btn, .ex-play-dot, #front-replay-btn) { color: var(--c-again); }
+[data-theme="rim"] .listen-play-main { background: var(--crimson); color: var(--on-primary); box-shadow: none; }
+[data-theme="rim"] .listen-play-main.is-playing { background: var(--c-easy); box-shadow: 0 0 0 4px var(--c-easy-bg); }
+[data-theme="rim"] .wave-audio-btn.is-playing { border-color: var(--c-easy); box-shadow: 0 0 0 4px var(--c-easy-bg); }
+[data-theme="rim"] .wave-audio-btn.is-playing .wave-bars i { background: var(--c-easy); }
+
+[data-theme="rim"] :is(.nav-tab.active, .seg-btn.active, .pref-anchors button[aria-current],
+    button[aria-pressed=true], .deck-row.selected, .listen-track.active) {
+  box-shadow: inset 0 -2px 0 var(--primary);
+}
+[data-theme="rim"] .action-group button[aria-pressed=true] .symbol { fill: var(--crimson); stroke: var(--crimson); }

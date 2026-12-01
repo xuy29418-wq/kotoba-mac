@@ -474,14 +474,7 @@ async fn dispatch(app: AppHandle, window: WebviewWindow, method: String, a: J) -
             json!({"ok":true})
         }
         "setAppearance" => {
-            let dark = s(&a, "theme") != "paper";
-            window.set_theme(Some(if dark {
-                tauri::Theme::Dark
-            } else {
-                tauri::Theme::Light
-            }))?;
-            #[cfg(windows)]
-            apply_backdrop(&window, dark)?;
+            set_appearance(&window, s(&a, "theme"))?;
             json!({"ok":true})
         }
         "tts" | "voiceStart" | "providerPreview" => state.speak(&method, &a).await?,
@@ -632,13 +625,25 @@ fn audio_response(
         .unwrap()
 }
 
-#[cfg(windows)]
-fn apply_backdrop(window: &WebviewWindow, dark: bool) -> tauri::Result<()> {
-    let (r, g, b) = if dark { (29, 30, 34) } else { (244, 243, 239) };
-    if window_vibrancy::apply_mica(window, Some(dark)).is_err()
-        && window_vibrancy::apply_acrylic(window, Some((r, g, b, 210))).is_err()
+fn set_appearance(window: &WebviewWindow, theme: &str) -> tauri::Result<()> {
+    let dark = theme != "paper";
+    window.set_theme(Some(if dark {
+        tauri::Theme::Dark
+    } else {
+        tauri::Theme::Light
+    }))?;
+    #[cfg(windows)]
     {
-        window.set_background_color(Some(tauri::window::Color(r, g, b, 255)))?;
+        let (r, g, b) = match theme {
+            "paper" => (244, 243, 239),
+            "rim" => (16, 18, 27),
+            _ => (29, 30, 34),
+        };
+        if window_vibrancy::apply_mica(window, Some(dark)).is_err()
+            && window_vibrancy::apply_acrylic(window, Some((r, g, b, 210))).is_err()
+        {
+            window.set_background_color(Some(tauri::window::Color(r, g, b, 255)))?;
+        }
     }
     Ok(())
 }
@@ -653,11 +658,13 @@ fn main() {
                 .context("找不到用户数据目录")?
                 .data_dir()
                 .join("Kotoba");
-            app.manage(App::open(root)?);
-            #[cfg(windows)]
+            let state = App::open(root)?;
             if let Some(window) = app.get_webview_window("main") {
-                apply_backdrop(&window, true)?;
+                let db = lock(&state.db)?;
+                let prefs = store::prefs(&db)?;
+                set_appearance(&window, s(&prefs, "theme"))?;
             }
+            app.manage(state);
             Ok(())
         })
         .register_uri_scheme_protocol("kotoba", |ctx, req| {

@@ -85,7 +85,7 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
             web.navigationDelegate = self
             web.uiDelegate = self
             view.addSubview(web)
-            appearance(try store.settingsValues()["theme"] == "paper")
+            appearance(try store.settingsValues()["theme"] ?? "dark")
             // Set the playback category before either HTML media or native speech starts.
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
             web.load(URLRequest(url: URL(string: "kotoba://app/index.html")!))
@@ -106,11 +106,15 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     #endif
 
-    private func appearance(_ light: Bool) {
-        paper = light
-        overrideUserInterfaceStyle = light ? .light : .dark
-        let color = light ? UIColor(red: 245/255, green: 244/255, blue: 240/255, alpha: 1)
-                          : UIColor(white: 28/255, alpha: 1)
+    private func appearance(_ theme: String) {
+        paper = theme == "paper"
+        overrideUserInterfaceStyle = paper ? .light : .dark
+        let color: UIColor
+        switch theme {
+        case "paper": color = UIColor(red: 245/255, green: 244/255, blue: 240/255, alpha: 1)
+        case "rim": color = UIColor(red: 16/255, green: 18/255, blue: 27/255, alpha: 1)
+        default: color = UIColor(white: 28/255, alpha: 1)
+        }
         view.backgroundColor = color
         web.backgroundColor = color
         web.underPageBackgroundColor = color
@@ -166,7 +170,7 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
             guard presentedViewController == nil, UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: term)
             else { throw fail("系统词典中没有这个词条") }
             present(UIReferenceLibraryViewController(term: term), animated: true)
-        case "setAppearance": appearance(a.str("theme") == "paper")
+        case "setAppearance": appearance(a.str("theme"))
         case "openExternal":
             let raw = a.str("url").trimmingCharacters(in: .whitespacesAndNewlines)
             guard raw.utf8.count <= 2048,

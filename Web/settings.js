@@ -57,9 +57,9 @@ function toggle(key, label, hint) {
   return row(`<label for="pref-${key}">${label}</label>`, `<label class="apple-switch">
     <input id="pref-${key}" data-pref="${key}" type="checkbox" role="switch"><span class="apple-slider"></span></label>`, hint);
 }
-function select(key, label, choices) {
+function select(key, label, choices, hint = '') {
   return row(`<label for="pref-${key}">${label}</label>`, `<select id="pref-${key}" data-pref="${key}">
-    ${choices.map(([value, name]) => `<option value="${value}">${name}</option>`).join('')}</select>`);
+    ${choices.map(([value, name]) => `<option value="${value}">${name}</option>`).join('')}</select>`, hint);
 }
 function limit(key, label, choices) {
   return row(`<label for="pref-${key}">${label}</label>`, `<div class="pref-limit">
@@ -104,7 +104,8 @@ export class SettingsView {
       <div class="pref-scroll"><div class="pref-document">
         <h1 class="document-title">偏好设置</h1>
         ${group('plan', [
-          select('theme', '界面外观', [['dark', '深空灰'], ['paper', '瓷白']]),
+          select('theme', '界面外观', [['dark', '石墨深色'], ['paper', '瓷白浅色'], ['rim', '理芽 · RIM']],
+            '<button type="button" class="pref-rim-badge" aria-pressed="false"><img src="assets/rim-listen.png" alt="" width="24" height="24">理芽 · RIM 彩蛋风格</button>'),
           limit('dailyNewLimit', '每日新词上限', [10, 20, 25, 35, 50, 80, 120]),
           limit('dailyReviewLimit', '每日复习上限', [50, 100, 200, 300, 500]),
           select('reviewMode', '默认刷词模式', MODES.map(m => [m.id, m.label])),
@@ -177,6 +178,7 @@ export class SettingsView {
       };
       if (key === 'readerFontSize') control.oninput = () => this.preview(control.value);
     });
+    this.container.querySelector('.pref-rim-badge').onclick = () => this.app.savePreference('theme', 'rim');
     this.container.querySelectorAll('[data-limit]').forEach(button => {
       button.onclick = () => this.app.savePreference(button.dataset.limit, button.value);
     });
@@ -186,6 +188,7 @@ export class SettingsView {
     const control = this.container.querySelector(`[data-pref="${key}"]`);
     if (!control) return;
     const value = this.app.state.settings[key];
+    if (key === 'theme') this.container.querySelector('.pref-rim-badge').setAttribute('aria-pressed', String(value === 'rim'));
     if (control.type === 'checkbox') control.checked = value === 'true';
     else if (control.value !== value) control.value = value;
     if (control.type === 'number') {

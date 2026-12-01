@@ -216,6 +216,7 @@ class KotobaApp {
       const data = await rpc('bootstrap', {});
       this.state.decks = data?.decks || [];
       this.state.settings = { ...this.state.settings, ...(data?.settings || {}) };
+      if (!['dark', 'paper', 'rim'].includes(this.state.settings.theme)) this.state.settings.theme = 'dark';
       this.state.todayStats = { ...this.state.todayStats, ...(data?.todayStats || {}) };
       this.state.providers = data?.providers || {};
       this.state.directory = data?.directory || '';
@@ -266,13 +267,13 @@ class KotobaApp {
   }
 
   applyTheme() {
-    const theme = this.state.settings.theme === 'paper' ? 'paper' : 'dark';
+    const { theme } = this.state.settings;
     document.documentElement.setAttribute('data-theme', theme);
     rpc('setAppearance', { theme }).catch(() => {});
   }
 
   toggleTheme() {
-    return this.savePreference('theme', this.state.settings.theme === 'paper' ? 'dark' : 'paper');
+    return this.savePreference('theme', this.state.settings.theme === 'dark' ? 'paper' : 'dark');
   }
 
   savePreference(key, input) {
@@ -598,7 +599,7 @@ class KotobaApp {
       { badge: '词库', title: '前往：词库管理', shortcut: modifierLabel + '4', keywords: 'lexicon words search', run: () => this.switchTab('lexicon') },
       { badge: '统计', title: '前往：学习统计', shortcut: modifierLabel + '5', keywords: 'analytics stats heatmap', run: () => this.switchTab('analytics') },
       { badge: '设置', title: '前往：偏好设置', shortcut: modifierLabel + ',', keywords: 'settings preferences', run: () => this.openSettings() },
-      { badge: '外观', title: '切换 深空灰 / 瓷白 外观', shortcut: modifierLabel + '⇧L', keywords: 'theme dark light paper', run: () => this.toggleTheme() },
+      { badge: '外观', title: '切换石墨深色 / 瓷白浅色', shortcut: modifierLabel + '⇧L', keywords: 'theme dark light paper', run: () => this.toggleTheme() },
       ...deckSwitches,
     ];
   }

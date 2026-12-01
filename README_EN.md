@@ -10,7 +10,7 @@
 
 ## First 30 seconds
 
-1. On an Apple Silicon Mac running macOS 13 or later, open `Kotoba-v1.0.0-macOS.dmg` and drag Kotoba onto Applications. On **Windows 10/11 x64**, run either the NSIS setup wizard (`.exe`) or the Windows Installer package (`.msi`).
+1. On an Apple Silicon Mac running macOS 13 or later, open `Kotoba-v1.1.0-macOS.dmg` and drag Kotoba onto Applications. On **Windows 10/11 x64**, run either the NSIS setup wizard (`.exe`) or the Windows Installer package (`.msi`).
 2. Choose **稍后配置，先体验示范词** to skip provider setup. Pick the Japanese or English sample deck. Press **Space** to reveal a card and **1–4** to rate it. **Z** undoes a rating.
 3. Switch to dictation with **⌘2**, or choose **导入词书** to build a deck. A fresh library includes 16 Japanese words, 12 English words and a short original reading in each language.
 
@@ -19,7 +19,7 @@ The Tauri v2 Windows shell displays the shared study interface with Microsoft Ed
 The macOS app is ad-hoc signed and has not been notarized by Apple. Verify the download with the accompanying checksum.
 
 ```sh
-shasum -a 256 -c Kotoba-v1.0.0-macOS.dmg.sha256
+shasum -a 256 -c Kotoba-v1.1.0-macOS.dmg.sha256
 ```
 
 If you have verified the source and checksum and Gatekeeper still prevents launch, remove the quarantine attribute from the installed copy.

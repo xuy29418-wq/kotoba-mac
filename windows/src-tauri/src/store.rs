@@ -85,7 +85,7 @@ const PREFS: &[(&str, &str)] = &[
     ("readerFontSize", "18"),
     ("readerSerif", "true"),
 ];
-fn prefs(db: &Connection) -> Result<J> {
+pub(crate) fn prefs(db: &Connection) -> Result<J> {
     let mut out = json!({});
     for r in rows(db, "SELECT * FROM settings", [])? {
         let k = s(&r, "key");

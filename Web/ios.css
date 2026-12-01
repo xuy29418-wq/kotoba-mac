@@ -33,6 +33,26 @@ html.platform-ios {
     --fg-muted: #68665e;
   }
 
+  &[data-theme="rim"] {
+    --phone-paper: var(--bg-canvas);
+    --phone-panel: var(--sheet);
+    --phone-glass: rgba(31, 35, 53, .95);
+    --phone-ink: #f0f2fc;
+    --phone-surface: var(--bg-subtle);
+    --phone-selected: #303955;
+    --phone-rim: var(--glass-rim);
+    --accent: #a7b7ff;
+    --icon-tint: var(--accent);
+
+    & .home-hero { background: var(--canvas-surface); }
+    & .deck-actions .btn-primary, & .btn-reveal-wide { background: var(--primary); color: var(--on-primary); }
+    & #phone-tabs .active, & #toolbar-modes :is(.seg-btn.active, button[aria-pressed=true]) {
+      box-shadow: inset 0 -2px 0 var(--primary);
+    }
+    & .swipe-good { background: var(--c-easy-bg); color: var(--c-easy); }
+    & .swipe-again { background: var(--c-again-bg); color: var(--c-again); }
+  }
+
   & body { color: var(--phone-ink); background: var(--phone-paper); }
   &, & body { overflow:clip; }
   & * { transition-property: transform, opacity !important; }
@@ -357,3 +377,5 @@ html.platform-ios {
   html.platform-ios .flashcard.is-dragging, html.platform-ios .shelf-card:has(.shelf-main:active),
   html.platform-ios :is(button,summary):active { transform:none !important; }
 }
+
+html.platform-ios[data-theme="rim"] #finish-round:disabled { opacity: 1; }
