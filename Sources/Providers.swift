@@ -34,6 +34,20 @@ final class Providers {
 
     var status: Row { settings.status(qa: http.isolated) }
 
+    static func stripThinkTags(_ raw: String) -> String {
+        let afterClosed = raw.replacingOccurrences(
+            of: #"(?is)^(?:\s*<think>.*?</think>\s*)+"#,
+            with: "",
+            options: .regularExpression
+        )
+        let afterUnclosed = afterClosed.replacingOccurrences(
+            of: #"(?is)^\s*<think>.*$"#,
+            with: "",
+            options: .regularExpression
+        )
+        return afterUnclosed.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func completion(_ config: ProviderConfig, key: String, messages: [Row], tokens: Int,
                             testing: Bool = false, extracting: Bool = false) async throws -> String {
         if !http.isolated, key.isEmpty, !ProviderEndpoint.local(URL(string: config.baseURL)?.host) {
@@ -48,7 +62,14 @@ final class Providers {
         }
         if testing { return "" } // Reasoning models can spend a one-token probe entirely on reasoning.
         if extracting, choice.str("finish_reason") == "length" { throw fail("模型输出达到上限，请将本批内容拆小后重试。") }
-        guard let content = message["content"] as? String, !content.isEmpty else { throw fail("AI 没有返回正文，请重试。") }
+        let rawContent = message["content"] as? String ?? ""
+        let content = Self.stripThinkTags(rawContent)
+        guard !content.isEmpty else {
+            if choice.str("finish_reason") == "length" {
+                throw fail("模型思考耗时过长导致正文未输出完成，请缩短上下文或重试。")
+            }
+            throw fail("AI 没有返回正文，请重试。")
+        }
         return content
     }
 
@@ -84,7 +105,7 @@ final class Providers {
         }
         let context = args.str("context").prefix(16000)
         messages.append(["role": "user", "content": "已读上下文：\n<reading>\n\(context)\n</reading>\n请求：\(question.prefix(task == "extract" ? 10000 : 3000))"])
-        return try await completion(config, key: key, messages: messages, tokens: 1800)
+        return try await completion(config, key: key, messages: messages, tokens: 4096)
     }
 
     private func imageArguments(_ args: Row) throws -> [String] {
@@ -148,7 +169,7 @@ final class Providers {
                     return ["audioUrl": url, "cached": hit]
                 } catch {
                     if !cacheOnly, token != playback.generation { return ["cancelled": true] }
-                    if cacheOnly { throw error }
+                    if cacheOnly || preview { throw error }
                     notice = error.localizedDescription + " 已改用系统语音。"
                 }
             }

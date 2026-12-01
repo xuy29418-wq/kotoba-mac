@@ -2,16 +2,36 @@
 import { iosShell, windowsShell, audioURL, rpc, showToast } from './bridge.js';
 
 export const presets = {
-  deepseek: ['DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-chat'],
+  deepseek: ['DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-flash'],
+  minimax: ['MiniMax 国内版', 'https://api.minimaxi.com/v1', 'MiniMax-M3.1-Flash'],
+  minimaxGlobal: ['MiniMax 国际版', 'https://api.minimax.io/v1', 'MiniMax-M3.1-Flash'],
+  zhipu: ['智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4.7-flash'],
+  qwen: ['通义千问 Qwen', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus'],
+  siliconflow: ['硅基流动 SiliconFlow', 'https://api.siliconflow.cn/v1', 'Qwen/Qwen2.5-7B-Instruct'],
+  kimi: ['Moonshot / Kimi', 'https://api.moonshot.cn/v1', 'kimi-k3.1-pro'],
   openai: ['OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini'],
-  gemini: ['Google Gemini（OpenAI 兼容）', 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash'],
+  gemini: ['Google Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash'],
   router: ['OpenRouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4o-mini'],
   ollama: ['本地 Ollama', 'http://127.0.0.1:11434/v1', 'qwen2.5:7b'],
-  custom: ['自定义 OpenAI 兼容端点', '', ''],
+  custom: ['自定义 OpenAI 兼容', '', ''],
+};
+const chatMeta = {
+  deepseek: { tag: '高性价比 · 推荐新手', keyUrl: 'https://platform.deepseek.com/api_keys' },
+  minimax: { tag: '一 Key 通吃对话 + 语音', keyUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key', sync: 'minimax' },
+  minimaxGlobal: { tag: '国际站 · 一 Key 通吃', keyUrl: 'https://platform.minimax.io/user-center/basic-information/interface-key', sync: 'international' },
+  zhipu: { tag: '国内直连 · 免费额度', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
+  qwen: { tag: '阿里云百炼 · 稳定直连', keyUrl: 'https://bailian.console.aliyun.com/?apiKey=1' },
+  siliconflow: { tag: '聚合多模型 · 新手友好', keyUrl: 'https://cloud.siliconflow.cn/account/ak' },
+  kimi: { tag: '长文本伴读友好', keyUrl: 'https://platform.moonshot.cn/console/api-keys' },
+  openai: { tag: '官方 GPT 系列', keyUrl: 'https://platform.openai.com/api-keys' },
+  gemini: { tag: 'OpenAI 兼容 · 多模态强', keyUrl: 'https://aistudio.google.com/apikey' },
+  router: { tag: '全球多模型聚合', keyUrl: 'https://openrouter.ai/keys' },
+  ollama: { tag: '本机离线 · 免密钥', keyUrl: 'https://ollama.com/download', linkLabel: '下载 Ollama ↗' },
+  custom: { tag: '任意中转站或私有端点' },
 };
 export const speechDefaults = {
-  openai: ['https://api.openai.com/v1', 'tts-1', 'alloy'],
-  minimax: ['https://api.minimaxi.com/v1', 'speech-2.8-hd', 'Japanese_KindLady'],
+  openai: ['https://api.openai.com/v1', 'tts-1', 'alloy', 'alloy'],
+  minimax: ['https://api.minimaxi.com/v1', 'speech-2.8-hd', 'Japanese_KindLady', 'English_Graceful_Lady'],
   voicevox: ['http://127.0.0.1:50021', '', '3'],
 };
 const player = new Audio();
@@ -21,21 +41,28 @@ let sheet;
 let opening;
 const sample = 'こんにちは、今日も一緒に日本語を勉強しましょう';
 
+const englishSample = 'We begin each lesson with a question.';
 let cancelFile;
+let cancelSpeech;
 
 function stop() {
   sequence += 1;
   cancelFile?.();
+  cancelSpeech?.();
+  if (windowsShell) window.speechSynthesis?.cancel();
   player.pause();
   player.removeAttribute('src');
   player.load();
   return rpc('providerStop').catch(() => {});
 }
 
-function playFile(url, waitEnded) {
+function playFile(result, waitEnded, preview = false) {
+  const url = result.audioDataUrl || result.audioUrl;
   if (!url) return Promise.resolve(false);
   return new Promise(resolve => {
+    const timeout = preview ? setTimeout(() => { player.pause(); finish(false); }, 30000) : undefined;
     function finish(ok) {
+      clearTimeout(timeout);
       player.removeEventListener('ended', ended);
       player.removeEventListener('error', failed);
       if (cancelFile === failed) cancelFile = undefined;
@@ -46,61 +73,117 @@ function playFile(url, waitEnded) {
     cancelFile = failed;
     player.addEventListener('error', failed, { once: true });
     if (waitEnded) player.addEventListener('ended', ended, { once: true });
-    player.src = audioURL(url);
+    let src = url.startsWith('data:') ? url : audioURL(url);
+    if (preview && /^https?:\/\/kotoba\.localhost\//.test(src)) {
+      const fresh = new URL(src);
+      fresh.searchParams.set('preview', String(sequence));
+      src = fresh.href;
+    }
+    player.src = src;
     player.play().then(() => { if (!waitEnded) finish(true); }, failed);
   });
 }
 
 const speechText = item => (item.word || item.kanji || item.reading || '').replace(/<[^>]+>/g, '');
 
+// WebView2 can populate voices asynchronously, especially on first launch.
+async function browserSpeech(speech, diagnostic, token) {
+  const synth = window.speechSynthesis;
+  const locales = speech.locale === 'ja-JP' ? ['ja-JP'] :
+    [speech.locale, speech.locale === 'en-GB' ? 'en-US' : 'en-GB'];
+  function matchingVoice() {
+    const voices = synth?.getVoices() || [];
+    for (const locale of locales) {
+      const matches = voices.filter(v => v.lang.replace(/_/g, '-').toLowerCase() === locale.toLowerCase());
+      if (matches.length) return matches.find(v => [v.name, v.voiceURI].includes(speech.voice)) || matches[0];
+    }
+  }
+  let voice = matchingVoice();
+  if (!voice && synth) {
+    await new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        synth.removeEventListener('voiceschanged', changed);
+        cancelSpeech = undefined;
+        resolve();
+      };
+      const changed = () => { if (matchingVoice()) done(); };
+      const timer = setTimeout(done, 1500);
+      cancelSpeech = done;
+      synth.addEventListener('voiceschanged', changed);
+      changed();
+    });
+    if (token !== sequence) return false;
+    voice = matchingVoice();
+  }
+  if (!voice || !window.SpeechSynthesisUtterance) {
+    throw Error(`${diagnostic}。浏览器没有可用的${speech.locale === 'ja-JP' ? '日语' : '英语'}语音，请在 Windows 语言设置中安装对应的语音包，或选择 AI 语音。`);
+  }
+  return new Promise((resolve, reject) => {
+    const utterance = new window.SpeechSynthesisUtterance(speech.text);
+    utterance.voice = voice;
+    utterance.lang = voice.lang;
+    utterance.rate = speech.rate;
+    function finish(error) {
+      clearTimeout(timer);
+      cancelSpeech = undefined;
+      utterance.onstart = utterance.onend = utterance.onerror = null;
+      if (error) {
+        synth.cancel();
+        reject(Error(`${diagnostic}。浏览器朗读失败（${error}）。`));
+      } else resolve(token === sequence);
+    }
+    let timer = setTimeout(() => finish('未开始播放'), 6000);
+    utterance.onstart = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => finish('播放超时'), 15000 + speech.text.length * 1500);
+    };
+    cancelSpeech = () => finish();
+    utterance.onend = () => finish();
+    utterance.onerror = e => finish(e.error || '语音不可用');
+    try { synth.speak(utterance); } catch (error) { finish(error.message); }
+  });
+}
+
 async function playItems(items, preview) {
   if (!items.length) return false;
   const stopped = stop();
   const token = sequence;
-  let spoken = false;
+  let queued = false;
   for (const [i, item] of items.entries()) {
-    const waitEnded = i < items.length - 1;
-    if (!spoken && await playFile(item.audioUrl, waitEnded)) {
-      if (sequence !== token) return false;
-      continue;
-    }
-    await stopped;
-    if (sequence !== token) return false;
-    const method = preview ? 'providerPreview' : 'tts';
-    const args = preview || { text: speechText(item), lang: item.lang || 'auto' };
-    // Native speech acknowledges enqueue, not completion. Keep subsequent items on
-    // the same synthesizer, even when a later example also has a recording.
-    if (spoken) Object.assign(args, { queue: true, systemOnly: true });
-    else if (i > 0) args.queue = true;
+    const waitEnded = Boolean(preview) || i < items.length - 1;
     try {
-      // Windows SAPI has no enqueue/completion RPC. Prefer a playable file,
-      // then speak the remaining same-language text in a single utterance.
-      const windowsSequence = windowsShell && waitEnded;
-      let res;
-      if (windowsSequence) {
-        res = await rpc(method, { ...args, cacheOnly: true }).catch(() => ({}));
-      } else {
-        res = await rpc(method, args);
-      }
-      if (sequence !== token || res.cancelled) return false;
-      if (res.notice) showToast(res.notice, 'info', 3600);
-      spoken = Boolean(res.spoken);
-      if (spoken || await playFile(res.audioUrl, waitEnded)) {
-        if (sequence !== token) return false;
-        continue;
-      }
+      await stopped;
       if (sequence !== token) return false;
-      const fallback = { ...args, systemOnly: true };
-      if (windowsSequence) fallback.text = items.slice(i).map(speechText).join(item.lang === 'en' ? '. ' : '。');
-      const result = await rpc(method, fallback);
-      if (sequence !== token || !result.spoken) return false;
-      if (windowsSequence) return true;
-      spoken = true;
-      showToast('音频无法播放，已切换到系统语音。', 'info');
+      if (!queued && await playFile(item, waitEnded, preview)) continue;
+      if (sequence !== token) return false;
+      const method = preview ? 'providerPreview' : 'tts';
+      const args = preview ? { ...preview } : { text: speechText(item), lang: item.lang || 'auto' };
+      if (queued) Object.assign(args, { queue: true, systemOnly: true });
+      if (windowsShell) args.webSpeechFallback = true;
+      let result = await rpc(method, args);
+      if (sequence !== token || result.cancelled) return false;
+      if (result.notice) showToast(result.notice, 'info', 3600);
+      if (!result.spoken && !result.systemSpeechError) {
+        if (await playFile(result, waitEnded, preview)) continue;
+        if (sequence !== token) return false;
+        if (preview) throw Error('试听音频无法播放，请检查音频格式和声音输出设备。');
+        showToast('音频无法播放，已切换到系统语音。', 'info');
+        result = await rpc(method, { ...args, systemOnly: true });
+        if (sequence !== token || result.cancelled) return false;
+      }
+      if (windowsShell && result.systemSpeechError) {
+        if (!await browserSpeech(result.speech, result.systemSpeechError, token)) return false;
+      } else if (!result.spoken) {
+        throw Error('未能开始朗读，请检查语音设置。');
+      }
+      // Apple speech acknowledges enqueue. Windows waits for playback and can mix
+      // recordings and native speech in the same sequence without overlap.
+      queued = !windowsShell;
     } catch (err) {
       if (sequence !== token) return false;
       if (preview) throw err;
-      showToast(err.message || String(err), 'warn');
+      showToast(err.message || String(err), 'warn', 5500);
       return false;
     }
   }
@@ -115,44 +198,120 @@ export function playSequence(items) {
   return playItems(items.filter(Boolean));
 }
 
-export function providerFields(section, prefix) {
-  if (section === 'chat') return `<p class="setup-section-note">用于词义解析、AI 伴读与照片/文章智能制卡；与下方「语音朗读（TTS）」密钥完全独立。</p>
-        <label>模型提供商<select name="preset"></select></label>
-        <label>模型 Base URL<input name="baseURL" spellcheck="false" required></label>
-        <label>模型名称<input name="model" spellcheck="false" required></label>
-        <label>AI 模型 API Key<input name="chatKey" type="password" autocomplete="new-password" spellcheck="false"></label>
-        <label class="setup-clear" hidden><input name="clearChatKey" type="checkbox">移除已存的 AI 密钥</label>
-        <label>AI 导师人设<textarea name="persona" rows="2" maxlength="10000"></textarea></label>
-        <button type="button" id="${prefix}-test" class="btn btn-secondary">测试连接</button>`;
-  return `<p class="setup-section-note">用于单词和例句朗读；AI 高质量语音支持单独填写 TTS 密钥与音色 ID，不影响 AI 导师配置。</p>
-        <fieldset class="setup-options"><legend>选择朗读引擎</legend>
-          <label><input type="radio" name="engine" value="system"><span>本机免费系统语音<small>离线即用</small></span></label>
-          <label><input type="radio" name="engine" value="ai"><span>AI 高质量语音 (TTS)<small>独立密钥 · 离线缓存</small></span></label>
-        </fieldset>
-        <div id="${prefix}-remote" hidden>
-          <label>TTS 语音服务商<select name="backend"><option value="openai">OpenAI 兼容 TTS</option>
-            <option value="minimax">MiniMax TTS（国内 / 国际）</option><option value="voicevox">本地 VOICEVOX</option></select></label>
-          <label>TTS 语音 Base URL<input name="ttsBaseURL" spellcheck="false" required></label>
-          <div id="${prefix}-minimax-endpoints" class="setup-endpoint-pills" hidden>
-            <span>MiniMax 平台节点：</span>
-            <button type="button" data-tts-url="https://api.minimaxi.com/v1">国内开放平台 (minimaxi.com)</button>
-            <button type="button" data-tts-url="https://api.minimax.io/v1">国际站 (minimax.io)</button>
-          </div>
-          <div class="setup-pair">
-            <label>语音模型<input name="ttsModel" spellcheck="false"></label>
-            <label><span id="${prefix}-voice-label">音色 Voice ID</span><input name="voice" spellcheck="false"></label>
-          </div>
-          <p id="${prefix}-minimax-hint" class="setup-field-hint" hidden>可使用官方音色（如 <code>Japanese_KindLady</code>、<code>Japanese_CalmLady</code>、<code>female-shaonv</code>），也可填自己克隆的自定义 Voice ID。</p>
-          <label>TTS 语音 API Key（独立于 AI 导师密钥）<input name="ttsKey" type="password" autocomplete="new-password" spellcheck="false"></label>
-          <label class="setup-clear" hidden><input name="clearTtsKey" type="checkbox">移除已存的语音密钥</label>
-        </div>
-        <label><span id="${prefix}-system-label">本机日语音色</span><select name="systemVoice"></select></label>
-        <label>英语口音<select name="englishLocale"><option value="en-US">美音 · US</option><option value="en-GB">英音 · UK</option></select></label>
-        <label>英语音色<select name="englishVoice"></select></label>
-        <label class="setup-rate">语速<output for="${prefix}-rate"></output>
-          <input name="rate" id="${prefix}-rate" type="range" min=".6" max="1.3" step=".05"></label>
-        <div class="setup-sample"><p lang="ja">${sample}</p>
-          <button type="button" id="${prefix}-preview" class="btn btn-secondary">试听日语</button><button type="button" id="${prefix}-preview-en" class="btn btn-secondary">试听英语</button></div>`;
+const domesticMiniMaxURLs = ['https://api.minimaxi.com/v1', 'https://api.minimax.cn/v1'];
+const internationalURL = 'https://api.minimax.io/v1';
+export function isOfficialMiniMaxURL(url, international = false) {
+  const normalized = (url || '').trim().replace(/\/+$/, '');
+  return international ? normalized === internationalURL : domesticMiniMaxURLs.includes(normalized);
+}
+const miniDescription = `${speechDefaults.minimax[1]} · 日语 ${speechDefaults.minimax[2]} / 英语 ${speechDefaults.minimax[3]}`;
+export const providerSources = {
+  chat: Object.fromEntries(Object.entries(presets).map(([id, [name, , model]]) => {
+    const meta = chatMeta[id] || {};
+    return [id, {
+      name,
+      detail: [meta.tag, model].filter(Boolean).join(' · ') || 'OpenAI 兼容协议',
+      keyUrl: meta.keyUrl || '',
+      linkLabel: meta.linkLabel || '获取 API Key ↗',
+      sync: meta.sync || '',
+    }];
+  })),
+  tts: {
+    system: { name: '本机系统语音', detail: '免费离线 · 免密钥', keyUrl: '' },
+    minimax: {
+      name: 'MiniMax 国内版',
+      detail: '高拟真 · ' + miniDescription,
+      keyUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
+      linkLabel: '获取 API Key ↗',
+      sync: 'minimax',
+    },
+    international: {
+      name: 'MiniMax 国际版',
+      detail: '国际站 · ' + miniDescription,
+      keyUrl: 'https://platform.minimax.io/user-center/basic-information/interface-key',
+      linkLabel: '获取 API Key ↗',
+      sync: 'minimaxGlobal',
+    },
+    openai: {
+      name: 'OpenAI TTS',
+      detail: 'tts-1 · 日英默认 alloy',
+      keyUrl: 'https://platform.openai.com/api-keys',
+      linkLabel: '获取 API Key ↗',
+    },
+    voicevox: {
+      name: '本地 VOICEVOX',
+      detail: '本机日语 · 说话人 3 · 免密钥',
+      keyUrl: 'https://voicevox.hiroshiba.jp/',
+      linkLabel: '下载 VOICEVOX ↗',
+    },
+  },
+};
+
+export function configuredSource(section, config) {
+  if (section === 'chat') {
+    if (isOfficialMiniMaxURL(config.baseURL, false)) return 'minimax';
+    return Object.keys(presets).find(id => presets[id][1] === config.baseURL) || 'custom';
+  }
+  if (config.engine === 'system') return 'system';
+  if (config.backend === 'minimax' && isOfficialMiniMaxURL(config.ttsBaseURL, true)) return 'international';
+  return config.backend;
+}
+
+export function providerFields(section, prefix, panel = false) {
+  const chat = section === 'chat';
+  const key = chat ? 'chatKey' : 'ttsKey';
+  const keyField = `<label>${panel ? 'API Key' : chat ? 'AI 模型 API Key' : 'TTS 语音 API Key'}<input name="${key}" type="password" autocomplete="new-password" spellcheck="false"></label>`;
+  const clear = `<label class="setup-clear" hidden><input name="${chat ? 'clearChatKey' : 'clearTtsKey'}" type="checkbox">移除已存的${chat ? ' AI ' : '语音'}密钥</label>`;
+  const selector = chat ? '<label>模型提供商<select name="preset"></select></label>' : `
+    <fieldset class="setup-options"><legend>选择朗读引擎</legend>
+      <label><input type="radio" name="engine" value="system"><span>本机免费系统语音<small>离线即用</small></span></label>
+      <label><input type="radio" name="engine" value="ai"><span>AI 高质量语音 (TTS)<small>独立密钥 · 离线缓存</small></span></label>
+    </fieldset>`;
+  const backend = `<label ${panel ? 'hidden' : ''}>TTS 语音服务商<select name="backend"><option value="openai">OpenAI 兼容 TTS</option>
+    <option value="minimax">MiniMax TTS（国内 / 国际）</option><option value="voicevox">本地 VOICEVOX</option></select></label>`;
+  const advanced = chat ? `
+    <label>模型 Base URL<input name="baseURL" spellcheck="false" required></label>
+    <label>模型名称<input name="model" spellcheck="false" required></label>
+    <label>AI 导师人设<textarea name="persona" rows="2" maxlength="10000"></textarea></label>` : `
+    <div id="${prefix}-remote" hidden>
+      ${backend}
+      ${panel ? '' : keyField + clear}
+      <label>TTS 语音 Base URL<input name="ttsBaseURL" spellcheck="false" required></label>
+      <div id="${prefix}-minimax-endpoints" class="setup-endpoint-pills" hidden>
+        <span>MiniMax 平台节点</span>
+        <button type="button" data-tts-url="${speechDefaults.minimax[0]}">国内开放平台 (minimaxi.com)</button>
+        <button type="button" data-tts-url="${internationalURL}">国际站 (minimax.io)</button>
+      </div>
+      <label>语音模型<input name="ttsModel" spellcheck="false"></label>
+      <label><span id="${prefix}-voice-label">日语音色 ID</span><input name="voice" spellcheck="false"></label>
+      <label>英语音色 ID<input name="englishAiVoice" spellcheck="false"></label>
+      <p id="${prefix}-minimax-hint" class="setup-field-hint" hidden>可分别填写日语和英语克隆音色 ID。留空使用对应语言的官方音色。</p>
+    </div>
+    <label><span id="${prefix}-system-label">本机日语音色</span><select name="systemVoice"></select></label>
+    <label>英语口音<select name="englishLocale"><option value="en-US">美音 · US</option><option value="en-GB">英音 · UK</option></select></label>
+    <label>本机英语音色<select name="englishVoice"></select></label>
+    <label class="setup-rate">语速<output for="${prefix}-rate"></output>
+      <input name="rate" id="${prefix}-rate" type="range" min=".6" max="1.3" step=".05"></label>`;
+  const actions = chat ? `<button type="button" id="${prefix}-test" class="btn btn-secondary">测试连接</button>` :
+    `<button type="button" id="${prefix}-preview" class="btn btn-secondary">试听日语</button>
+     <button type="button" id="${prefix}-preview-en" class="btn btn-secondary">试听英语</button>`;
+  if (!panel) return `${selector}${chat ? keyField + clear : ''}${advanced}<div class="setup-sample">${chat ? '' : `<p lang="ja">${sample}</p>`}${actions}</div>`;
+  const syncLabel = chat
+    ? `同时开启 MiniMax 日英语音（日语 ${speechDefaults.minimax[2]} / 英语 ${speechDefaults.minimax[3]}）`
+    : `同时开启 MiniMax 对话模型（${presets.minimax[2]}）`;
+  return `<div hidden>${selector}</div>
+    <header class="provider-heading">
+      <h3 data-source-name></h3>
+      <button type="button" class="btn btn-ghost btn-xs provider-key-link" data-key-link hidden>获取 API Key ↗</button>
+      <span class="pref-status" data-status="${section}"></span>
+    </header>
+    <p class="provider-purpose">${chat ? '用于 AI 导师讲解、伴读和智能制卡。粘贴 API Key 即可保存使用。' : '用于单词、例句和听写的日英朗读。粘贴 API Key 即自动配好日英语音。'}</p>
+    ${keyField}<p data-keyless hidden>免密钥，即开即用</p>
+    <label class="provider-sync" data-sync-pair hidden><input type="checkbox" name="syncPair"><span>${syncLabel}</span></label>
+    <p class="provider-summary" data-summary></p>
+    <div class="provider-actions">${actions}<button type="submit" class="btn btn-primary" disabled>保存并设为默认</button></div>
+    <output role="status" aria-live="polite"></output>
+    <details class="provider-advanced"><summary>高级选项（地址、模型与音色微调）</summary><div>${advanced}${clear}</div></details>`;
 }
 
 const template = `
@@ -191,7 +350,7 @@ export function bindProviderFields(form, section, prefix, status, voices, action
   const secret = chat ? f.chatKey : f.ttsKey;
   const clear = chat ? f.clearChatKey : f.clearTtsKey;
   const keys = chat ? ['baseURL', 'model', 'persona'] :
-    ['engine', 'backend', 'ttsBaseURL', 'ttsModel', 'voice', 'systemVoice', 'englishLocale', 'rate'];
+    ['engine', 'backend', 'ttsBaseURL', 'ttsModel', 'voice', 'englishAiVoice', 'systemVoice', 'englishLocale', 'rate'];
 
   function mask() {
     const config = status.config;
@@ -200,7 +359,7 @@ export function bindProviderFields(form, section, prefix, status, voices, action
     let local = false;
     try { local = ['127.0.0.1', 'localhost'].includes(new URL(endpoint.value).hostname); } catch {}
     secret.placeholder = saved && !clear.checked ? saved + ' · 已保存' : local ? '本地服务可留空' : '输入你的 API Key';
-    clear.parentElement.hidden = !saved || (!chat && f.backend.value === 'voicevox');
+    clear.parentElement.hidden = !saved || (!chat && (f.engine.value === 'system' || f.backend.value === 'voicevox'));
   }
   function discardKey() {
     secret.value = '';
@@ -222,17 +381,19 @@ export function bindProviderFields(form, section, prefix, status, voices, action
     el('remote').hidden = !ai;
     endpoint.required = ai;
     f.ttsModel.required = ai && !vox;
-    f.voice.required = ai;
+    f.voice.placeholder = speechDefaults[f.backend.value][2];
+    f.englishAiVoice.placeholder = speechDefaults[f.backend.value][3] || '本机英语音色';
+    f.englishAiVoice.parentElement.hidden = vox;
     f.voice.pattern = vox ? '[0-9]+' : '.*';
     f.voice.inputMode = vox ? 'numeric' : 'text';
     f.ttsModel.parentElement.hidden = vox;
-    secret.parentElement.hidden = vox;
+    secret.parentElement.hidden = !ai || vox;
     el('minimax-endpoints').hidden = !minimax;
     el('minimax-hint').hidden = !minimax;
     for (const btn of el('minimax-endpoints').querySelectorAll('[data-tts-url]')) {
       btn.setAttribute('aria-pressed', String(endpoint.value.trim().replace(/\/+$/, '') === btn.dataset.ttsUrl));
     }
-    el('voice-label').textContent = vox ? '说话人编号' : '音色 Voice ID';
+    el('voice-label').textContent = vox ? '日语说话人编号' : '日语音色 ID';
     el('system-label').textContent = ai ? '回退时使用的日语音色' : '本机日语音色';
     f.rate.previousElementSibling.textContent = Number(f.rate.value).toFixed(2).replace(/0$/, '') + '×';
     mask();
@@ -242,7 +403,7 @@ export function bindProviderFields(form, section, prefix, status, voices, action
     const config = next.config;
     if (!chat) options(f.systemVoice, 'ja-JP', config.systemVoice, '日语音色');
     for (const key of keys) f[key].value = config[key] ?? '';
-    if (chat) f.preset.value = Object.keys(presets).find(k => presets[k][1] === config.baseURL) || 'custom';
+    if (chat) f.preset.value = configuredSource(section, config);
     else {
       options(f.englishVoice, f.englishLocale.value, config.englishVoice, '英语音色');
       updateSpeech();
@@ -255,7 +416,7 @@ export function bindProviderFields(form, section, prefix, status, voices, action
     const values = { engine: f.engine.value, rate: Number(f.rate.value), systemVoice: f.systemVoice.value,
       englishLocale: f.englishLocale.value, englishVoice: f.englishVoice.value };
     if (values.engine === 'ai') {
-      for (const key of ['backend', 'ttsBaseURL', 'ttsModel', 'voice']) values[key] = f[key].value.trim();
+      for (const key of ['backend', 'ttsBaseURL', 'ttsModel', 'voice', 'englishAiVoice']) values[key] = f[key].value.trim();
       if (values.backend !== 'voicevox') Object.assign(values, { ttsKey: secret.value.trim(), clearTtsKey: clear.checked });
     }
     return values;
@@ -265,6 +426,10 @@ export function bindProviderFields(form, section, prefix, status, voices, action
     return f.engine.value !== 'ai' || (endpoint.reportValidity() && f.ttsModel.reportValidity() && f.voice.reportValidity());
   }
 
+  form.addEventListener('invalid', event => {
+    const details = event.target.closest('details');
+    if (details) details.open = true;
+  }, true);
   clear.onchange = () => { secret.value = ''; mask(); };
   secret.oninput = () => { clear.checked = false; mask(); };
   endpoint.oninput = () => { if (chat) f.preset.value = 'custom'; else updateSpeech(); discardKey(); feedback(); };
@@ -297,7 +462,7 @@ export function bindProviderFields(form, section, prefix, status, voices, action
     f.englishLocale.onchange = () => options(f.englishVoice, f.englishLocale.value,
       f.englishLocale.value === status.config.englishLocale ? status.config.englishVoice : '', '英语音色');
     f.backend.onchange = () => {
-      [endpoint.value, f.ttsModel.value, f.voice.value] = speechDefaults[f.backend.value];
+      [endpoint.value, f.ttsModel.value, f.voice.value, f.englishAiVoice.value = ''] = speechDefaults[f.backend.value];
       discardKey();
       updateSpeech();
       feedback();
@@ -307,7 +472,7 @@ export function bindProviderFields(form, section, prefix, status, voices, action
     for (const [id, lang] of [['preview', 'ja'], ['preview-en', 'en']]) el(id).onclick = () => {
       if (!valid()) return;
       action('正在准备试听…', async () => {
-        const ok = await play({ word: sample }, { preview: { ...fields(), lang } });
+        const ok = await play({ word: lang === 'en' ? englishSample : sample }, { preview: { ...fields(), lang } });
         feedback(ok ? '试听已就绪' : '试听已停止');
       });
     };
@@ -318,7 +483,38 @@ export function bindProviderFields(form, section, prefix, status, voices, action
     if (changed && !editing) reset(next);
     else { status = next; mask(); }
   }
-  return { fields, reset, sync, valid };
+  function choose(id) {
+    if (id === configuredSource(section, status.config)) {
+      reset(status);
+    } else if (chat) {
+      f.preset.value = id;
+      f.preset.onchange();
+    } else {
+      f.engine.value = id === 'system' ? 'system' : 'ai';
+      if (id !== 'system') {
+        f.backend.value = id === 'international' ? 'minimax' : id;
+        f.backend.onchange();
+        if (id === 'international') endpoint.value = internationalURL;
+      }
+      discardKey();
+      updateSpeech();
+    }
+  }
+  function setVoices(list) {
+    voices = list;
+    options(f.systemVoice, 'ja-JP', f.systemVoice.value, '日语音色');
+    options(f.englishVoice, f.englishLocale.value, f.englishVoice.value, '英语音色');
+  }
+  return { fields, reset, sync, valid, choose, setVoices };
+}
+
+export async function loadProviderVoices(root, fields) {
+  try {
+    const data = await rpc('providerVoices');
+    if (root.isConnected) fields.setVoices(data.voices || []);
+  } catch (err) {
+    if (root.isConnected) showToast('无法读取本机音色：' + err.message, 'warn');
+  }
 }
 
 export function formAction(root, feedback) {
@@ -337,7 +533,7 @@ export function formAction(root, feedback) {
   };
 }
 
-function createSheet(status, voices) {
+function createSheet(status) {
   const dialog = document.createElement('dialog');
   dialog.id = 'kotoba-setup';
   dialog.setAttribute('aria-labelledby', 'setup-title');
@@ -346,8 +542,8 @@ function createSheet(status, voices) {
   const form = $('form');
   const feedback = (text = '') => { $('#setup-feedback').textContent = text; };
   const action = formAction(dialog, feedback);
-  const chat = bindProviderFields(form, 'chat', 'setup', status, voices, action, feedback);
-  const speech = bindProviderFields(form, 'tts', 'setup', status, voices, action, feedback);
+  const chat = bindProviderFields(form, 'chat', 'setup', status, [], action, feedback);
+  const speech = bindProviderFields(form, 'tts', 'setup', status, [], action, feedback);
   let step;
   function changeStep(n) {
     step = n;
@@ -394,6 +590,7 @@ function createSheet(status, voices) {
   changeStep(1);
   document.body.append(dialog);
   dialog.showModal();
+  void loadProviderVoices(dialog, speech);
   if (!iosShell) form.elements.preset.focus();
   return dialog;
 }
@@ -402,10 +599,10 @@ async function open({ onboarding = false } = {}) {
   if (!onboarding) return window.dispatchEvent(new CustomEvent('kotoba-open-settings'));
   if (sheet?.open) return sheet;
   if (opening) return opening;
-  opening = Promise.all([rpc('providerStatus'), rpc('providerVoices')])
-    .then(([status, data]) => {
+  opening = rpc('providerStatus')
+    .then(status => {
       if (status.setupComplete || status.chatReady) return;
-      sheet = createSheet(status, data.voices || []);
+      sheet = createSheet(status);
       return sheet;
     })
     .catch(err => { showToast(err.message || String(err), 'warn'); })

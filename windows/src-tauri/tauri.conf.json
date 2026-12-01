@@ -10,7 +10,7 @@
       "label": "main", "title": "Kotoba · 言葉", "width": 1200, "height": 800,
       "minWidth": 800, "minHeight": 560, "dragDropEnabled": false, "backgroundColor": "#00000000"
     }],
-    "security": { "assetProtocol": { "enable": true, "scope": [] }, "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' http://kotoba.localhost; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'" }
+    "security": { "assetProtocol": { "enable": true, "scope": [] }, "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' http://kotoba.localhost https://kotoba.localhost blob: data:; connect-src 'self' ipc: http://ipc.localhost http://kotoba.localhost https://kotoba.localhost; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'" }
   },
   "bundle": {
     "active": true, "targets": ["nsis", "msi"],

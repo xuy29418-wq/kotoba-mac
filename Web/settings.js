@@ -3,34 +3,35 @@ import { icon, publishToolbar } from './chrome.js';
 import { openAnki, openImporter, sheet } from './decks.js';
 import { escapeHtml } from './japanese.js';
 import { MODES } from './study.js';
-import { announceProviderStatus, bindProviderFields, formAction, providerFields } from './setup.js';
+import { announceProviderStatus, bindProviderFields, loadProviderVoices, formAction, isOfficialMiniMaxURL, presets, providerFields, providerSources, configuredSource, speechDefaults } from './setup.js';
 
 const groups = [
   ['plan', '外观与学习', '外观与学习计划', 'theme'],
   ['reading', '听写与阅读', '听写与沉浸阅读', 'reader'],
-  ['chat', '模型提供商', 'AI 导师 · 模型提供商', 'tutor'],
-  ['tts', 'TTS 语音', '日英语音朗读 · TTS 服务', 'dictation'],
+  ['providers', '模型与语音', '模型与语音提供商', 'tutor'],
   ['storage', '数据与备份', '数据、Anki 与存储', 'inbox'],
   ['guide', '使用说明', '使用说明', 'help'],
 ];
 
 function usageGuide() {
   const topics = [
-    ['接入 AI 模型提供商（解析与制卡）', 'chat', '前往模型提供商设置', [
-      '在「AI 导师 · 模型提供商」选择 DeepSeek / OpenAI / Gemini / Ollama 等预设，填写对应的 Base URL、模型名称与 AI 模型 API Key（注意：这里是文本解析用密钥，不要填成 MiniMax 语音密钥）。',
-      '点击「测试连接」。若认证失败，检查密钥与服务地址是否属于同一家平台。测试成功后点击「保存 AI 设置」。',
+    ['完全不懂 API？新手 3 分钟上手指南', 'chat', '去填 API Key', [
+      '什么是 API Key？把它当成「一张充了零钱的公交卡」——Kotoba 本身完全免费、不收抽成，去 AI 官网领一串 sk- 开头的密钥填进来就能按量使用（充 10 元就能学很久）。',
+      '新手最省心方案：在上方选「DeepSeek」（对话最便宜）或「MiniMax 国内版」（勾选「同时开启日英语音」即可一 Key 通吃 AI 导师 + 真人感朗读），点右侧「获取 API Key ↗」去官网注册、充少量余额并复制密钥。',
+      '粘贴即用，不用懂模型或网址：回到 Kotoba 把密钥粘进「API Key」框，点「测试连接」成功后点「保存并设为默认」即可。模型名、接口地址和默认日英语音都已自动配好，无需展开「高级选项」。',
+      '零费用也能完整学习：不填密钥照样免费使用词书背诵、双语听写、本机系统语音和书架阅读；若电脑装了 Ollama 或 VOICEVOX，也能离线免密钥接入。',
     ]],
-    ['把照片、文章整理成词书', 'import', '打开导入词书', [
+    ['配置日英语音朗读（含 MiniMax 避坑说明）', 'tts', '前往语音朗读设置', [
+      '在「文字转语音」标签页选择服务商：想免费离线直接选「本机系统语音」；想听更自然的日英真人感朗读，推荐选「MiniMax 国内版」粘贴 Key 直接保存（自动配好日语 Japanese_KindLady 与英语 English_Graceful_Lady）。',
+      'MiniMax 常见报错避坑（错误 1004 / 认证失败）：在 platform.minimaxi.com（国内开放平台，域名多一个 i）注册充值的密钥必须选「MiniMax 国内版」；国际站 platform.minimax.io 的密钥选「MiniMax 国际版」，两端不可混用。',
+      '想换成自己克隆的音色，展开「高级选项」填入日语或英语音色 ID 即可。点「试听日语 / 试听英语」确认效果后再点「保存并设为默认」。',
+    ]],
+    ['把照片、文章和 Anki 整理成词书', 'import', '打开导入词书', [
       '打开「AI 智能整理」，选择日语或英语，粘贴文章或添加照片，再点击「开始整理」。',
-      '照片默认在本机提取文字。勾选「多模态视觉直读原图」会把图片发给所选模型。',
-      '在预览中校对释义、勾选词条，选择目标词书后确认导入。CSV、TSV 和 Anki 牌组可从「结构化文件 · 免 AI」导入。',
+      '照片默认在本机离线提取文字。勾选「多模态视觉直读原图」会把图片发给所选模型识别。',
+      '在预览中校对释义、勾选词条，选择目标词书后确认导入。CSV、TSV 和 Anki 牌组可从「结构化文件 · 免 AI」免 AI 直接导入。',
     ]],
-    ['配置 TTS 语音朗读（含 MiniMax 国内 / 国际）', 'tts', '前往 TTS 语音设置', [
-      '在「日英语音朗读 · TTS 服务」选择「AI 高质量语音 (TTS)」，它拥有完全独立的 TTS 密钥与音色配置，不影响上方 AI 导师。',
-      '使用 MiniMax 时：国内开放平台账号（platform.minimaxi.com 充值积分）请选「国内开放平台」地址 https://api.minimaxi.com/v1；国际账号选 https://api.minimax.io/v1。音色 Voice ID 可直接用官方音色（如 Japanese_KindLady）或填自己克隆的音色 ID。',
-      '使用本地 VOICEVOX 时先启动本机服务。点击「试听日语」或「试听英语」确认音色后，点击「保存语音设置」。',
-    ]],
-    ['用朗读练习听写', 'dictation', '进入双语听写', [
+    ['用朗读练习双语听写', 'dictation', '进入双语听写', [
       '选定词书，在「双语听写」选择「原形听写」。' + (iosShell ? '轻点「重听原声」播放单词。' : `按 ${dictationKeys.word} 重听单词，有例句时按 ${dictationKeys.sentence} 听语境。`),
       '输入听到的词。使用日语输入法时先确认候选词，再核对答案。' + (iosShell ? '卡住时轻点「提示」。' : `需要提示时按 ${dictationKeys.hint}。`),
     ]],
@@ -44,9 +45,8 @@ function usageGuide() {
 
 function group(id, body) {
   const [, , title, glyph] = groups.find(g => g[0] === id);
-  const badge = ['chat', 'tts'].includes(id) ? `<span class="pref-status" data-status="${id}" role="status"></span>` : '';
   return `<section class="pref-section" id="pref-${id}" aria-labelledby="heading-${id}">
-    <header><i aria-hidden="true">${icon(glyph)}</i><h2 id="heading-${id}">${title}</h2>${badge}</header>
+    <header><i aria-hidden="true">${icon(glyph)}</i><h2 id="heading-${id}">${title}</h2></header>
     <div class="pref-card">${body}</div></section>`;
 }
 
@@ -67,12 +67,25 @@ function limit(key, label, choices) {
       `<button type="button" data-limit="${key}" value="${n}">${n}</button>`).join('')}</div>
     <input type="number" inputmode="numeric" required min="0" max="100000" step="1" id="pref-${key}" data-pref="${key}"></div>`);
 }
-function providerForm(section) {
-  const title = section === 'chat' ? '保存 AI 设置' : '保存语音设置';
-  return `<form id="pref-form-${section}" class="pref-form" autocomplete="off" novalidate>
-    <fieldset class="pref-fields" disabled>${providerFields(section, 'pref-' + section)}</fieldset>
-    <footer><output role="status" aria-live="polite"></output><button type="submit" class="btn btn-primary" disabled>${title}</button></footer>
-    </form>`;
+function providerPanel(section) {
+  const glyph = icon(section === 'chat' ? 'tutor' : 'dictation');
+  return `<div class="provider-layout" id="pref-${section}" ${section === 'tts' ? 'hidden' : ''}>
+    <div class="provider-sources" role="group" aria-label="提供商源"><h3>提供商源</h3>
+      ${Object.entries(providerSources[section]).map(([id, source]) => `
+        <button type="button" data-source="${id}" aria-pressed="false" disabled>
+          <i aria-hidden="true">${glyph}</i><span><strong>${source.name}</strong><small>${source.detail}</small></span>
+          <b data-default hidden>默认</b>
+        </button>`).join('')}
+    </div>
+    <form id="pref-form-${section}" class="pref-form" autocomplete="off" novalidate>
+      <fieldset class="pref-fields" disabled>${providerFields(section, 'pref-' + section, true)}</fieldset>
+    </form></div>`;
+}
+function providerCenter() {
+  return `<div class="provider-tabs" role="group" aria-label="提供商能力">
+    <button type="button" data-capability="chat" aria-controls="pref-chat" aria-pressed="true">对话模型（AI 导师 / 制卡）</button>
+    <button type="button" data-capability="tts" aria-controls="pref-tts" aria-pressed="false">文字转语音（TTS 日英朗读）</button>
+  </div>${providerPanel('chat')}${providerPanel('tts')}`;
 }
 
 export class SettingsView {
@@ -106,8 +119,7 @@ export class SettingsView {
           select('readerSerif', '阅读正文字体', [['true', '明朝体'], ['false', '黑体']]),
           '<div class="pref-preview" aria-label="正文字体预览"><p lang="ja">窓を開けると、朝の光が差し込んだ。</p><p lang="en">Morning light came through the open window.</p></div>',
         ].join(''))}
-        ${group('chat', providerForm('chat'))}
-        ${group('tts', providerForm('tts'))}
+        ${group('providers', providerCenter())}
         ${group('storage', [
           row('数据目录', `<div class="pref-path"><code>${escapeHtml(state.directory || '暂无路径')}</code>
             ${iosShell ? '' : '<button class="btn btn-secondary" id="btn-reveal-dir">打开数据文件夹</button>'}</div>`),
@@ -121,6 +133,9 @@ export class SettingsView {
 
     this.bindPreferences();
     this.bindNavigation();
+    this.container.querySelectorAll('[data-capability]').forEach(button => {
+      button.onclick = () => this.selectCapability(button.dataset.capability);
+    });
     this.bindStorage();
     this.providers = {};
     this.syncProviderStatus(state.providers);
@@ -128,15 +143,12 @@ export class SettingsView {
 
     const chatForm = this.container.querySelector('#pref-form-chat');
     try {
-      const [initialStatus, data] = await Promise.all([
-        state.providers.config ? state.providers : rpc('providerStatus'),
-        rpc('providerVoices').catch(err => { showToast('无法读取本机音色：' + err.message, 'warn'); return {}; }),
-      ]);
+      const initialStatus = state.providers.config ? state.providers : await rpc('providerStatus');
       if (!chatForm.isConnected) return;
       if (!state.providers.config) state.providers = initialStatus;
       const status = state.providers;
-      for (const section of ['chat', 'tts']) this.bindProvider(section, status, data.voices || []);
-      this.syncProviderStatus(status);
+      for (const section of ['chat', 'tts']) this.bindProvider(section, status);
+      void loadProviderVoices(chatForm, this.providers.tts);
     } catch (err) {
       if (!chatForm.isConnected) return;
       this.container.querySelectorAll('.pref-form output[role=status]').forEach(el => { el.textContent = err.message || String(err); });
@@ -206,9 +218,9 @@ export class SettingsView {
       const action = button.dataset.guideAction;
       if (action === 'import') return openImporter(this.app);
       if (action === 'dictation') return this.app.switchTab('dictation');
-      const section = this.container.querySelector('#pref-' + action);
-      section.scrollIntoView({block:'start'});
-      section.querySelector('select, input')?.focus({preventScroll:true});
+      this.selectCapability(action);
+      this.container.querySelector('#pref-providers').scrollIntoView({block:'start'});
+      this.container.querySelector(`#pref-${action} [data-source][aria-pressed=true]`)?.focus({preventScroll:true});
     };
     scroller.onscroll = () => {
       const top = scroller.getBoundingClientRect().top + 26;
@@ -219,34 +231,168 @@ export class SettingsView {
     mark(groups[0][0]);
   }
 
-  bindProvider(section, status, voices) {
+  selectCapability(section) {
+    for (const tab of this.container.querySelectorAll('[data-capability]')) {
+      const selected = tab.dataset.capability === section;
+      tab.setAttribute('aria-pressed', String(selected));
+      this.container.querySelector('#' + tab.getAttribute('aria-controls')).hidden = !selected;
+    }
+  }
+
+  bindProvider(section, status) {
     const form = this.container.querySelector('#pref-form-' + section);
     const output = form.querySelector('output[role=status]');
     const feedback = (text = '') => { output.textContent = text; };
     form.querySelector('fieldset').disabled = false;
     form.querySelector('[type=submit]').disabled = false;
+    const panel = form.closest('.provider-layout');
+    const sources = [...panel.querySelectorAll('[data-source]')];
+    const advanced = form.querySelector('details');
+    const keyLink = form.querySelector('[data-key-link]');
+    const syncWrap = form.querySelector('[data-sync-pair]');
+    const syncBox = form.elements.syncPair;
     const action = formAction(form, feedback);
-    const fields = bindProviderFields(form, section, 'pref-' + section, status, voices, action, feedback);
-    this.providers[section] = fields;
-    const edited = () => {
+    const fields = bindProviderFields(form, section, 'pref-' + section, status, [], action, feedback);
+    const sourceId = () => section === 'chat' ? form.elements.preset.value : configuredSource(section, fields.fields());
+    const officialMiniMax = id => {
+      if (!providerSources[section][id]?.sync) return false;
+      const endpointValue = (section === 'chat' ? form.elements.baseURL.value : form.elements.ttsBaseURL.value);
+      return isOfficialMiniMaxURL(endpointValue, id === 'minimaxGlobal' || id === 'international');
+    };
+    const shouldAutoSync = (id, next) => officialMiniMax(id) &&
+      (section === 'chat' ? next.config.engine === 'system' && !next.ttsKeyMask : !next.chatReady);
+    function display(next, edited) {
+      const id = sourceId();
+      const meta = providerSources[section][id] || providerSources[section].custom || {};
+      const active = configuredSource(section, next.config);
+      for (const button of sources) {
+        button.setAttribute('aria-pressed', String(button.dataset.source === id));
+        button.querySelector('[data-default]').hidden = button.dataset.source !== active;
+      }
+      const ready = section === 'chat' ? next.chatReady : next.ttsReady;
+      const badge = form.querySelector('[data-status]');
+      badge.dataset.ready = String(!edited && id === active && ready);
+      badge.textContent = edited ? '有未保存更改' : ready && id === active ? '当前默认' : '未配置';
+      const customRelay = section === 'tts' && id === 'minimax' && !officialMiniMax(id);
+      form.querySelector('[data-source-name]').textContent = customRelay ? 'MiniMax 兼容自定义节点' : (meta.name || id);
+      keyLink.hidden = !meta.keyUrl || customRelay;
+      keyLink.dataset.url = meta.keyUrl || '';
+      keyLink.textContent = meta.linkLabel || '获取 API Key ↗';
+      syncWrap.hidden = !officialMiniMax(id);
+      const keyless = ['system', 'ollama', 'voicevox'].includes(id);
+      form.querySelector('[data-keyless]').hidden = !keyless;
+      form.elements[section + 'Key'].parentElement.hidden = keyless;
+      const values = fields.fields();
+      let summary;
+      if (section === 'chat') summary = values.model ? '模型 ' + values.model : '请在高级选项中填写地址与模型';
+      else if (id === 'system') summary = '本机日语 · 本机英语 ' + values.englishLocale;
+      else {
+        const defaults = speechDefaults[values.backend];
+        const english = id === 'voicevox' ? '本机系统语音' : values.englishAiVoice || defaults[3];
+        summary = [values.ttsModel, '日语 ' + (values.voice || defaults[2]), '英语 ' + english].filter(Boolean).join(' · ');
+      }
+      form.querySelector('[data-summary]').textContent = '预设 · ' + summary;
+    }
+    function edited() {
       form.dataset.edited = 'true';
       feedback();
-      this.syncProviderStatus(this.app.state.providers);
+      display(status, true);
+    }
+    keyLink.onclick = async () => {
+      const url = keyLink.dataset.url;
+      if (!url) return;
+      try {
+        const res = await rpc('openExternal', { url });
+        if (res?.opened === false) showToast('未能打开浏览器，请手动访问：' + url, 'info', 5000);
+      } catch (err) { showToast(err.message || String(err), 'warn'); }
     };
+    this.providers[section] = {
+      setVoices: fields.setVoices,
+      reset(next) {
+        status = next;
+        fields.reset(next);
+        delete form.dataset.edited;
+        syncBox.checked = shouldAutoSync(sourceId(), next);
+        display(next, false);
+      },
+      sync(next) {
+        fields.sync(next, form.dataset.edited);
+        status = next;
+        if (!form.dataset.edited) syncBox.checked = shouldAutoSync(sourceId(), next);
+        display(next, form.dataset.edited);
+      },
+    };
+    for (const button of sources) {
+      button.disabled = false;
+      button.onclick = () => {
+        const target = button.dataset.source;
+        const resetRelay = section === 'tts' && target === 'minimax' && !officialMiniMax('minimax');
+        if (form.hasAttribute('aria-busy') || (target === sourceId() && !resetRelay)) return;
+        if (resetRelay) {
+          form.elements.engine.value = 'ai';
+          form.elements.backend.value = 'minimax';
+          form.elements.backend.onchange();
+        } else {
+          fields.choose(target);
+        }
+        advanced.open = target === 'custom';
+        syncBox.checked = shouldAutoSync(target, status);
+        delete form.dataset.edited;
+        feedback();
+        display(status, false);
+      };
+    }
+    advanced.open = sourceId() === 'custom';
+    syncBox.checked = shouldAutoSync(sourceId(), status);
     form.addEventListener('input', edited);
     form.addEventListener('change', edited);
+    display(status, false);
     form.onsubmit = e => {
       e.preventDefault();
       if (!fields.valid()) return;
+      const values = fields.fields();
+      const typedKey = section === 'chat' ? values.chatKey : values.ttsKey;
+      const wantsSync = !syncWrap.hidden && syncBox.checked;
+      if (wantsSync && !typedKey) {
+        feedback('请粘贴一次 MiniMax API Key 以同步开启另一项，或取消勾选「同时开启」仅保存当前项。');
+        return;
+      }
       void action('正在保存…', async () => {
-        const args = { section, ...fields.fields() };
+        const syncBoth = wantsSync && Boolean(typedKey);
+        const args = syncBoth
+          ? (section === 'chat'
+            ? {
+                ...values,
+                engine: 'ai',
+                backend: 'minimax',
+                ttsBaseURL: values.baseURL,
+                ttsModel: speechDefaults.minimax[1],
+                voice: speechDefaults.minimax[2],
+                englishAiVoice: speechDefaults.minimax[3],
+                ttsKey: typedKey,
+                clearTtsKey: false,
+              }
+            : {
+                ...values,
+                baseURL: values.ttsBaseURL,
+                model: presets.minimax[2],
+                chatKey: typedKey,
+                clearChatKey: false,
+              })
+          : { section, ...values };
         const saving = this.providerWrite.then(() => rpc('providerSave', args));
         this.providerWrite = saving.catch(() => {});
         const result = await saving;
+        status = result;
         fields.reset(result);
         delete form.dataset.edited;
+        if (syncBoth) {
+          this.providers[section === 'chat' ? 'tts' : 'chat']?.reset(result);
+        }
+        syncBox.checked = shouldAutoSync(sourceId(), result);
+        display(result, false);
         announceProviderStatus(result);
-        feedback(result.warning || '已保存');
+        feedback(result.warning || (syncBoth ? '已同时保存 MiniMax 对话与语音' : '已保存'));
       });
     };
   }
@@ -254,14 +400,8 @@ export class SettingsView {
   syncProviderStatus(status, refreshFields = false) {
     const anki = this.container.querySelector('[data-anki-status]');
     if (anki) anki.textContent = status.ankiAvailable ? '已挂载只读' : '未检测到';
-    for (const section of ['chat', 'tts']) {
-      const badge = this.container.querySelector(`[data-status="${section}"]`);
-      if (!badge) continue;
-      const edited = this.container.querySelector('#pref-form-' + section).dataset.edited;
-      if (refreshFields) this.providers?.[section]?.sync(status, edited);
-      const ready = section === 'chat' ? status.chatReady : status.ttsReady;
-      badge.dataset.ready = String(!edited && Boolean(ready));
-      badge.textContent = edited ? '有未保存的更改' : ready ? (section === 'chat' ? '已配置' : status.voice || '已就绪') : '未配置';
+    if (refreshFields) {
+      for (const fields of Object.values(this.providers || {})) fields.sync(status);
     }
   }
 

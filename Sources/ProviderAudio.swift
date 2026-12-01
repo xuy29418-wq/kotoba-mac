@@ -5,7 +5,7 @@ enum ProviderAudio {
     static let preview = "こんにちは、今日も一緒に日本語を勉強しましょう"
 
     static func filename(_ config: ProviderConfig, text: String, lang: String = "ja") throws -> String {
-        let identity: [Any] = [1, config.backend, config.ttsBaseURL, config.ttsModel, config.voice, config.rate, lang, text]
+        let identity: [Any] = [1, config.backend, config.ttsBaseURL, config.ttsModel, config.effectiveVoice(lang: lang), config.rate, lang, text]
         return "tts-" + digest(try jsonString(identity)) + ".mp3"
     }
 
@@ -22,7 +22,7 @@ enum ProviderAudio {
         let audio: Data
         switch config.backend {
         case "voicevox":
-            let speaker = URLQueryItem(name: "speaker", value: config.voice)
+            let speaker = URLQueryItem(name: "speaker", value: config.effectiveVoice(lang: lang))
             let query = try await http.post(base, route: "audio_query", key: "",
                                             query: [speaker, URLQueryItem(name: "text", value: text)], timeout: 8)
             var body = try ProviderHTTP.object(query)
@@ -33,7 +33,7 @@ enum ProviderAudio {
             audio = try encodeWAV(wav)
         case "minimax":
             let body: Row = ["model": config.ttsModel, "text": text, "stream": false, "language_boost": lang == "en" ? "English" : "Japanese",
-                             "output_format": "hex", "voice_setting": ["voice_id": config.voice, "speed": config.rate],
+                             "output_format": "hex", "voice_setting": ["voice_id": config.effectiveVoice(lang: lang), "speed": config.rate],
                              "audio_setting": ["sample_rate": 32000, "bitrate": 128000, "format": "mp3", "channel": 1]]
             let data = try await http.post(base, route: "t2a_v2", key: key, body: body, timeout: 15)
             let response = try ProviderHTTP.object(data)
@@ -49,7 +49,7 @@ enum ProviderAudio {
             guard let hex = (response["data"] as? Row)?["audio"] as? String else { throw fail("MiniMax 没有返回音频。") }
             audio = try decodeHex(hex)
         default:
-            let body: Row = ["model": config.ttsModel, "voice": config.voice, "input": text,
+            let body: Row = ["model": config.ttsModel, "voice": config.effectiveVoice(lang: lang), "input": text,
                              "response_format": "mp3", "speed": config.rate]
             audio = try await http.post(base, route: "audio/speech", key: key, body: body, timeout: 15)
         }

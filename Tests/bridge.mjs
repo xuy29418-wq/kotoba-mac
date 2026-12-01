@@ -270,3 +270,85 @@ test('restoring a large round fetches all saved IDs within the native search pag
   assert.deepEqual((await practiceCardsById('large',ids)).map(c=>c.id), ids);
   assert.deepEqual(pages,[1000,805]);
 });
+
+async function windowsPlayback(name, invoke, voices = [], playbackError = false) {
+  const played = [], utterances = [];
+  await bridge(name, null, { invoke: (_, { method, args }) => method === 'providerStop' ? {} : invoke(method, args) });
+  globalThis.Audio = class extends EventTarget {
+    pause() {}
+    load() {}
+    removeAttribute() {}
+    async play() {
+      played.push(this.src);
+      if (playbackError) throw Error('decode');
+      queueMicrotask(() => this.dispatchEvent(new Event('ended')));
+    }
+  };
+  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  window.speechSynthesis = Object.assign(new EventTarget(), {
+    getVoices: () => voices, cancel() {},
+    speak(u) { utterances.push(u); u.onstart(); queueMicrotask(() => u.onend()); },
+  });
+  const { KotobaSetup } = await import(`../Web/setup.js?test=${name}`);
+  return { player: KotobaSetup, played, utterances };
+}
+
+test('Windows preview prefers inline audio and refreshes a protocol-only response', async () => {
+  const media = 'data:audio/mpeg;base64,SUQzMTI=';
+  const urls = [{ audioDataUrl: media, audioUrl: 'kotoba://cache/one.mp3' }, { audioUrl: 'kotoba://cache/two.wav' }];
+  const { player, played } = await windowsPlayback('preview', (method, args) => {
+    assert.equal(method, 'providerPreview');
+    assert.equal(args.engine, 'ai');
+    return urls.shift();
+  });
+  for (const lang of ['ja', 'en']) assert.ok(await player.play({}, { preview: { lang, engine: 'ai' } }));
+  assert.equal(played[0], media);
+  assert.match(played[1], /^http:\/\/kotoba\.localhost\/cache\/two\.wav\?preview=\d+$/);
+});
+
+test('Windows reports AI service and playback errors on preview without substituting system speech', async () => {
+  let requests = 0;
+  const { player, utterances } = await windowsPlayback('bad-preview', () => {
+    if (++requests === 1) throw Error('MiniMax 认证失败（1004）');
+    return { audioUrl: 'kotoba://cache/corrupt.mp3' };
+  }, [], true);
+  const preview = () => player.play({}, { preview: { lang:'ja', engine:'ai' } });
+  await assert.rejects(preview, /MiniMax 认证失败（1004）/);
+  await assert.rejects(preview, /试听音频无法播放/);
+  assert.equal(requests, 2);
+  assert.equal(utterances.length, 0);
+});
+
+test('system preview and normal reading use Web Speech after native failure, with locale and speed', async () => {
+  const voices = ['ja-JP', 'en-US', 'en-GB'].map(lang => ({ lang, name: lang }));
+  const { player, utterances } = await windowsPlayback('web-speech', (method, args) => {
+    assert.ok(args.webSpeechFallback);
+    const english = args.lang === 'en';
+    return { systemSpeechError:'OneCore / SAPI 5 均不可用', speech:{
+      text:args.text || (english ? 'Hello' : 'こんにちは'), locale:english ? 'en-GB' : 'ja-JP', rate:.85,
+    } };
+  }, voices);
+  for (const lang of ['ja', 'en']) assert.ok(await player.play({}, { preview: { engine:'system', lang } }));
+  assert.ok(await player.play({ word:'lesson', lang:'en' }));
+  assert.deepEqual(utterances.map(u => [u.text, u.voice.lang, u.rate]), [
+    ['こんにちは','ja-JP',.85], ['Hello','en-GB',.85], ['lesson','en-GB',.85],
+  ]);
+  voices.splice(0);
+  await assert.rejects(() => player.play({}, { preview:{engine:'system',lang:'en'} }), /浏览器没有可用的英语语音/);
+});
+
+test('stopping a pending Web Speech fallback prevents a later voiceschanged event from speaking', async () => {
+  let requested;
+  const pending = new Promise(resolve => { requested = resolve; });
+  const { player, utterances } = await windowsPlayback('cancel-speech', () => {
+    requested();
+    return { systemSpeechError:'系统语音不可用', speech:{ text:'庭', locale:'ja-JP', rate:1 } };
+  });
+  const play = player.play({}, { preview:{engine:'system',lang:'ja'} });
+  await pending;
+  await new Promise(resolve => setImmediate(resolve));
+  await player.stop();
+  window.speechSynthesis.dispatchEvent(new Event('voiceschanged'));
+  assert.equal(await play, false);
+  assert.equal(utterances.length, 0);
+});

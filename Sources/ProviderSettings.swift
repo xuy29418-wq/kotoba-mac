@@ -28,13 +28,14 @@ enum ProviderEndpoint {
 // scoped to the exact service, backend and normalized base path when accessing Keychain.
 struct ProviderConfig: Codable {
     var baseURL = "https://api.deepseek.com/v1"
-    var model = "deepseek-chat"
+    var model = "deepseek-flash"
     var persona = "你是一位专业、简洁的日语和英语老师。默认用中文讲解，按词条语言举例。"
     var engine = "system"
     var backend = "openai"
     var ttsBaseURL = "https://api.openai.com/v1"
     var ttsModel = "tts-1"
-    var voice = "alloy"
+    var voice = ""
+    var englishAiVoice: String? = ""
     var systemVoice = ""
     var englishVoice: String?
     var englishLocale: String?
@@ -46,7 +47,17 @@ struct ProviderConfig: Codable {
 
     var publicFields: Row {
         ["baseURL": baseURL, "model": model, "persona": persona, "engine": engine, "backend": backend,
-         "ttsBaseURL": ttsBaseURL, "ttsModel": ttsModel, "voice": voice, "systemVoice": systemVoice, "rate": rate, "englishVoice":englishVoice ?? "", "englishLocale":englishLocale ?? "en-US"]
+         "ttsBaseURL": ttsBaseURL, "ttsModel": ttsModel, "voice": voice, "englishAiVoice": englishAiVoice ?? "", "systemVoice": systemVoice, "rate": rate, "englishVoice":englishVoice ?? "", "englishLocale":englishLocale ?? "en-US"]
+    }
+
+    func effectiveVoice(lang: String) -> String {
+        if lang == "en", let englishAiVoice, !englishAiVoice.isEmpty { return englishAiVoice }
+        if lang != "en", !voice.isEmpty { return voice }
+        switch backend {
+        case "minimax": return lang == "en" ? "English_Graceful_Lady" : "Japanese_KindLady"
+        case "voicevox": return "3"
+        default: return "alloy"
+        }
     }
 
     func binding(_ kind: KeyKind) -> String {
@@ -83,7 +94,8 @@ struct ProviderConfig: Codable {
             }
             c.ttsBaseURL = try ProviderEndpoint.base(field("ttsBaseURL", ttsBaseURL, limit: 2048))
             c.ttsModel = try field("ttsModel", ttsModel)
-            c.voice = try field("voice", voice)
+            c.voice = try field("voice", c.backend == backend ? voice : "")
+            c.englishAiVoice = try field("englishAiVoice", c.backend == backend ? englishAiVoice ?? "" : "")
             c.systemVoice = try field("systemVoice", systemVoice, limit: 512)
             c.englishLocale = try field("englishLocale", englishLocale ?? "en-US")
             guard ["en-US","en-GB"].contains(c.englishLocale) else { throw fail("请选择美音或英音") }
@@ -96,9 +108,9 @@ struct ProviderConfig: Codable {
             }
             if c.backend == "voicevox" {
                 guard ProviderEndpoint.local(URL(string: c.ttsBaseURL)?.host) else { throw fail("VOICEVOX 需要本地端点。") }
-                guard let speaker = Int32(c.voice), speaker >= 0 else { throw fail("请填写有效的 VOICEVOX 说话人编号。") }
-            } else if c.engine == "ai", c.ttsModel.isEmpty || c.voice.isEmpty {
-                throw fail("请填写语音模型和音色。")
+                guard let speaker = Int32(c.effectiveVoice(lang: "ja")), speaker >= 0 else { throw fail("请填写有效的 VOICEVOX 说话人编号。") }
+            } else if c.engine == "ai", c.ttsModel.isEmpty {
+                throw fail("请填写语音模型。")
             }
         }
         for kind in KeyKind.allCases where binding(kind) != c.binding(kind) { c.setReference(nil, for: kind) }
@@ -157,7 +169,7 @@ final class ProviderSettings {
                     "chatKeyMask": chat ? "••••••••" : "", "ttsKeyMask": tts ? "••••••••" : "",
                     "chatReady": chat || ProviderEndpoint.local(URL(string: config.baseURL)?.host),
                     "ttsReady": config.engine == "system" || aiReady, "model": config.model,
-                    "voice": config.engine == "system" ? "系统语音" : config.voice,
+                    "voice": config.engine == "system" ? "系统语音" : config.effectiveVoice(lang: "ja"),
                     "ankiAvailable": !qa && AnkiImporter.available, "source": "BYOK"]
             if let configWarning { out["configWarning"] = configWarning }
             return out

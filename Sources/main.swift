@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             return
         }
         let configuration = WKWebViewConfiguration()
+        configuration.mediaTypesRequiringUserActionForPlayback = []
         if qaDirectory != nil { configuration.websiteDataStore = .nonPersistent() }
         configuration.setURLSchemeHandler(
             Assets(resources.appendingPathComponent("Web"), cache: store.cacheDir,
@@ -267,6 +268,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             window.appearance = NSAppearance(named: paper ? .aqua : .darkAqua)
             return ["ok": true]
         case "revealData": return ["opened": NSWorkspace.shared.open(store.directory)]
+        case "openExternal":
+            let raw = a.str("url").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard raw.utf8.count <= 2048,
+                  !raw.contains("\\"),
+                  !raw.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }),
+                  let url = URL(string: raw),
+                  url.scheme?.lowercased() == "https",
+                  let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil
+            else { throw fail("仅支持打开安全的 HTTPS 外部链接。") }
+            if qaDirectory != nil { return ["opened": true, "mocked": true, "url": url.absoluteString] }
+            return ["opened": NSWorkspace.shared.open(url), "url": url.absoluteString]
         case "importFiles":
             let folder = a.flag("folder")
             let panel = NSOpenPanel()

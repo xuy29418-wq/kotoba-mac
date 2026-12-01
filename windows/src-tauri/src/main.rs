@@ -97,6 +97,21 @@ fn safe_name(name: &str) -> bool {
             })
         })
 }
+fn external_url(raw: &str) -> Result<String> {
+    let raw = raw.trim();
+    let url = reqwest::Url::parse(raw).context("链接格式无效")?;
+    ensure!(
+        raw.len() <= 2048
+            && !raw.contains('\\')
+            && !raw.chars().any(|c| c.is_control() || c.is_whitespace())
+            && url.scheme() == "https"
+            && url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none(),
+        "仅支持打开安全的 HTTPS 外部链接"
+    );
+    Ok(url.as_str().to_owned())
+}
 fn atomic(path: &Path, data: &[u8]) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(path.parent().context("缺少目标目录")?)?;
     file.write_all(data)?;
@@ -314,6 +329,17 @@ impl App {
                 .spawn()?;
                 json!({"opened":cfg!(windows)})
             }
+            "openExternal" => {
+                let url = external_url(s(a, "url"))?;
+                #[cfg(windows)]
+                std::process::Command::new(
+                    PathBuf::from(std::env::var_os("SystemRoot").context("找不到 Windows 目录")?)
+                        .join("explorer.exe"),
+                )
+                .arg(&url)
+                .spawn()?;
+                json!({"opened":cfg!(windows), "url":url})
+            }
             _ => self.transaction(|db| store::rpc(db, method, a))?,
         })
     }
@@ -343,7 +369,7 @@ impl App {
             p.generation
         };
         let draft = if preview { a } else { &J::Null };
-        let c = lock(&self.settings)?.config(draft)?;
+        let c = lock(&self.settings)?.config(draft, 1)?;
         let mut notice = String::new();
         if !force && s(&c, "engine") == "ai" && !(lang == "en" && s(&c, "backend") == "voicevox") {
             let _generating = self.audio_generation.lock().await;
@@ -365,16 +391,70 @@ impl App {
             }
             match res {
                 Ok(audio) => return Ok(audio),
-                Err(e) if cache_only => return Err(e),
+                Err(e) if cache_only || preview => return Err(e),
                 Err(e) => notice = format!("{e} 已改用系统语音。"),
             }
         }
         ensure!(!cache_only, "此词条需要 AI 语音才能预缓存");
-        let mut p = lock(&self.playback)?;
-        if p.generation != generation {
-            return Ok(json!({"cancelled":true}));
+        let speech = json!({"text":text,"rate":c["rate"],
+            "locale":if lang=="en"{s(&c,"englishLocale")}else{"ja-JP"},
+            "voice":if lang=="en"{s(&c,"englishVoice")}else{s(&c,"systemVoice")}});
+        let stderr = {
+            let mut p = lock(&self.playback)?;
+            if p.generation != generation {
+                return Ok(json!({"cancelled":true}));
+            }
+            p.start(&speech)
+        };
+        let result = match stderr {
+            Ok(mut stderr) => {
+                // Drain diagnostics without holding the playback lock, bounded by a deadline so
+                // a stalled OneCore/SAPI call never locks onboarding or settings indefinitely.
+                let timeout_secs = (15 + (text.chars().count() / 12) as u64).clamp(20, 90);
+                let drained = tokio::task::spawn_blocking(move || {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let mut bytes = Vec::new();
+                        let read = std::io::Read::read_to_end(&mut stderr, &mut bytes)
+                            .map(|_| String::from_utf8_lossy(&bytes).into_owned());
+                        let _ = tx.send(read);
+                    });
+                    match rx.recv_timeout(std::time::Duration::from_secs(timeout_secs)) {
+                        Ok(read) => Ok::<_, std::io::Error>(Some(read?)),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            Ok(Some(String::new()))
+                        }
+                    }
+                })
+                .await??;
+                match drained {
+                    Some(diagnostics) => {
+                        let mut p = lock(&self.playback)?;
+                        if p.generation != generation {
+                            return Ok(json!({"cancelled":true}));
+                        }
+                        p.finish(&diagnostics)
+                    }
+                    None => {
+                        let mut p = lock(&self.playback)?;
+                        if p.generation != generation {
+                            return Ok(json!({"cancelled":true}));
+                        }
+                        p.stop();
+                        Err(anyhow::anyhow!("Windows 系统朗读超时（{timeout_secs} 秒）"))
+                    }
+                }
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = result {
+            let message = format!("Windows 无法朗读 {}。{error:#}", s(&speech, "locale"));
+            if flag(a, "webSpeechFallback") {
+                return Ok(json!({"systemSpeechError":message,"speech":speech,"notice":notice}));
+            }
+            anyhow::bail!(message);
         }
-        p.speak(&json!({"text":text,"rate":c["rate"],"locale":if lang=="en"{s(&c,"englishLocale")}else{"ja-JP"},"voice":if lang=="en"{s(&c,"englishVoice")}else{s(&c,"systemVoice")}}))?;
         Ok(json!({"started":true,"spoken":true,"cached":false,"audioUrl":"","notice":notice}))
     }
 }
@@ -494,9 +574,15 @@ fn audio_response(
     req: &tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Vec<u8>> {
     use tauri::http::{Method, Response};
-    let builder = Response::builder()
+    let mut builder = Response::builder()
         .header("X-Content-Type-Options", "nosniff")
-        .header("Access-Control-Allow-Origin", "http://tauri.localhost");
+        .header("Cache-Control", "no-store")
+        .header("Vary", "Origin");
+    if let Some(origin) = req.headers().get("Origin").and_then(|v| v.to_str().ok()) {
+        if matches!(origin, "http://tauri.localhost" | "https://tauri.localhost") {
+            builder = builder.header("Access-Control-Allow-Origin", origin);
+        }
+    }
     if req.method() != Method::GET && req.method() != Method::HEAD {
         return builder
             .status(405)

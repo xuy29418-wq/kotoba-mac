@@ -1955,27 +1955,61 @@ ruby rt {
   color: var(--fg-secondary); background: var(--bg-subtle); border: .5px solid var(--hairline); border-radius: 99px; padding: 3px 9px; }
 .pref-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--fg-muted); }
 .pref-status[data-ready=true]::before { background: var(--c-easy); }
-.pref-form { padding: 16px 0 12px; }
-.pref-fields, .pref-form [id$="-remote"], .pref-form .setup-pair {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 16px; min-width: 0; }
-.pref-fields, .pref-form .setup-options { margin: 0; padding: 0; border: 0; }
+#pref-providers .pref-card { container-type: inline-size; }
+#pref-providers [hidden] { display: none !important; }
+.provider-tabs { display: flex; gap: 3px; margin: 14px 0; padding: 3px; width: fit-content;
+  background: var(--bg-subtle); border: .5px solid var(--hairline); border-radius: 12px; }
+.provider-tabs button, .provider-sources button { font: inherit; color: var(--fg-secondary); cursor: pointer; }
+.provider-tabs button { flex: 1 1 auto; border: 0; background: transparent; border-radius: 9px; padding: 7px 12px; font-size: 12px; }
+.provider-tabs button[aria-pressed=true] { background: var(--segment); box-shadow: var(--shadow-thumb); color: var(--fg-primary); }
+.provider-layout { display: grid; grid-template-columns: minmax(170px, 32%) minmax(0, 1fr);
+  border-top: .5px solid var(--hairline); }
+.provider-sources { border-inline-end: .5px solid var(--hairline); padding: 14px 10px 14px 0;
+  max-height: 460px; overflow-y: auto; scrollbar-gutter: stable; }
+.provider-sources h3 { font-size: 12px; font-weight: 550; color: var(--fg-secondary); margin: 0 0 8px 6px; }
+.provider-sources button { display: grid; grid-template-columns: 24px minmax(0,1fr) auto; align-items: center;
+  width: 100%; gap: 7px; padding: 6px 6px; border: 1px solid transparent; background: transparent;
+  text-align: start; border-radius: 10px; }
+.provider-sources button:hover { background: var(--bg-subtle); }
+.provider-sources button[aria-pressed=true] { border-color: var(--glass-rim); background: var(--accent-soft); }
+.provider-sources i { width: 24px; height: 24px; display: grid; place-items: center;
+  color: var(--icon-tint); border-radius: 7px; background: var(--matte); }
+.provider-sources strong { display: block; font-size: 12.5px; color: var(--fg-primary); font-weight: 580; }
+.provider-sources small { display: block; font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.provider-sources b { color: var(--c-easy); font-size: 10px; border: .5px solid currentColor; border-radius: 99px; padding: 1px 5px; }
+.pref-form { min-width: 0; padding: 18px 0 18px 18px; }
+.pref-fields, .provider-advanced > div, .pref-form [id$="-remote"] { display: grid; gap: 12px; min-width: 0; }
+.pref-fields { margin: 0; padding: 0; border: 0; }
+.provider-heading, .provider-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.provider-heading h3 { font-size: 17px; font-weight: 600; }
+.provider-key-link { font-size: 11.5px; padding: 3px 8px; border-radius: 8px; color: var(--accent);
+  border: .5px solid var(--hairline); background: var(--bg-subtle); }
+.provider-key-link:hover { border-color: var(--accent); background: var(--accent-soft); }
+.provider-purpose, .provider-summary, .pref-fields output, .pref-fields [data-keyless] {
+  font-size: 12px; color: var(--fg-secondary); line-height: 1.5; overflow-wrap: anywhere; }
+.pref-fields > output:empty { display: none; }
 .pref-fields label { display: grid; gap: 5px; color: var(--fg-secondary); font-size: 12px; }
 .pref-fields :is(input:not([type=checkbox],[type=radio]), select, textarea) { width: 100%; }
 .pref-fields textarea { resize: vertical; min-height: 60px; }
-.pref-fields :is(.setup-options, [id$="-remote"], .setup-pair, .setup-sample, .setup-clear, label:has(textarea), [id$="-test"]) { grid-column: 1 / -1; }
 .pref-form .setup-clear { display: flex; align-items: center; gap: 7px; }
-.pref-form .setup-options { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
-.pref-form .setup-options label { display: flex; align-items: center; gap: 10px; border: .5px solid var(--border-strong);
-  padding: 11px 12px; border-radius: 11px; cursor: pointer; font-size: 13px; color: var(--fg-primary); }
-.pref-form .setup-options small { font-size: 11px; }
+.pref-form .provider-sync { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px;
+  border-radius: 10px; border: .5px solid var(--hairline); background: var(--bg-subtle);
+  color: var(--fg-primary); font-size: 12px; line-height: 1.45; cursor: pointer; }
+.pref-form .provider-sync input { margin-top: 2px; flex-shrink: 0; }
 .pref-form .setup-rate { grid-template-columns: 1fr auto; }
-.pref-form .setup-sample { flex-wrap: wrap; }
-.pref-form .setup-sample p { flex-basis: 100%; }
-.pref-form [id$="-test"] { justify-self: start; }
-.pref-form footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 15px;
-  padding-top: 12px; border-top: .5px solid var(--hairline); }
-.pref-form footer output { color: var(--fg-secondary); font-size: 12px; overflow-wrap: anywhere; }
-.pref-form footer button { flex: none; }
+.provider-advanced { padding-top: 12px; border-top: .5px solid var(--hairline); }
+.provider-advanced summary { font-size: 12.5px; color: var(--fg-secondary); cursor: pointer; }
+.provider-advanced > div { padding-top: 12px; }
+@container (max-width: 560px) {
+  .provider-layout { grid-template-columns: minmax(0,1fr); }
+  .provider-sources { border-inline-end: 0; border-bottom: .5px solid var(--hairline); padding: 12px 0;
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2px; }
+  .provider-sources h3 { grid-column: 1 / -1; }
+  .provider-sources button { grid-template-columns: minmax(0,1fr) auto; }
+  .provider-sources i { display: none; }
+  .pref-form { padding-inline-start: 0; }
+  .provider-tabs { width: 100%; }
+}
 .pref-path { display: grid; justify-items: end; gap: 8px; min-width: 0; }
 .pref-path code { color: var(--fg-secondary); font-size: 12px; overflow-wrap: anywhere; text-align: end; user-select: all; }
 @container (max-width: 625px) {
@@ -1988,6 +2022,5 @@ ruby rt {
   .pref-limit { justify-content: flex-start; }
   .pref-path { justify-items: start; }
   .pref-path code { text-align: start; }
-  .pref-fields, .pref-form [id$="-remote"], .pref-form .setup-pair { grid-template-columns: minmax(0, 1fr); }
   .pref-pills button { min-height: 32px; }
 }

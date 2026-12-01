@@ -167,6 +167,17 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
             else { throw fail("系统词典中没有这个词条") }
             present(UIReferenceLibraryViewController(term: term), animated: true)
         case "setAppearance": appearance(a.str("theme") == "paper")
+        case "openExternal":
+            let raw = a.str("url").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard raw.utf8.count <= 2048,
+                  !raw.contains("\\"),
+                  !raw.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }),
+                  let url = URL(string: raw),
+                  url.scheme?.lowercased() == "https",
+                  let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil
+            else { throw fail("仅支持打开安全的 HTTPS 外部链接。") }
+            return ["opened": await UIApplication.shared.open(url)]
         case "haptic":
             switch a.str("kind") {
             case "correct", "success": UINotificationFeedbackGenerator().notificationOccurred(.success)

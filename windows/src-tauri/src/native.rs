@@ -2,9 +2,8 @@ use crate::*;
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
-    io::{BufRead, BufReader, Write},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStderr, Command, Stdio},
 };
 
 #[cfg(windows)]
@@ -14,7 +13,7 @@ fn powershell(script: &str) -> Result<Command> {
         std::path::PathBuf::from(std::env::var_os("SystemRoot").context("找不到 Windows 目录")?)
             .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     let mut cmd = Command::new(exe);
-    let script=format!("$ErrorActionPreference='Stop'\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n{script}");
+    let script=format!("$ErrorActionPreference='Stop'\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\ntry {{\n{script}\n}} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}");
     let encoded = STANDARD.encode(
         script
             .encode_utf16()
@@ -36,10 +35,11 @@ fn powershell(_: &str) -> Result<Command> {
     anyhow::bail!("此功能需要 Windows")
 }
 fn output(mut cmd: Command) -> Result<Vec<u8>> {
-    let result = cmd.output()?;
+    let result = cmd.output().context("无法启动 Windows PowerShell")?;
     ensure!(
         result.status.success(),
-        "Windows 系统服务失败，请检查文件、语音或 OCR 语言包"
+        "Windows 系统服务失败：{}",
+        String::from_utf8_lossy(&result.stderr).trim()
     );
     Ok(result.stdout)
 }
@@ -50,43 +50,43 @@ pub fn voices() -> Result<J> {
 #[derive(Default)]
 pub struct Playback {
     pub generation: u64,
-    child: Option<Child>,
+    // The parent owns the path too: killing PowerShell can bypass its finally block.
+    child: Option<(Child, tempfile::TempPath)>,
 }
 impl Playback {
     pub fn stop(&mut self) {
         self.generation = self.generation.wrapping_add(1);
-        if let Some(mut child) = self.child.take() {
+        if let Some((mut child, _wav)) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
-    pub fn speak(&mut self, input: &J) -> Result<()> {
+    pub fn start(&mut self, input: &J) -> Result<ChildStderr> {
+        let payload = STANDARD.encode(serde_json::to_vec(input)?);
+        let wav = tempfile::Builder::new()
+            .prefix("kotoba-speech-")
+            .suffix(".wav")
+            .tempfile()?
+            .into_temp_path();
         let mut child = powershell(include_str!("speak.ps1"))?
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let setup = (|| -> Result<()> {
-            let payload = STANDARD.encode(serde_json::to_vec(input)?);
-            child
-                .stdin
-                .take()
-                .context("语音输入不可用")?
-                .write_all(payload.as_bytes())?;
-            let mut ready = String::new();
-            BufReader::new(child.stdout.take().context("语音输出不可用")?).read_line(&mut ready)?;
-            ensure!(
-                ready.trim() == "READY",
-                "请在 Windows 中安装所选语言的系统语音"
-            );
-            Ok(())
-        })();
-        if let Err(e) = setup {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(e);
-        }
-        self.child = Some(child);
+            .env("KOTOBA_SPEECH_WAV", &wav)
+            .env("KOTOBA_SPEECH_INPUT", payload)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("无法启动 Windows PowerShell")?;
+        let stderr = child.stderr.take().context("语音诊断不可用");
+        self.child = Some((child, wav));
+        stderr
+    }
+    pub fn finish(&mut self, diagnostics: &str) -> Result<()> {
+        let (mut child, _wav) = self.child.take().context("语音进程已结束")?;
+        ensure!(
+            child.wait()?.success(),
+            "Windows 系统朗读失败：{}",
+            diagnostics.trim()
+        );
         Ok(())
     }
 }

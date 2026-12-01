@@ -52,7 +52,7 @@
     assert('app_bootstrapped', Boolean(app), 'KotobaApp attached');
 
     await eventually('onboarding_shown', () => !!$('#kotoba-setup[open]'));
-    assert('byok_key_masked_input_and_presets', $('#kotoba-setup input[name=chatKey]').type === 'password' && $('#kotoba-setup select[name=preset]').options.length === 6);
+    assert('byok_key_masked_input_and_presets', $('#kotoba-setup input[name=chatKey]').type === 'password' && $('#kotoba-setup select[name=preset]').options.length === 12);
     window.dispatchEvent(new CustomEvent('kotoba-open-settings'));
     assert('native_settings_respects_onboarding', app.activeTab !== 'settings' && !!$('#kotoba-setup[open]'));
     await snapshot('onboarding-ai.png');
@@ -60,6 +60,16 @@
     assert('free_voice_default_and_jp_en_previews', $('#setup-speech input[value=system]').checked && !!$('#setup-preview-en') && !!$('#setup-preview'));
     $('#setup-speech input[value=ai]').click();
     assert('three_ai_speech_backends', !$('#setup-remote').hidden && $('#setup-remote select').options.length === 3);
+    const wizard = $('#kotoba-setup form').elements;
+    wizard.backend.value = 'minimax';
+    wizard.backend.dispatchEvent(new Event('change', { bubbles: true }));
+    assert('wizard_minimax_domestic_with_bilingual_defaults', wizard.ttsBaseURL.value === 'https://api.minimaxi.com/v1' &&
+      wizard.voice.value === 'Japanese_KindLady' && wizard.englishAiVoice.value === 'English_Graceful_Lady');
+    wizard.ttsKey.value = 'fixture-setup-key';
+    for (const id of ['#setup-preview', '#setup-preview-en']) {
+      $(id).click();
+      await eventually(id + '_default_voice', () => $('#setup-feedback').textContent === '试听已就绪');
+    }
     await snapshot('onboarding-speech.png');
     $('#setup-skip').click();
     await eventually('skip_onboarding', () => !$('#kotoba-setup[open]'));
@@ -337,6 +347,7 @@
       $('#pref-form-chat [type=submit]')?.disabled === false);
     const topics = [...document.querySelectorAll('#pref-guide details[name="kotoba-guide"]')];
     assert('usage_guide_anchor_and_four_topics', !!$('#toolbar-modes [data-anchor=guide]') && topics.length === 4 &&
+      topics[0].textContent.includes('新手 3 分钟上手指南') &&
       $('#pref-guide').textContent.includes('⌘/') && !$('#pref-guide').textContent.includes('下一步'));
     for (const section of ['chat','tts']) {
       const link = $(`#pref-guide [data-guide-action="${section}"]`);
@@ -365,27 +376,84 @@
 
     const aiForm = $('#pref-form-chat'), ttsForm = $('#pref-form-tts');
     const ai = aiForm.elements, tts = ttsForm.elements;
-    ttsForm.querySelector('[name=engine][value=ai]').click();
-    editSetting(tts.ttsBaseURL, '');
-    editSetting(ai.preset, 'ollama');
-    editSetting(ai.model, 'qa-tutor');
+    const tab = id => $(`[data-capability="${id}"]`).click();
+    const source = (section, id) => $(`#pref-${section} [data-source="${id}"]`);
+    const providerOutput = form => form.querySelector('output[role=status]').textContent;
+    const isDefault = button => !button.querySelector('[data-default]').hidden;
+    const submit = form => form.querySelector('[type=submit]').click();
+    tab('chat');
+    assert('provider_source_catalog', $('#pref-tts').hidden && !$('#pref-chat').hidden &&
+      $('#pref-chat').querySelectorAll('[data-source]').length === 12 && $('#pref-tts').querySelectorAll('[data-source]').length === 5);
+    source('chat','minimax').click();
+    assert('minimax_llm_preset_and_sync_default',
+      ai.baseURL.value === 'https://api.minimaxi.com/v1' &&
+      ai.model.value === 'MiniMax-M3.1-Flash' &&
+      !aiForm.querySelector('[data-key-link]').hidden &&
+      aiForm.querySelector('[data-key-link]').dataset.url.startsWith('https://platform.minimaxi.com/') &&
+      !aiForm.querySelector('[data-sync-pair]').hidden &&
+      ai.syncPair.checked === true);
+    const extOk = await callNative('openExternal', { url: aiForm.querySelector('[data-key-link]').dataset.url });
+    let extBlocked = false;
+    try { await callNative('openExternal', { url: 'http://example.com' }); } catch { extBlocked = true; }
+    assert('open_external_https_only', extOk.opened === true && extBlocked);
+    $('#pref-providers').scrollIntoView({ block: 'start' });
+    await snapshot('providers-hub.png');
+    editSetting(ai.chatKey, 'fixture-minimax-both');
+    submit(aiForm);
+    await eventually('minimax_one_key_sync_saves_both', async () => {
+      const st = await callNative('providerStatus');
+      return isDefault(source('chat','minimax')) && isDefault(source('tts','minimax')) &&
+        st.config.model === 'MiniMax-M3.1-Flash' && st.config.engine === 'ai' &&
+        st.config.backend === 'minimax' && st.config.ttsModel === 'speech-2.8-hd' &&
+        st.config.voice === 'Japanese_KindLady' && st.config.englishAiVoice === 'English_Graceful_Lady' &&
+        providerOutput(aiForm).includes('已同时保存');
+    });
+    source('chat','custom').click();
+    assert('custom_endpoint_shows_advanced', aiForm.querySelector('details').open && aiForm.querySelector('[data-key-link]').hidden && aiForm.querySelector('[data-sync-pair]').hidden);
+    source('chat','kimi').click();
+    assert('kimi_model_preset', !aiForm.querySelector('details').open &&
+      ai.baseURL.value === 'https://api.moonshot.cn/v1' && ai.model.value === 'kimi-k3.1-pro');
+    editSetting(ai.chatKey, 'fixture-chat');
     $('#pref-chat-test').click();
-    await eventually('settings_provider_test', () => aiForm.querySelector('output').textContent.includes('连接成功'));
-    aiForm.querySelector('[type=submit]').click();
+    await eventually('settings_provider_test', () => providerOutput(aiForm).includes('连接成功'));
+    submit(aiForm);
+    await eventually('key_only_chat_default', () => isDefault(source('chat','kimi')) && providerOutput(aiForm) === '已保存');
+    tab('tts');
+    source('tts','international').click();
+    assert('international_endpoint_preset', tts.ttsBaseURL.value === 'https://api.minimax.io/v1' && !ttsForm.querySelector('[data-sync-pair]').hidden && tts.syncPair.checked === false);
+    source('tts','minimax').click();
+    editSetting(tts.ttsKey, 'fixture-speech');
+    submit(ttsForm);
+    await eventually('key_only_speech_default', async () => {
+      const {config} = await callNative('providerStatus');
+      return isDefault(source('tts','minimax')) && config.ttsModel === 'speech-2.8-hd' &&
+        config.voice === 'Japanese_KindLady' && config.englishAiVoice === 'English_Graceful_Lady' &&
+        config.model === 'kimi-k3.1-pro' &&
+        providerOutput(ttsForm) === '已保存' && !ttsForm.querySelector('details').open;
+    });
+    ttsForm.querySelector('summary').click();
+    editSetting(tts.ttsBaseURL, '');
+    tab('chat');
+    aiForm.querySelector('summary').click();
+    editSetting(ai.model, 'qa-tutor');
+    submit(aiForm);
     await eventually('chat_saves_without_speech', async () => (await callNative('providerStatus')).config.model === 'qa-tutor' &&
-      aiForm.querySelector('output').textContent === '已保存' && tts.ttsBaseURL.value === '' && tts.engine.value === 'ai');
+      providerOutput(aiForm) === '已保存' && tts.ttsBaseURL.value === '' && tts.engine.value === 'ai');
     editSetting(ai.model, '');
-    ttsForm.querySelector('[name=engine][value=system]').click();
+    tab('tts');
+    editSetting(tts.ttsBaseURL, 'https://api.minimaxi.com/v1');
+    editSetting(tts.voice, 'fixture-ja');
+    editSetting(tts.englishAiVoice, 'fixture-en');
     editSetting(tts.rate, '1.15');
     for (const id of ['#pref-tts-preview', '#pref-tts-preview-en']) {
       $(id).click();
-      await eventually(id + '_ready', () => ttsForm.querySelector('footer output').textContent === '试听已就绪');
+      await eventually(id + '_ready', () => providerOutput(ttsForm) === '试听已就绪');
     }
-    ttsForm.querySelector('[type=submit]').click();
+    submit(ttsForm);
     await eventually('speech_saves_without_chat', async () => {
       const {config} = await callNative('providerStatus');
       return config.rate === 1.15 && config.model === 'qa-tutor' && ai.model.value === '' &&
-        ttsForm.querySelector('footer output').textContent === '已保存';
+        config.voice === 'fixture-ja' && config.englishAiVoice === 'fixture-en' && providerOutput(ttsForm) === '已保存';
     });
     key('3', { metaKey: true });
     await eventually('reader_uses_settings_size', () => app.activeTab === 'reader' &&

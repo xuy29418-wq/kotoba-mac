@@ -121,7 +121,10 @@ fn bilingual_crud_identity_notes_and_undo() -> Result<()> {
         0
     );
     let chat = format!("card:{}", id.as_str().unwrap());
-    call("saveChat", json!({"chatId":chat,"messages":[{"role":"user","content":"test"}]}))?;
+    call(
+        "saveChat",
+        json!({"chatId":chat,"messages":[{"role":"user","content":"test"}]}),
+    )?;
     call("deleteCard", json!({"cardId":id}))?;
     assert!(array(&call("getChat", json!({"chatId":chat}))?, "messages").is_empty());
     assert_eq!(
@@ -137,7 +140,11 @@ fn dictation_includes_words_beyond_300() -> Result<()> {
     db.execute_batch("INSERT INTO decks(id,title,group_name) VALUES('d','Deck','Shelf');
         WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<305)
         INSERT INTO cards(id,word,deck_id,freq_order,suspended) SELECT 'c'||n,'word'||n,'d',n,n=300 FROM seq;")?;
-    let q = store::rpc(&db, "getStudyQueue", &json!({"deckId":"all","mode":"dictation"}))?;
+    let q = store::rpc(
+        &db,
+        "getStudyQueue",
+        &json!({"deckId":"all","mode":"dictation"}),
+    )?;
     assert_eq!(array(&q, "cards").len(), 304);
     assert_eq!(q["cards"][303]["id"], "c305");
     Ok(())
@@ -274,7 +281,10 @@ fn reader_progress_and_chat_survive_reimport() -> Result<()> {
     let app = App::open(dir.path().into())?;
     let path = dir.path().join("reader.md");
     fs::write(&path, "# 朝\n窓を開ける。\n## Evening\nRead a page.")?;
-    let pasted = app.sync_rpc("importText", &json!({"title":"reader","text":fs::read_to_string(&path)?}))?;
+    let pasted = app.sync_rpc(
+        "importText",
+        &json!({"title":"reader","text":fs::read_to_string(&path)?}),
+    )?;
     let book = app.import_book(&path)?;
     assert_eq!(pasted["book"]["chapters"], book["chapters"]);
     let id = &book["id"];
@@ -330,6 +340,29 @@ fn audio_responses_support_webview2_byte_ranges() -> Result<()> {
     let full = read("GET", None);
     assert_eq!(full.status(), 200);
     assert_eq!(full.headers()["Content-Type"], "audio/mpeg");
+    assert_eq!(full.headers()["Cache-Control"], "no-store");
+    for origin in [
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "https://elsewhere.example",
+    ] {
+        let req = tauri::http::Request::builder()
+            .uri("/cache/sample.mp3")
+            .header("Origin", origin)
+            .body(vec![])?;
+        let res = audio_response(dir.path(), &req);
+        let expected = if origin.ends_with("//tauri.localhost") {
+            Some(origin)
+        } else {
+            None
+        };
+        assert_eq!(
+            res.headers()
+                .get("Access-Control-Allow-Origin")
+                .map(|v| v.to_str().unwrap()),
+            expected
+        );
+    }
     let range = read("GET", Some("bytes=3-6"));
     assert_eq!(range.status(), 206);
     assert_eq!(range.headers()["Content-Range"], "bytes 3-6/10");
@@ -365,6 +398,174 @@ fn provider_config_allows_only_public_fields_and_scopes_keys() -> Result<()> {
     assert!(!config.to_string().contains(secret));
     assert!(!persisted.contains(secret));
     Ok(())
+}
+
+#[test]
+fn provider_sections_and_damaged_settings_survive_reopening() -> Result<()> {
+    let root = tempdir()?;
+    let file = root.path().join("provider-settings.json");
+    for invalid in [
+        "{",
+        r#"{"config":{"rate":-1},"complete":true,"refs":[null,null]}"#,
+    ] {
+        fs::write(&file, invalid)?;
+        let app = App::open(root.path().to_owned())?;
+        let initial = app.sync_rpc("providerStatus", &J::Null)?;
+        assert!(!s(&initial, "configWarning").is_empty());
+        assert_eq!(initial["config"]["engine"], "system");
+        let chat = app.sync_rpc(
+            "providerSave",
+            &json!({"section":"chat","model":"custom",
+            "engine":"invalid","ttsKey":"invalid\nvalue","clearTtsKey":true}),
+        )?;
+        assert!(chat.get("configWarning").is_none());
+        let tts = app.sync_rpc(
+            "providerSave",
+            &json!({"section":"tts","model":"","baseURL":"invalid",
+            "chatKey":"invalid\nvalue","backend":"minimax","englishAiVoice":"English-Custom"}),
+        )?;
+        assert_eq!(tts["config"]["model"], "custom");
+        let loaded = providers::Providers::load(root.path())?.status();
+        assert_eq!(loaded["config"]["englishAiVoice"], "English-Custom");
+        let mut old: J = serde_json::from_slice(&fs::read(&file)?)?;
+        old["config"]
+            .as_object_mut()
+            .unwrap()
+            .remove("englishAiVoice");
+        fs::write(&file, serde_json::to_vec(&old)?)?;
+        let migrated = providers::Providers::load(root.path())?.status();
+        assert_eq!(migrated["config"]["model"], "custom");
+        assert_eq!(migrated["config"]["englishAiVoice"], "");
+        assert!(migrated.get("configWarning").is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_preview_uses_language_voice_for_request_cache_and_inline_audio() -> Result<()> {
+    fn fixture(req: &reqwest::Request) -> Result<Vec<u8>> {
+        let body = || -> Result<J> {
+            Ok(serde_json::from_slice(
+                req.body().unwrap().as_bytes().unwrap(),
+            )?)
+        };
+        match req.url().path() {
+            "/v1/t2a_v2" => {
+                let data = body()?;
+                if s(&data, "model") == "auth-error" {
+                    return Ok(serde_json::to_vec(
+                        &json!({"base_resp":{"status_code":1004}}),
+                    )?);
+                }
+                let audio = format!(
+                    "ID3:{}",
+                    data["voice_setting"]["voice_id"].as_str().unwrap()
+                );
+                Ok(serde_json::to_vec(
+                    &json!({"data":{"audio":hex::encode(audio)}}),
+                )?)
+            }
+            "/v1/audio/speech" => Ok(format!("ID3:{}", s(&body()?, "voice")).into_bytes()),
+            "/audio_query" | "/synthesis" => {
+                assert!(req
+                    .url()
+                    .query_pairs()
+                    .any(|(k, v)| k == "speaker" && v == "3"));
+                Ok(if req.url().path() == "/audio_query" {
+                    b"{}".to_vec()
+                } else {
+                    b"RIFF1234WAVE1234".to_vec()
+                })
+            }
+            _ => anyhow::bail!("unexpected request"),
+        }
+    }
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let verify = async {
+        let root = tempdir()?;
+        let app = App::open(root.path().to_owned())?;
+        for (backend, ja, en) in [
+            ("minimax", "Japanese_KindLady", "English_Graceful_Lady"),
+            ("openai", "alloy", "alloy"),
+        ] {
+            let mut urls = Vec::new();
+            for (lang, voice, english, expected) in [
+                ("ja", "", "", ja),
+                ("en", "", "", en),
+                ("ja", "custom-ja", "", "custom-ja"),
+                ("en", "custom-ja", "", en),
+                ("en", "custom-ja", "custom-en", "custom-en"),
+                ("ja", "custom-ja", "custom-en", "custom-ja"),
+                ("en", ja, en, en),
+            ] {
+                let draft = json!({"engine":"ai","backend":backend,"ttsKey":"fixture","lang":lang,
+                    "voice":voice,"englishAiVoice":english});
+                let preview = app.speak("providerPreview", &draft).await?;
+                let data = format!("ID3:{expected}");
+                assert_eq!(
+                    preview["audioDataUrl"],
+                    format!("data:audio/mpeg;base64,{}", STANDARD.encode(&data))
+                );
+                let url = s(&preview, "audioUrl");
+                assert_eq!(
+                    fs::read(
+                        app.root
+                            .join("audio_cache")
+                            .join(url.rsplit('/').next().unwrap())
+                    )?,
+                    data.as_bytes()
+                );
+                urls.push(url.to_string());
+            }
+            assert_ne!(urls[0], urls[2]);
+            assert_eq!(urls[1], urls[3]);
+            assert_ne!(urls[1], urls[4]);
+            assert_eq!(urls[2], urls[5]);
+            assert_eq!(urls[1], urls[6]);
+        }
+        app.sync_rpc(
+            "providerSave",
+            &json!({"section":"tts", "engine":"ai","backend":"openai",
+            "ttsBaseURL":"http://localhost/v1","voice":"","englishAiVoice":""}),
+        )?;
+        let japanese = app.speak("tts", &json!({"text":"A","lang":"ja"})).await?;
+        let english = app.speak("tts", &json!({"text":"A","lang":"en"})).await?;
+        assert_ne!(japanese["audioUrl"], english["audioUrl"]);
+        assert!(english.get("audioDataUrl").is_none());
+        let cached = app.speak("tts", &json!({"text":"A","lang":"en"})).await?;
+        assert_eq!(cached["cached"], true);
+        assert_eq!(cached["audioUrl"], english["audioUrl"]);
+        let wav = app
+            .speak(
+                "providerPreview",
+                &json!({"engine":"ai","backend":"voicevox",
+            "ttsBaseURL":"http://localhost:50021","voice":""}),
+            )
+            .await?;
+        assert_eq!(
+            wav["audioDataUrl"],
+            format!(
+                "data:audio/wav;base64,{}",
+                STANDARD.encode(b"RIFF1234WAVE1234")
+            )
+        );
+        let error = app
+            .speak(
+                "providerPreview",
+                &json!({"engine":"ai","backend":"minimax",
+            "ttsModel":"auth-error","ttsKey":"fixture"}),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("1004")
+                && error.contains("api.minimaxi.com")
+                && error.contains("api.minimax.io")
+        );
+        Ok(())
+    };
+    providers::FIXTURE_RESPONSE.scope(fixture, verify).await
 }
 
 #[cfg(windows)]
@@ -490,8 +691,16 @@ fn legacy_deck_progress_matches_bookshelf_filters_and_survives_migration() -> Re
         "sortOrder":2,"archived":true,"pinned":true,"total":5,"newCount":1,"learningCount":3,
         "masteredCount":1,"dueCount":2,"starredCount":2,"mistakesCount":2,"completedToday":2})
     );
-    assert_eq!(app.sync_rpc("searchCards", &json!({"deckId":"all","cardIds":["learn"]}))?["total"], 0);
-    for (filter, count) in [("learning", 3), ("mastered", 1), ("mistakes", 2), ("due", 2)] {
+    assert_eq!(
+        app.sync_rpc("searchCards", &json!({"deckId":"all","cardIds":["learn"]}))?["total"],
+        0
+    );
+    for (filter, count) in [
+        ("learning", 3),
+        ("mastered", 1),
+        ("mistakes", 2),
+        ("due", 2),
+    ] {
         let view = app.sync_rpc("searchCards", &json!({"deckId":"d","stateFilter":filter}))?;
         assert_eq!(view["total"], count, "{filter}");
     }
@@ -794,4 +1003,98 @@ fn scoped_study_undo_keeps_later_dictation_and_filters_suspended_resume() -> Res
     assert_eq!(visible["total"], 1);
     assert_eq!(visible["cards"][0]["id"], *other);
     Ok(())
+}
+
+#[tokio::test]
+async fn completion_strips_think_tags_for_chat_and_extraction() -> Result<()> {
+    assert_eq!(providers::strip_think("普通回复"), "普通回复");
+    assert_eq!(
+        providers::strip_think("<think>内部推理\n多行</think>\n正式回复"),
+        "正式回复"
+    );
+    assert_eq!(
+        providers::strip_think("<THINK>only thoughts</THINK>  "),
+        ""
+    );
+    assert_eq!(
+        providers::strip_think("<think>unclosed reasoning truncated"),
+        ""
+    );
+    assert_eq!(
+        providers::strip_think("讲解里提到的 <think>示例</think> 保留"),
+        "讲解里提到的 <think>示例</think> 保留"
+    );
+
+    fn fixture(req: &reqwest::Request) -> Result<Vec<u8>> {
+        let body: J = serde_json::from_slice(req.body().unwrap().as_bytes().unwrap())?;
+        let prompt = body["messages"][1]["content"].as_str().unwrap_or("");
+        let (content, reason) = if prompt.contains("EMPTY") {
+            ("<think>only reasoning</think>", "length")
+        } else if prompt.contains("桜") {
+            (
+                "<think>分析词条\n格式检查</think>\n[{\"word\":\"桜\",\"reading\":\"さくら\",\"meaning\":\"樱花\"}]",
+                "stop",
+            )
+        } else {
+            ("<THINK>推理中</THINK>\n这是干净的中文解释。", "stop")
+        };
+        Ok(serde_json::to_vec(&json!({
+            "choices": [{"message": {"content": content}, "finish_reason": reason}]
+        }))?)
+    }
+
+    let client = providers::client()?;
+    let config = json!({"baseURL": "https://api.minimaxi.com/v1", "model": "MiniMax-M3.1-Flash", "persona": "老师"});
+    providers::FIXTURE_RESPONSE
+        .scope(fixture, async {
+            let reply = providers::chat(
+                &client,
+                &config,
+                "fixture-key",
+                &json!({"task": "chat", "question": "解释一下"}),
+            )
+            .await?;
+            assert_eq!(reply, "这是干净的中文解释。");
+
+            let cards = providers::extract(
+                &client,
+                &config,
+                "fixture-key",
+                &json!({"text": "桜", "lang": "ja"}),
+            )
+            .await?;
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0]["word"], "桜");
+
+            let truncated = providers::chat(
+                &client,
+                &config,
+                "fixture-key",
+                &json!({"task": "chat", "question": "EMPTY"}),
+            )
+            .await
+            .unwrap_err();
+            assert!(truncated.to_string().contains("思考耗时过长"));
+            Ok(())
+        })
+        .await
+}
+
+#[test]
+fn external_url_allows_only_safe_https_links() {
+    assert_eq!(
+        external_url(" https://platform.minimaxi.com/user-center/basic-information/interface-key ").unwrap(),
+        "https://platform.minimaxi.com/user-center/basic-information/interface-key"
+    );
+    for bad in [
+        "",
+        "http://platform.minimaxi.com/",
+        "file:///C:/Windows/win.ini",
+        "javascript:alert(1)",
+        "https://user:pass@example.com/",
+        "https://example.com/a\\b",
+        "https://example.com/a b",
+    ] {
+        assert!(external_url(bad).is_err(), "{bad}");
+    }
 }

@@ -114,7 +114,42 @@ import Foundation
     try verify(cached.flag("cached") && cached.str("audioUrl") == clip.str("audioUrl") && requests.count == count, "offline replay")
     let preview = try await rpc("providerPreview", ["backend": "minimax", "ttsBaseURL": "https://mini.example/v1"])
     try verify(!preview.str("audioUrl").isEmpty && header() == nil && requests.last?.url?.path == "/v1/t2a_v2", "MiniMax and draft isolation")
-    _ = try await rpc("providerSave", ["backend": "voicevox", "ttsBaseURL": "http://127.0.0.1:50021", "voice": "3"])
+    for backend in ["minimax", "openai"] {
+        var draft: Row = ["engine": "ai", "backend": backend, "voice": "", "englishAiVoice": ""]
+        func checkVoice(_ lang: String, _ expected: String) async throws -> String {
+            draft["lang"] = lang
+            let result = try await rpc("providerPreview", draft)
+            let body = try ProviderHTTP.object(requests.last!.httpBody!)
+            let actual = backend == "minimax" ? (body["voice_setting"] as? Row)?.str("voice_id") : body.str("voice")
+            try verify(actual == expected, "\(backend) sends \(expected) for \(lang)")
+            return result.str("audioUrl")
+        }
+        let ja = backend == "minimax" ? "Japanese_KindLady" : "alloy"
+        let en = backend == "minimax" ? "English_Graceful_Lady" : "alloy"
+        let firstJa = try await checkVoice("ja", ja)
+        let firstEn = try await checkVoice("en", en)
+        draft["voice"] = "custom-ja"
+        let customJa = try await checkVoice("ja", "custom-ja")
+        let sameEn = try await checkVoice("en", en)
+        draft["englishAiVoice"] = "custom-en"
+        let customEn = try await checkVoice("en", "custom-en")
+        let sameJa = try await checkVoice("ja", "custom-ja")
+        try verify(customJa != firstJa && sameEn == firstEn && customEn != firstEn && sameJa == customJa,
+                   "cache tracks only the effective voice for its language")
+        draft["voice"] = ja
+        draft["englishAiVoice"] = en
+        let explicitJa = try await checkVoice("ja", ja)
+        let explicitEn = try await checkVoice("en", en)
+        try verify(explicitJa == firstJa && explicitEn == firstEn, "explicit and automatic voices share cache")
+    }
+    _ = try await rpc("providerSave", ["englishAiVoice": "saved-en"])
+    let reloadedSpeech = try Providers(directory: root, qa: true)
+    try verify(reloadedSpeech.settings.current.englishAiVoice == "saved-en", "English AI voice persists")
+    var oldConfig = try ProviderHTTP.object(JSONEncoder().encode(provider.settings.current))
+    oldConfig.removeValue(forKey: "englishAiVoice")
+    let migrated = try JSONDecoder().decode(ProviderConfig.self, from: jsonData(oldConfig))
+    try verify(migrated.effectiveVoice(lang: "en") == "alloy", "older configurations keep an English default")
+    _ = try await rpc("providerSave", ["backend": "voicevox", "ttsBaseURL": "http://127.0.0.1:50021", "voice": ""])
     let requestCount = requests.count
     let englishFallback = try await rpc("tts", ["text":"begin", "lang":"en"])
     try verify(englishFallback.flag("spoken") && requests.count == requestCount, "English bypasses VOICEVOX")
@@ -138,6 +173,9 @@ import Foundation
     try rejects("unsupported speed") { _ = try provider.settings.current.editing(["rate": 1.35]) }
     try rejects("short WAV") { _ = try ProviderAudio.encodeWAV(Data("RIFF".utf8)) }
     lock.withLock { rejectSpeech = true }
+    var previewError: Error?
+    do { _ = try await rpc("providerPreview") } catch { previewError = error }
+    try verify(previewError?.localizedDescription == "模拟连接失败。", "AI preview surfaces provider error")
     let fallback = try await rpc("tts", ["text": "音声がない"])
     try verify(fallback.flag("spoken") && !fallback.str("notice").isEmpty, "failed backend falls back to system")
     var preCacheFailed = false
@@ -151,4 +189,17 @@ import Foundation
     try verify(ttsOnly.flag("ttsReady") && (ttsOnly["config"] as? Row)?.str("model") == "qwen2.5:7b", "tts-only save preserves chat config")
     let queuedSpeech = try await rpc("tts", ["text": "続けて読む", "queue": true])
     try verify(queuedSpeech.flag("spoken"), "queued system speech")
+
+    // Verify <think> reasoning tag stripping (MiniMax-M3, DeepSeek reasoner, etc.).
+    try verify(Providers.stripThinkTags("普通回复") == "普通回复", "plain text unchanged")
+    try verify(Providers.stripThinkTags("<think>第一步\n第二步</think>\n正式讲解") == "正式讲解", "multiline think block stripped")
+    try verify(Providers.stripThinkTags("<THINK>plan</THINK> [{\"word\":\"猫\",\"reading\":\"ねこ\",\"meaning\":\"猫\"}]").hasPrefix("["), "case-insensitive think stripped before JSON")
+    try verify(Providers.stripThinkTags("<think>only thinking</think>").isEmpty, "think-only content becomes empty")
+    try verify(Providers.stripThinkTags("<think>unclosed reasoning truncated").isEmpty, "unclosed leading think block stripped")
+    try verify(Providers.stripThinkTags("例句里包含 <think>标签</think> 示例") == "例句里包含 <think>标签</think> 示例", "mid-content literal think preserved")
+    let thinkProvider = try Providers(testDirectory: root) { _ in
+        try jsonData(["choices": [["message": ["content": "<think>思考中</think>\n[{\"word\":\"桜\",\"reading\":\"さくら\",\"meaning\":\"樱花\"}]"]]]])
+    }
+    let thinkCards = try await thinkProvider.extractDeck(text: "桜", lang: "ja")
+    try verify(thinkCards.count == 1 && thinkCards[0].str("word") == "桜", "deck extraction strips think tags")
 }

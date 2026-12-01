@@ -13,8 +13,8 @@ use std::{
 use unicode_normalization::UnicodeNormalization;
 
 fn defaults() -> J {
-    json!({"baseURL":"https://api.deepseek.com/v1","model":"deepseek-chat","persona":"你是一位专业、简洁的日语和英语老师。默认用中文讲解，按词条语言举例。",
-    "engine":"system","backend":"openai","ttsBaseURL":"https://api.openai.com/v1","ttsModel":"tts-1","voice":"alloy","systemVoice":"","englishVoice":"","englishLocale":"en-US","rate":1.0})
+    json!({"baseURL":"https://api.deepseek.com/v1","model":"deepseek-flash","persona":"你是一位专业、简洁的日语和英语老师。默认用中文讲解，按词条语言举例。",
+    "engine":"system","backend":"openai","ttsBaseURL":"https://api.openai.com/v1","ttsModel":"tts-1","voice":"","englishAiVoice":"","systemVoice":"","englishVoice":"","englishLocale":"en-US","rate":1.0})
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Saved {
@@ -30,7 +30,7 @@ fn local(base: &str) -> bool {
         .is_some_and(|u| matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
 }
 fn endpoint(raw: &str) -> Result<String> {
-    let url = Url::parse(raw)?;
+    let url = Url::parse(raw).context("提供商地址无效，请填写完整的 Base URL")?;
     ensure!(
         raw.len() <= 2048
             && !raw.contains('\\')
@@ -45,10 +45,52 @@ fn endpoint(raw: &str) -> Result<String> {
     );
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
-fn edit(config: &J, args: &J) -> Result<J> {
+fn effective_voice<'a>(config: &'a J, lang: &str) -> &'a str {
+    let custom = s(
+        config,
+        if lang == "en" {
+            "englishAiVoice"
+        } else {
+            "voice"
+        },
+    );
+    if !custom.is_empty() {
+        return custom;
+    }
+    match (s(config, "backend"), lang) {
+        ("minimax", "en") => "English_Graceful_Lady",
+        ("minimax", _) => "Japanese_KindLady",
+        ("voicevox", _) => "3",
+        _ => "alloy",
+    }
+}
+
+fn edit(config: &J, args: &J, chat: bool, tts: bool) -> Result<J> {
     let mut next = defaults();
     for (k, v) in next.as_object_mut().unwrap() {
-        let field = args.get(k).or(config.get(k));
+        let enabled = if matches!(k.as_str(), "baseURL" | "model" | "persona") {
+            chat
+        } else {
+            tts
+        };
+        if !enabled {
+            *v = config[k].clone();
+            continue;
+        }
+        let switched_voice_backend = matches!(k.as_str(), "voice" | "englishAiVoice")
+            && args
+                .get("backend")
+                .is_some_and(|backend| backend != &config["backend"]);
+        let field = args.get(k).or_else(|| {
+            if switched_voice_backend {
+                None
+            } else {
+                config.get(k)
+            }
+        });
+        if k == "englishAiVoice" && field.is_some_and(J::is_null) {
+            continue;
+        }
         if let Some(value) = field {
             if k == "rate" {
                 ensure!(
@@ -66,26 +108,27 @@ fn edit(config: &J, args: &J) -> Result<J> {
             }
         }
     }
-    for k in ["baseURL", "ttsBaseURL"] {
-        next[k] = json!(endpoint(s(&next, k))?)
+    if chat {
+        next["baseURL"] = json!(endpoint(s(&next, "baseURL"))?);
+        ensure!(!s(&next, "model").is_empty(), "请填写 AI 模型名称");
     }
-    ensure!(
-        !s(&next, "model").is_empty()
-            && ["en-US", "en-GB"].contains(&s(&next, "englishLocale"))
-            && ["openai", "minimax", "voicevox"].contains(&s(&next, "backend"))
-            && ["system", "ai"].contains(&s(&next, "engine")),
-        "模型或语音设置无效"
-    );
-    if s(&next, "backend") == "voicevox" {
+    if tts {
+        next["ttsBaseURL"] = json!(endpoint(s(&next, "ttsBaseURL"))?);
         ensure!(
-            local(s(&next, "ttsBaseURL")) && s(&next, "voice").parse::<u32>().is_ok(),
-            "VOICEVOX 需要本地端点和说话人编号"
-        )
-    } else if s(&next, "engine") == "ai" {
-        ensure!(
-            !s(&next, "voice").is_empty() && !s(&next, "ttsModel").is_empty(),
-            "请填写语音模型和音色"
-        )
+            ["en-US", "en-GB"].contains(&s(&next, "englishLocale"))
+                && ["openai", "minimax", "voicevox"].contains(&s(&next, "backend"))
+                && ["system", "ai"].contains(&s(&next, "engine")),
+            "语音设置无效"
+        );
+        if s(&next, "backend") == "voicevox" {
+            ensure!(
+                local(s(&next, "ttsBaseURL"))
+                    && effective_voice(&next, "ja").parse::<u32>().is_ok(),
+                "VOICEVOX 需要本地端点和有效的说话人编号"
+            );
+        } else if s(&next, "engine") == "ai" {
+            ensure!(!s(&next, "ttsModel").is_empty(), "请填写语音模型");
+        }
     }
     Ok(next)
 }
@@ -117,22 +160,55 @@ fn forget(id: &str) -> Result<()> {
 pub struct Providers {
     file: PathBuf,
     saved: Saved,
+    config_warning: Option<String>,
 }
 impl Providers {
     pub fn load(root: &Path) -> Result<Self> {
         let file = root.join("provider-settings.json");
-        let mut saved: Saved = if file.exists() {
-            serde_json::from_slice(&fs::read(&file)?)?
-        } else {
-            Saved {
-                config: defaults(),
-                complete: false,
-                refs: [None, None],
-                retired: vec![],
-            }
+        let fallback = || Saved {
+            config: defaults(),
+            complete: false,
+            refs: [None, None],
+            retired: vec![],
         };
-        saved.config = edit(&saved.config, &J::Null)?;
-        Ok(Self { file, saved })
+        let (saved, config_warning) = match fs::read(&file) {
+            Ok(bytes) => {
+                let decode = || -> Result<Saved> {
+                    let mut saved: Saved = serde_json::from_slice(&bytes)?;
+                    ensure!(saved.config.is_object(), "配置格式无效");
+                    saved.config = edit(&saved.config, &J::Null, true, true)?;
+                    Ok(saved)
+                };
+                match decode() {
+                    Ok(saved) => (saved, None),
+                    Err(_) => {
+                        let mut recovered = fallback();
+                        if let Ok(partial) = serde_json::from_slice::<Saved>(&bytes) {
+                            recovered.retired = partial.retired;
+                            for r in partial.refs.into_iter().flatten() {
+                                if !recovered.retired.contains(&r) {
+                                    recovered.retired.push(r);
+                                }
+                            }
+                        }
+                        (
+                            recovered,
+                            Some(
+                                "AI 与语音配置文件损坏，已恢复默认设置。请在偏好设置中重新保存。"
+                                    .into(),
+                            ),
+                        )
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (fallback(), None),
+            Err(e) => return Err(e).context("无法读取提供商配置"),
+        };
+        Ok(Self {
+            file,
+            saved,
+            config_warning,
+        })
     }
     pub fn status(&self) -> J {
         let c = &self.saved.config;
@@ -142,17 +218,30 @@ impl Providers {
                 .is_some_and(|id| entry(id).and_then(|e| Ok(e.get_password()?)).is_ok())
         };
         let (chat, tts) = (ready(0), ready(1));
-        json!({"config":c,"setupComplete":self.saved.complete,"qa":false,"chatKeyMask":if chat{"••••••••"}else{""},"ttsKeyMask":if tts{"••••••••"}else{""},
+        let mut status = json!({"config":c,"setupComplete":self.saved.complete,"qa":false,"chatKeyMask":if chat{"••••••••"}else{""},"ttsKeyMask":if tts{"••••••••"}else{""},
             "chatReady":chat||local(s(c,"baseURL")),"ttsReady":tts||s(c,"engine")=="system"||local(s(c,"ttsBaseURL")),"model":c["model"],
-            "voice":if s(c,"engine")=="system"{"系统语音"}else{s(c,"voice")},"ankiAvailable":anki::profiles().is_ok_and(|v|!v.is_empty()),"source":"BYOK"})
+            "voice":if s(c,"engine")=="system"{"系统语音"}else{effective_voice(c,"ja")},"ankiAvailable":anki::profiles().is_ok_and(|v|!v.is_empty()),"source":"BYOK"});
+        if let Some(warning) = &self.config_warning {
+            status["configWarning"] = json!(warning);
+        }
+        status
     }
     pub fn save(&mut self, args: &J) -> Result<J> {
         let mut next = self.saved.clone();
-        next.config = edit(&next.config, args)?;
+        let (chat, tts) = match s(args, "section") {
+            "" => (true, true),
+            "chat" => (true, false),
+            "tts" => (false, true),
+            _ => bail!("未知提供商分区"),
+        };
+        next.config = edit(&next.config, args, chat, tts)?;
         next.complete = true;
         let mut staged = Vec::new();
         let saved = (|| -> Result<()> {
             for (idx, (_, clear)) in KEY_FIELDS.iter().enumerate() {
+                if (idx == 0 && !chat) || (idx == 1 && !tts) {
+                    continue;
+                }
                 let changed = binding(&next.config, idx) != binding(&self.saved.config, idx);
                 let key = input(args, idx)?;
                 let disabled = idx == 1 && s(&next.config, "backend") == "voicevox";
@@ -181,14 +270,15 @@ impl Providers {
             return Err(e);
         }
         self.saved = next;
+        self.config_warning = None;
         if !self.saved.retired.is_empty() {
             self.saved.retired.retain(|id| forget(id).is_err());
             atomic(&self.file, &serde_json::to_vec(&self.saved)?)?;
         }
         Ok(self.status())
     }
-    pub fn config(&self, args: &J) -> Result<J> {
-        edit(&self.saved.config, args)
+    pub fn config(&self, args: &J, idx: usize) -> Result<J> {
+        edit(&self.saved.config, args, idx == 0, idx == 1)
     }
 
     pub fn credential(&self, c: &J, args: &J, idx: usize) -> Result<String> {
@@ -212,7 +302,7 @@ impl Providers {
     }
 
     pub fn snapshot(&self, args: &J, idx: usize) -> Result<(J, String)> {
-        let c = self.config(args)?;
+        let c = self.config(args, idx)?;
         let key = self.credential(&c, args, idx)?;
         Ok((c, key))
     }
@@ -235,16 +325,28 @@ fn request(client: &Client, base: &str, route: &str, key: &str) -> Result<Reques
         request.bearer_auth(key)
     })
 }
+// Tests exercise the complete RPC path with deterministic HTTP responses, including offline hosts.
+#[cfg(test)]
+tokio::task_local! { pub static FIXTURE_RESPONSE: fn(&reqwest::Request) -> Result<Vec<u8>>; }
+
 async fn response(req: RequestBuilder, limit: usize) -> Result<Vec<u8>> {
+    #[cfg(test)]
+    if let Ok(fixture) = FIXTURE_RESPONSE.try_with(|f| *f) {
+        return fixture(&req.build()?);
+    }
     let mut res = req
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("服务请求失败，请检查网络与端点"))?;
-    ensure!(
-        res.status().is_success(),
-        "服务请求失败 (HTTP {})",
-        res.status().as_u16()
-    );
+    match res.status().as_u16() {
+        200..=299 => (),
+        n @ (401 | 403) => bail!("服务认证失败（HTTP {n}），请核对 API Key、节点与模型权限"),
+        402 | 429 => bail!(
+            "服务余额不足或请求受限（HTTP {}），请检查账户",
+            res.status().as_u16()
+        ),
+        n => bail!("服务请求失败（HTTP {n}），请检查地址、模型或服务状态"),
+    }
     let mut data = Vec::new();
     while let Some(chunk) = res
         .chunk()
@@ -256,6 +358,17 @@ async fn response(req: RequestBuilder, limit: usize) -> Result<Vec<u8>> {
     }
     Ok(data)
 }
+pub fn strip_think(raw: &str) -> String {
+    static LEADING_THINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?is)^(?:\s*<think>.*?</think>\s*)+").unwrap()
+    });
+    static UNCLOSED_THINK: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?is)^\s*<think>.*$").unwrap());
+    let after_closed = LEADING_THINK.replace(raw, "");
+    let after_unclosed = UNCLOSED_THINK.replace(&after_closed, "");
+    after_unclosed.trim().to_owned()
+}
+
 pub async fn completion(
     client: &Client,
     c: &J,
@@ -283,11 +396,17 @@ pub async fn completion(
             "模型输出不完整，请分批重试"
         )
     }
-    Ok(choice["message"]["content"]
+    let raw = choice["message"]["content"]
         .as_str()
-        .filter(|s| !s.is_empty())
-        .context("AI 没有返回正文")?
-        .to_string())
+        .unwrap_or("");
+    let cleaned = strip_think(raw);
+    if cleaned.is_empty() {
+        if choice["finish_reason"] == "length" {
+            bail!("模型思考耗时过长导致正文未输出完成，请缩短上下文或重试");
+        }
+        bail!("AI 没有返回正文");
+    }
+    Ok(cleaned)
 }
 pub fn parse_cards(input: &str) -> Result<Vec<J>> {
     ensure!(input.len() <= 3_000_000, "响应过大");
@@ -460,7 +579,7 @@ pub async fn chat(client: &Client, c: &J, key: &str, a: &J) -> Result<String> {
         }
     }
     msg.push(json!({"role":"user","content":format!("已读上下文：\n{}\n请求：{}",s(a,"context").chars().take(16000).collect::<String>(),s(a,"question").chars().take(10000).collect::<String>())}));
-    completion(client, c, key, msg, 1800).await
+    completion(client, c, key, msg, 4096).await
 }
 pub async fn audio(
     client: &Client,
@@ -474,20 +593,13 @@ pub async fn audio(
     let base = s(c, "ttsBaseURL");
     let backend = s(c, "backend");
     let wav = backend == "voicevox";
+    let voice = effective_voice(c, lang);
     let name = format!(
         "tts-{}.{}",
         digest(
-            json!([
-                backend,
-                base,
-                c["ttsModel"],
-                c["voice"],
-                c["rate"],
-                lang,
-                text
-            ])
-            .to_string()
-            .as_bytes()
+            json!([backend, base, c["ttsModel"], voice, c["rate"], lang, text])
+                .to_string()
+                .as_bytes()
         ),
         if wav { "wav" } else { "mp3" }
     );
@@ -499,7 +611,7 @@ pub async fn audio(
     let key = key()?;
     let bytes = match backend {
         "voicevox" => {
-            let speaker = s(c, "voice");
+            let speaker = voice;
             let query = response(
                 request(client, base, "audio_query", "")?
                     .query(&[("speaker", speaker), ("text", text)]),
@@ -520,19 +632,21 @@ pub async fn audio(
         }
         "minimax" => {
             let body = json!({"model":c["ttsModel"],"text":text,"stream":false,"language_boost":if lang=="ja"{"Japanese"}else{"English"},"output_format":"hex",
-            "voice_setting":{"voice_id":c["voice"],"speed":c["rate"]},"audio_setting":{"sample_rate":32000,"bitrate":128000,"format":"mp3","channel":1}});
+            "voice_setting":{"voice_id":voice,"speed":c["rate"]},"audio_setting":{"sample_rate":32000,"bitrate":128000,"format":"mp3","channel":1}});
             let r: J = serde_json::from_slice(
                 &response(
                     request(client, base, "t2a_v2", &key)?.json(&body),
                     32_000_000,
                 )
                 .await?,
-            )?;
+            )
+            .context("MiniMax 未返回有效的语音响应，请检查服务节点")?;
             let code = int(&r["base_resp"], "status_code");
             if code != 0 {
                 let msg = s(&r["base_resp"], "status_msg");
                 let lower = msg.to_ascii_lowercase();
-                if code == 1004 || lower.contains("login fail") || lower.contains("invalid api key") {
+                if code == 1004 || lower.contains("login fail") || lower.contains("invalid api key")
+                {
                     bail!("MiniMax 认证失败（{code}）：国内平台账号请填 https://api.minimaxi.com/v1，国际账号请填 https://api.minimax.io/v1，并确认填写的是开放平台 API Key。");
                 }
                 if msg.is_empty() {
@@ -540,10 +654,15 @@ pub async fn audio(
                 }
                 bail!("MiniMax 语音服务返回错误（{code}：{msg}）。请检查 Base URL、音色 Voice ID 与余额。");
             }
-            hex::decode(r["data"]["audio"].as_str().context("缺少语音数据")?)?
+            hex::decode(
+                r["data"]["audio"]
+                    .as_str()
+                    .context("MiniMax 未返回语音数据")?,
+            )
+            .context("MiniMax 返回的音频编码无效")?
         }
         _ => {
-            let body = json!({"model":c["ttsModel"],"input":text,"voice":c["voice"],"response_format":"mp3","speed":c["rate"]});
+            let body = json!({"model":c["ttsModel"],"input":text,"voice":voice,"response_format":"mp3","speed":c["rate"]});
             response(
                 request(client, base, "audio/speech", &key)?.json(&body),
                 24_000_000,
@@ -560,6 +679,11 @@ pub async fn audio(
         },
         "服务返回的音频无效"
     );
-    atomic(&path, &bytes)?;
-    Ok(json!({"audioUrl":url,"cached":false}))
+    atomic(&path, &bytes).context("无法写入语音缓存")?;
+    let mut result = json!({"audioUrl":url,"cached":false});
+    if refresh {
+        let mime = if wav { "audio/wav" } else { "audio/mpeg" };
+        result["audioDataUrl"] = json!(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)));
+    }
+    Ok(result)
 }
