@@ -7,6 +7,7 @@ const paths = {
   dictation: '<path d="M2 8.5v3m3-6v9m3.4-12v15m3.5-12v9m3.3-11v12m3-8v4"/>',
   reader: '<path d="M10 5.2Q6 2.6 2 4.2v11.5q4-1.4 8 1 4-2.4 8-1V4.2q-4-1.6-8 1Zm0 0v11.2"/>',
   lexicon: '<rect x="2" y="3" width="4" height="14" rx="1.2"/><rect x="7" y="3" width="4" height="14" rx="1.2"/><path d="m12 5 3.5-1 3 12-3.5 1z"/>',
+  settings: '<path d="M3 5h14M3 10h14M3 15h14"/><path d="M7 3v4m6 1v4m-6 1v4" stroke-width="3"/>',
   analytics: '<path d="M3 17h14"/><rect x="3" y="10" width="2.8" height="4.5" rx=".7"/><rect x="8.5" y="6.5" width="2.8" height="8" rx=".7"/><rect x="14" y="3" width="2.8" height="11.5" rx=".7"/>',
   deck: '<path d="M5 2.7h9.5a1.4 1.4 0 0 1 1.4 1.4v12.8H5a2 2 0 0 1-2-2V5a2.3 2.3 0 0 1 2-2.3Zm-1.6 12q.5-1.4 2.2-1.4h10M7 3v7l2-1.3 2 1.3v-7"/>',
   exam: '<rect x="4" y="3.5" width="12" height="14" rx="2"/><path d="M7.5 2.5h5V5h-5zM7 8h6m-6 3h6m-6 3h3"/>',

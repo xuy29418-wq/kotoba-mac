@@ -335,7 +335,7 @@ details:not([open]) summary .symbol { transform: rotate(-90deg); }
 .queue-row + .queue-row:not(.active)::after { content: ""; position: absolute; bottom: 0; left: 29px; right: 12px; border-bottom: .5px solid var(--hairline); }
 .queue-marker { flex: none; width: 10px; color: var(--fg-muted); font-size: 11px; }
 .queue-row.active .queue-marker { font-size: 8px; color: var(--icon-tint); }
-.queue-row div { min-width: 0; }
+.queue-row > :last-child { min-width: 0; }
 .queue-row strong, .queue-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-row strong { font-size: 14px; font-weight: 550; }
 .queue-row small { margin-top: 3px; color: var(--fg-secondary); font-size: 12px; }
@@ -1785,3 +1785,107 @@ ruby rt {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Keep reveal clicks in the scrollable card and ratings in their own fixed-height row. */
+.platform-windows .study-shell .study-dock {
+  position: static;
+  transform: none;
+  width: min(100%, 660px);
+  max-width: none;
+  margin: 0 auto;
+  flex: 0 0 80px;
+  padding: 8px clamp(8px, 2vw, 24px) 16px;
+  box-sizing: border-box;
+}
+.platform-windows .study-stage-center .flashcard { padding-bottom: 24px; }
+.platform-windows .study-dock .rating-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(4px, 1vw, 12px);
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.platform-windows .study-dock .rate-btn {
+  min-width: 0;
+  height: 56px;
+  padding: 0 3px;
+  gap: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  box-shadow: none;
+}
+.platform-windows .study-dock .rate-btn:is(:hover, :focus-visible) { background: var(--bg-hover); }
+.platform-windows .card-top-quiet .dock-undo {
+  margin-left: auto;
+  margin-right: 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+}
+.platform-windows button.queue-row {
+  width: 100%;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.platform-windows button.queue-row:not(.active) { background: transparent; }
+.platform-windows button.queue-row:not(.active):hover { background: var(--bg-hover); }
+.platform-windows button.queue-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.platform-windows .study-stage-center { scrollbar-gutter: stable both-edges; }
+.platform-windows .flashcard.anim-card-enter { animation: none; }
+.win-word-prompt { padding-top: clamp(14px, 4vh, 38px); }
+.win-word-prompt[id] { cursor: pointer; }
+.win-word-prompt p { margin: 10px 0 18px; color: var(--fg-secondary); }
+.win-word-prompt + .card-back-stage { padding-top: 10px; }
+.win-answer-lead { display: grid; gap: 6px; }
+.win-answer-lead > span { color: var(--fg-secondary); }
+.win-word-details { border-top: 1px solid var(--hairline); padding-top: 10px; }
+.win-word-details summary, .platform-windows .examples-list summary { width: fit-content; cursor: pointer; color: var(--fg-secondary); padding: 6px 0; }
+.win-word-details[open] .back-top-row { margin: 10px 0; }
+.platform-windows #queue-toggle { width: auto; gap: 4px; padding-inline: 8px; }
+.platform-windows #pane-analytics .analytics-two-col:last-child { grid-template-columns: 1fr; }
+.win-settings { width: 100%; max-width: 880px; }
+.win-settings h2 { margin: 0 0 12px; font-size: 16px; }
+.win-settings .wrap-row { gap: 8px; }
+.platform-windows #dict-input {
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+.platform-windows #dict-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.win-settings .setting-row { min-height: 44px; gap: 16px; align-items: center; }
+.win-settings .setting-row + .setting-row { border-top: 1px solid var(--hairline); }
+.win-settings .setting-row > label[for] { flex: 1; padding-block: 8px; cursor: pointer; }
+.win-settings .settings-form { gap: 4px; }
+.win-settings .wrap-row { margin-top: 8px; }
+.win-settings .wrap-row button { min-height: 36px; }
+.win-settings .apple-switch:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 20px; }
+.preferences-layout { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 22px; }
+.preferences-index { display: grid; gap: 4px; }
+.preferences-index button, .dict-options summary {
+  padding: 7px 11px; border: 0; border-radius: 9px; font: inherit; text-align: left;
+  cursor: pointer; color: var(--fg-secondary); background: transparent;
+}
+.preferences-index button[aria-current], .preferences-index button:hover, .dict-options summary:hover { background: var(--selection); color: var(--fg-primary); }
+.dict-options > summary { list-style: disclosure-closed; }
+.dict-options[open] > summary { list-style: disclosure-open; }
+.dict-options > .row-gap-sm { display: grid; gap: 8px; padding: 8px 11px; }
+@container (max-width: 600px) {
+  .preferences-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .preferences-index { display: flex; flex-wrap: wrap; }
+}
+.guide-topics details + details { border-top: 1px solid var(--hairline); }
+.guide-topics summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
+.guide-topics ol { padding-left: 22px; line-height: 1.65; }
+.guide-topics li + li { margin-top: 8px; }
+.guide-topics button { margin: 12px 0 16px; }
+.platform-windows #open-guide { width: auto; white-space: nowrap; padding: 3px 7px; }

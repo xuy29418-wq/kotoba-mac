@@ -2,7 +2,7 @@ import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js'
 // ⌘1 High-Speed FSRS-5 Study Stage — Editorial clarity, guided flow, and inline IME dictation mode.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, rpc, iosShell, haptic, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, rpc, windowsShell, iosShell, haptic, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -28,6 +28,7 @@ export class StudyView {
     this.aiDrawer = aiDrawer;
 
     this.queue = [];
+    this.queueIndex = 0;
     this.completed = [];
     this.requestId = 0;
     this.onCardsChanged = onCardsChanged;
@@ -47,15 +48,28 @@ export class StudyView {
   }
 
   get currentCard() {
-    return this.queue[0] || null;
+    return this.queue[this.queueIndex] || null;
   }
 
-  async loadQueue({ resetExtra = false, cram = false, overrideDeckId = null } = {}) {
+  selectQueueCard(index) {
+    if (!this.queue[index] || index === this.queueIndex || this.busyRating) return;
+    this.queueIndex = index;
+    this.revealed = false;
+    this.recallResult = null;
+    this.editingNote = false;
+    this.render();
+    this.onCardPresented();
+  }
+
+  async loadQueue({ resetExtra = false, cram = false, overrideDeckId = null, resume = false } = {}) {
     const requestId = ++this.requestId;
     if (resetExtra) this.extraNew = 0;
+    const previousCram = this.cramMode;
     this.cramMode = cram;
     const st = this.getState();
     const deckId = overrideDeckId || st.settings.activeDeckId || 'all';
+    const previous = resume && this.loadedDeck === deckId && previousCram === cram ? this.currentCard : null;
+    const wasRevealed = this.revealed;
     try {
       const res = await rpc('getStudyQueue', {
         deckId,
@@ -64,14 +78,17 @@ export class StudyView {
       });
       if (requestId !== this.requestId) return;
       this.completed = res.completed || [];
+      this.loadedDeck = deckId;
       this.queue = Array.isArray(res?.cards) ? res.cards : [];
+      const previousIndex = previous ? this.queue.findIndex(c => c.id === previous.id) : -1;
+      this.queueIndex = Math.max(0, previousIndex);
       this.counts = res?.counts || { intraday: 0, due: 0, newAvailable: 0, completedToday: 0 };
-      this.revealed = false;
+      this.revealed = previousIndex >= 0 && wasRevealed;
       this.recallResult = null;
       this.editingNote = false;
       this.cardShownAt = performance.now();
       this.render();
-      this.onCardPresented();
+      if (!this.revealed) this.onCardPresented();
     } catch (err) {
       this.container.innerHTML = `<div class="empty-stage">加载学习队列失败：${escapeHtml(err.message || err)}</div>`;
     }
@@ -114,8 +131,10 @@ export class StudyView {
     const card = this.currentCard;
     if (!card || this.revealed) return;
     haptic();
+    const scrollTop = this.container.querySelector('.study-stage-center')?.scrollTop || 0;
     this.revealed = true;
     this.render();
+    if (windowsShell && this.mode === 'meaning') this.container.querySelector('.study-stage-center').scrollTop = scrollTop;
     const settings = this.getState().settings;
     if (settings.autoPlayWord !== 'false') {
       playCardAudio(card);
@@ -168,12 +187,15 @@ export class StudyView {
       });
       haptic();
       this.completed.unshift({ cardId: card.id, word: card.word, rating });
-      this.queue.shift();
+      const index = this.queue.findIndex(item => item.id === card.id);
+      if (index >= 0) this.queue.splice(index, 1);
+      this.queueIndex = this.queue[index] ? index : 0;
       const updated = res?.card;
       const shouldRequeue = !this.cramMode && Boolean(res?.requeueIntraday);
       if (shouldRequeue && updated) {
         const offset = rating === 1 ? Math.min(this.queue.length, 3) : Math.min(this.queue.length, 7);
         this.queue.splice(offset, 0, updated);
+        if (offset <= this.queueIndex && this.queue.length > 1) this.queueIndex++;
       }
       if (res?.todayStats) {
         this.onStatsUpdated?.(res.todayStats, res.decks);
@@ -203,6 +225,7 @@ export class StudyView {
       if (logIndex >= 0) this.completed.splice(logIndex, 1);
       this.queue = this.queue.filter((c) => c.id !== restored.id);
       this.queue.unshift(restored);
+      this.queueIndex = 0;
       this.revealed = false;
       this.recallResult = null;
       if (res.todayStats) this.onStatsUpdated?.(res.todayStats, res.decks);
@@ -256,6 +279,12 @@ export class StudyView {
       }
       return false;
     }
+
+    if (windowsShell && e.repeat && [' ', 'enter', '1', '2', '3', '4', 'j', 'k', 'l', ';', 'z'].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      return true;
+    }
+    if (windowsShell && tag === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return false;
 
     if (e.key === 'z' || e.key === 'Z') {
       if (!e.metaKey && !e.ctrlKey) {
@@ -331,7 +360,7 @@ export class StudyView {
       this.rate(2);
       return true;
     }
-    if (e.key === '3' || e.key === 'l' || e.key === 'L' || e.key === ' ') {
+    if (e.key === '3' || e.key === 'l' || e.key === 'L' || (!windowsShell && e.key === ' ')) {
       e.preventDefault();
       this.rate(3);
       return true;
@@ -407,6 +436,15 @@ export class StudyView {
       `;
     }
 
+    if (windowsShell) {
+      return `
+        <div class="win-word-prompt" ${this.revealed ? '' : 'id="card-flip-zone"'}>
+          <div class="hero-line"><h1 class="word-hero" lang="${card.lang}">${escapeHtml(card.word)}</h1>
+            <button class="round glass" id="front-replay-btn" title="朗读单词 R">${ICON_SPEAKER}</button></div>
+          ${this.revealed ? '' : '<p>这个词是什么意思？</p>'}
+        </div>`;
+    }
+
     return `
       <div class="card-front-stage" id="card-flip-zone">
         <div class="hero-line"><h1 class="word-hero" lang="${card.lang}">${escapeHtml(card.word)}</h1>
@@ -426,10 +464,30 @@ export class StudyView {
     const regularExamples = exList.filter((e) => e.type !== '関' && e.type !== '変');
     const relatedExamples = exList.filter((e) => e.type === '関');
     const conjugations = exList.filter((e) => e.type === '変');
+    const anchored = windowsShell && this.mode === 'meaning';
     const originList = Array.isArray(card.origins) ? card.origins : [];
+
+    const example = (ex, idx) => `
+      <div class="example-item" data-ex-idx="${idx}" title="点击朗读此例句${idx === 0 ? ' (S)' : ''}">
+        <div class="example-jp">
+          <span class="ex-play-dot">▶</span><span>${exampleText(card, ex)}</span>
+        </div>
+        ${ex.meaning ? `<div class="example-zh">${escapeHtml(ex.meaning)}</div>` : ''}
+      </div>`;
+    const moreExamples = regularExamples.slice(1).map((ex, i) => example(ex, i + 1)).join('');
+    const examples = regularExamples.length ? `
+      <div class="examples-list"><h3 class="section-label">例句</h3>
+        ${example(regularExamples[0], 0)}
+        ${anchored && regularExamples.length > 1 ? `<details><summary>更多例句（${regularExamples.length - 1}）</summary>${moreExamples}</details>` : moreExamples}
+      </div>` : '';
 
     return `
       <div class="card-back-stage anim-fade-up">
+        ${anchored ? `<div class="win-answer-lead">
+          ${card.reading ? `<span>${escapeHtml(card.reading)}</span>` : ''}
+          <div class="meaning-editorial">${escapeHtml(card.meaning)}</div>
+        </div>${examples}
+        <details class="win-word-details"><summary>${card.lang === 'en' ? '发音与词形' : '读音与活用'}</summary>` : ''}
         <div class="back-top-row">
           <div class="back-word-block">
             <div class="word-hero-back">
@@ -460,7 +518,7 @@ export class StudyView {
           </div>
         ` : ''}
 
-        <div class="meaning-editorial">${escapeHtml(card.meaning)}</div>
+        ${anchored ? '' : `<div class="meaning-editorial">${escapeHtml(card.meaning)}</div>`}
 
         ${conjugations.length ? `
           <div class="conj-section">
@@ -477,19 +535,7 @@ export class StudyView {
           </div>
         ` : ''}
 
-        ${regularExamples.length ? `
-          <div class="examples-list"><h3 class="section-label">例句</h3>
-            ${regularExamples.map((ex, idx) => `
-              <div class="example-item" data-ex-idx="${idx}" title="点击朗读此例句${idx === 0 ? ' (S)' : ''}">
-                <div class="example-jp">
-                  <span class="ex-play-dot">▶</span>
-                  <span>${exampleText(card, ex)}</span>
-                </div>
-                ${ex.meaning ? `<div class="example-zh">${escapeHtml(ex.meaning)}</div>` : ''}
-              </div>
-            `).join('')}
-          </div>
-        ` : ''}
+        ${anchored ? '</details>' : examples}
 
         ${relatedExamples.length ? `
           <div class="related-strip">
@@ -550,6 +596,11 @@ export class StudyView {
     const st = this.getState();
     const canUndo = Boolean(st.todayStats?.canUndo);
 
+    const undoButton = `<button class="dock-undo" id="study-undo-btn" ${canUndo ? '' : 'disabled'} title="撤销上一张评分 Z">撤销<small>Z</small></button>`;
+    const revealButton = `<button class="btn-reveal-wide" id="btn-reveal-main">
+                <span>${this.mode === 'recall' ? '跳过输入，查看答案' : '显示答案'}</span>
+                <span class="key-whisper">Space</span>
+              </button>`;
     const stateLabels = ['新词', '巩固中', '复习', '重学'];
     const stateClasses = ['st-new', 'st-learn', 'st-rev', 'st-relearn'];
 
@@ -569,39 +620,37 @@ export class StudyView {
               <div class="card-top-quiet">
                 <span class="card-state-dot ${stateClasses[card.state] || 'st-new'}">${stateLabels[card.state] || '新词'}</span>
                 ${iosShell ? `<button id="phone-progress" class="phone-count" aria-label="查看学习队列"></button>` : ''}
+                ${windowsShell && canUndo ? undoButton : ''}
                 <span class="card-order-meta">${card.freqOrder && card.freqOrder < 900000 ? `词序 ${card.freqOrder}` : escapeHtml(card.deckId)}</span>
               </div>
-              ${this.revealed ? this.renderBack(card) : this.renderFront(card)}
+              ${!this.revealed || (windowsShell && this.mode === 'meaning') ? this.renderFront(card) : ''}
+              ${this.revealed ? this.renderBack(card) : ''}
+              ${windowsShell && !this.revealed ? revealButton : ''}
             </article>
           `}
         </div>
 
         ${card ? `
           <div class="study-dock">
-            ${!this.revealed ? `
-              <button class="btn-reveal-wide" id="btn-reveal-main">
-                <span>${this.mode === 'recall' ? '跳过输入，查看答案' : '显示答案'}</span>
-                <span class="key-whisper">Space</span>
-              </button>
-            ` : `
+            ${!this.revealed ? (windowsShell ? '' : revealButton) : `
               <div class="rating-grid">
                 <button class="rate-btn rate-again" data-rate="1">
-                  <span class="rate-top"><span class="sem-dot dot-again"></span>重来</span>
+                  <span class="rate-top"><span class="sem-dot dot-again"></span>${windowsShell ? '忘了' : '重来'}</span>
                   <span class="rate-ivl">${escapeHtml(card.intervals?.['1'] || '1m')}<small class="rate-key"> · 1</small></span>
                 </button>
                 <button class="rate-btn rate-hard" data-rate="2">
-                  <span class="rate-top"><span class="sem-dot dot-hard"></span>困难</span>
+                  <span class="rate-top"><span class="sem-dot dot-hard"></span>${windowsShell ? '想了很久' : '困难'}</span>
                   <span class="rate-ivl">${escapeHtml(card.intervals?.['2'] || '6m')}<small class="rate-key"> · 2</small></span>
                 </button>
                 <button class="rate-btn rate-good is-primary-choice" data-rate="3">
-                  <span class="rate-top"><span class="sem-dot dot-good"></span>良好</span>
+                  <span class="rate-top"><span class="sem-dot dot-good"></span>${windowsShell ? '记得' : '良好'}</span>
                   <span class="rate-ivl">${escapeHtml(card.intervals?.['3'] || '1d')}<small class="rate-key"> · 3</small></span>
                 </button>
                 <button class="rate-btn rate-easy" data-rate="4">
-                  <span class="rate-top"><span class="sem-dot dot-easy"></span>简单</span>
+                  <span class="rate-top"><span class="sem-dot dot-easy"></span>${windowsShell ? '很熟' : '简单'}</span>
                   <span class="rate-ivl">${escapeHtml(card.intervals?.['4'] || '4d')}<small class="rate-key"> · 4</small></span>
                 </button>
-                <button class="dock-undo" id="study-undo-btn" ${canUndo ? '' : 'disabled'} title="撤销上一张评分 Z">撤销<small>Z</small></button>
+                ${!windowsShell ? undoButton : ''}
               </div>
             `}
           </div>

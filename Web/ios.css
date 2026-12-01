@@ -194,7 +194,7 @@ html.platform-ios {
   & .settings-form { padding: 8px; }
   & .settings-form .wrap-row { display: grid; }
   & .settings-form .btn { min-height: 44px; }
-  & :is(#btn-reveal-dir,.provider-badges > :last-child) { display: none; }
+  & :is(#btn-reveal-dir,.anki-status) { display: none; }
 
   & .reader-layout, & .reader-layout.shelf-collapsed, & .lexicon-layout { display: block; height: 100%; }
   & .reader-main { height: 100%; }

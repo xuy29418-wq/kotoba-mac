@@ -11,6 +11,7 @@ import { StudyView } from './study.js';
 import { DictationView } from './dictation.js';
 import { ReaderView } from './reader.js';
 import { LexiconView } from './lexicon.js';
+import { settingsContent, bindSettings } from './settings.js';
 import { AnalyticsView } from './analytics.js';
 
 const TABS = [
@@ -18,7 +19,8 @@ const TABS = [
   { id: 'dictation', label: '双语听写', key: '2' },
   { id: 'reader', label: '沉浸阅读', key: '3' },
   { id: 'lexicon', label: '词库管理', key: '4' },
-  { id: 'analytics', label: '统计与设置', key: '5' },
+  { id: 'analytics', label: windowsShell ? '学习统计' : '统计与设置', key: '5' },
+  ...(windowsShell ? [{ id: 'settings', label: '设置', key: '6' }] : []),
 ];
 
 const COLLECTIONS = { all:'全部词书', starred:'重点星标', 'mistakes-today':'今日错词' };
@@ -44,10 +46,15 @@ class KotobaApp {
     this.activeTab = 'study';
     this.sidebarOpen = !iosShell;
     this.queueOpen = !iosShell;
+    this.windowsStudyQueueOpen = false;
   }
 
   async init() {
     if (windowsShell) {
+      $('shortcut-dict-audio').textContent = 'Alt+R';
+      $('shortcut-dict-example').textContent = 'Alt+Shift+R';
+      $('shortcut-tab-range').textContent = '⌘6';
+      $('shortcut-study-space').textContent = '显示答案';
       for (const label of document.querySelectorAll('#shortcuts-modal kbd, #shortcuts-modal .sc-title')) {
         label.textContent = label.textContent.replaceAll('⌘', modifierLabel);
       }
@@ -73,6 +80,7 @@ class KotobaApp {
               <circle class="ring-bg" cx="10" cy="10" r="7.5"/><circle class="ring-fg" id="header-ring-fg" cx="10" cy="10" r="7.5" stroke-dasharray="47.12"/>
             </svg>今日 <span id="header-today-num">0</span>
           </button>
+          ${windowsShell ? '<button id="open-guide">使用指南</button>' : ''}
           <button id="btn-theme-toggle" title="切换外观 ${modifierLabel}⇧L">${icon('theme')}</button>
           <button id="btn-shortcuts" title="键盘快捷键 ?">${icon('help')}</button>
         </footer>
@@ -85,7 +93,7 @@ class KotobaApp {
           <div class="topbar-left">
             <button class="glass round" id="sidebar-expand" aria-label="展开侧边栏 ${modifierLabel}\\"
               aria-controls="app-sidebar" hidden>${icon('sidebar')}</button>
-            <button class="glass round" id="queue-toggle" aria-label="折叠队列 ${modifierLabel}." aria-controls="app-queue">${icon('queue')}</button>
+            <button class="glass round" id="queue-toggle" aria-label="折叠队列 ${modifierLabel}." aria-controls="app-queue">${icon('queue')}${windowsShell ? '<span>队列</span>' : ''}</button>
             <div class="window-title"><strong id="window-title"></strong><span id="window-subtitle"></span></div>
           </div>
           <div class="toolbar-slot" id="toolbar-modes"></div>
@@ -158,25 +166,35 @@ class KotobaApp {
       analytics: new AnalyticsView({
         container: document.getElementById('pane-analytics'),
         getState: () => this.state,
-        onSettingsChanged: (patch) => {
-          this.state.settings = { ...this.state.settings, ...patch };
-          this.applyTheme();
-          this.renderDeckSelector();
-          if (patch.activeDeckId) {
-            this.switchTab('study');
-          } else {
-            this.views.analytics.render();
-          }
-        },
-        onSynced: () => this.bootstrapData(),
+        saveKey: (key, value) => this.savePreference(key, value),
       }),
     };
+    if (windowsShell) {
+      let category = 'learning';
+      const pane = $('pane-settings');
+      $('open-guide').onclick = () => { category = 'guide'; this.switchTab('settings'); };
+      pane.addEventListener('click', e => {
+        const action = e.target.closest('[data-guide-action]')?.dataset.guideAction;
+        if (action === 'provider') return window.KotobaSetup.open();
+        if (action === 'import') return openImporter(this);
+        if (action === 'dictation') return this.switchTab('dictation');
+        const group = e.target.closest('[data-pref-group]');
+        if (!group || group.dataset.prefGroup === category) return;
+        category = group.dataset.prefGroup;
+        this.views.settings.render();
+        pane.querySelector('[aria-current="page"]').focus({ preventScroll: true });
+      });
+      this.views.settings = { render: () => {
+        pane.innerHTML = settingsContent(this.state, true, category);
+        bindSettings(pane, (key, value) => this.savePreference(key, value));
+      } };
+    }
 
     $('open-importer').onclick = () => { this.closePhonePanels(); openImporter(this); };
     $('manage-decks').onclick = () => { this.closePhonePanels(); manageDecks(this); };
     window.addEventListener('kotoba-providers-changed', e => {
       this.state.providers = e.detail;
-      if (this.activeTab === 'analytics') this.views.analytics.render();
+      if (this.activeTab === 'settings' || (!windowsShell && this.activeTab === 'analytics')) this.views[this.activeTab].render();
     });
     this.bindShellEvents();
     await this.bootstrapData();
@@ -232,9 +250,27 @@ class KotobaApp {
     rpc('setAppearance', { theme }).catch(() => {});
   }
 
+  async savePreference(key, value) {
+    const stored = String(value);
+    try {
+      await rpc('saveSettings', { settings: { [key]: stored } });
+      this.state.settings[key] = stored;
+      if (key === 'theme') this.applyTheme();
+      if (key === 'activeDeckId') {
+        this.renderDeckSelector();
+        await this.switchTab('study');
+      }
+      showToast('设置已更新', 'info', 1100);
+    } catch (err) {
+      if (this.activeTab === 'settings' || this.activeTab === 'analytics') this.views[this.activeTab].render();
+      showToast(`保存设置失败：${err.message || err}`, 'error');
+    }
+  }
+
   async toggleTheme() {
     const next = this.state.settings.theme === 'paper' ? 'dark' : 'paper';
     this.state.settings.theme = next;
+    if (this.activeTab === 'settings') this.views.settings.render();
     this.applyTheme();
     try {
       await rpc('saveSettings', { settings: { theme: next } });
@@ -272,7 +308,7 @@ class KotobaApp {
   }
 
   updateLayout() {
-    const queueVisible = this.hasQueue && this.queueOpen;
+    const queueVisible = this.hasQueue && (windowsShell && this.activeTab === 'study' ? this.windowsStudyQueueOpen : this.queueOpen);
     $('app').classList.toggle('sidebar-closed', !this.sidebarOpen);
     $('app-sidebar').inert = !this.sidebarOpen;
     $('sidebar-close').hidden = !this.sidebarOpen;
@@ -301,17 +337,25 @@ class KotobaApp {
     const v = this.views[this.activeTab];
     const mock = !study && v.drillType === 'mock';
     const items = study ? v.queue : mock ? v.mockItems : v.items;
-    const active = study ? 0 : mock ? v.mockFocusIdx : v.index;
-    const row = (title, sub, marker, selected = false) => `<div class="queue-row ${selected ? 'active' : ''}" ${selected ? 'aria-current="step"' : ''}>
-      <span class="queue-marker">${marker}</span><div><strong>${escapeHtml(title)}</strong><small>${escapeHtml(sub)}</small></div></div>`;
+    const active = study ? v.queueIndex : mock ? v.mockFocusIdx : v.index;
+    const row = (title, sub, marker, selected = false, index = null) => {
+      const tag = index === null ? 'div' : 'button';
+      const action = index === null ? '' : ` type="button" data-study-index="${index}"`;
+      return `<${tag}${action} class="queue-row ${selected ? 'active' : ''}" ${selected ? 'aria-current="step"' : ''}>
+        <span class="queue-marker">${marker}</span><span><strong>${escapeHtml(title)}</strong><small>${escapeHtml(sub)}</small></span></${tag}>`;
+    };
     const pending = new Set();
     const rows = items.map((c, i) => {
       const answered = !study && (mock ? !!v.mockResults : i < active || (i === active && !!v.checked));
-      const hidden = study ? v.mode !== 'meaning' && !(i === 0 && v.revealed) : !answered;
+      const hidden = study ? (windowsShell || v.mode !== 'meaning') && !(i === active && v.revealed) : !answered;
       if (hidden) pending.add(c.word);
+      if (study && windowsShell && hidden) {
+        const title = v.mode === 'meaning' ? c.word : `第 ${i + 1} 个词`;
+        return row(title, i === active ? '当前' : '待学习', i === active ? '●' : '·', i === active, i);
+      }
       return row(hidden ? `第 ${i + 1} 题 · ${lengthHint(c)}` : c.word,
         hidden ? (v.drillType === 'conjugation' ? '变形听写' : study ? '待揭晓' : '待听写') : c.meaning || c.pos || '已核对',
-        answered ? '✓' : i === active ? '●' : '·', i === active);
+        answered ? '✓' : i === active ? '●' : '·', i === active, study && windowsShell ? i : null);
     });
     // A card may be both reviewed today and due again. Its history must not give away the pending answer.
     const history = v.completed;
@@ -354,8 +398,11 @@ class KotobaApp {
     $('window-title').textContent = this.hasQueue ? title : TABS.find(t => t.id === this.activeTab).label;
     let subtitle = '学习记录与偏好';
     if (this.hasQueue) subtitle = `${this.deckTotals?.[id] || 0} 词 · 今日已学 ${this.state.todayStats.reviewedCount || 0}`;
+    if (windowsShell && this.activeTab === 'study') subtitle = `今日已学 ${this.state.todayStats.reviewedCount || 0} · 队列剩余 ${view?.queue.length || 0} 词`;
     if (this.activeTab === 'reader') subtitle = view?.activeBook?.title || '我的书架';
     if (this.activeTab === 'lexicon') subtitle = `${view?.total || 0} 个词条`;
+    if (windowsShell && this.activeTab === 'analytics') subtitle = '学习记录';
+    if (this.activeTab === 'settings') subtitle = '';
     $('window-subtitle').textContent = subtitle;
     const numEl = document.getElementById('header-today-num');
     const ringEl = document.getElementById('header-ring-fg');
@@ -388,8 +435,9 @@ class KotobaApp {
     this.updateLayout();
     this.renderHeaderMeta();
 
-    if (tabId === 'study') {
-      await this.views.study.loadQueue();
+    if (tabId === 'settings') this.views.settings.render();
+    else if (tabId === 'study') {
+      await this.views.study.loadQueue({ resume: windowsShell });
     } else if (tabId === 'dictation') {
       await this.views.dictation.loadItems();
     } else if (tabId === 'reader') {
@@ -414,11 +462,12 @@ class KotobaApp {
       { badge: '刷词', title: '立即加练 20 个新词', shortcut: '+', keywords: 'extra new bonus', run: async () => {
         await this.switchTab('study');
         this.views.study.extraNew += 20;
-        await this.views.study.loadQueue();
+        await this.views.study.loadQueue({ resume: windowsShell });
       } },
       { badge: '阅读', title: '前往：沉浸阅读与书架', shortcut: modifierLabel + '3', keywords: 'reader book epub ocr', run: () => this.switchTab('reader') },
       { badge: '词库', title: '前往：词库管理', shortcut: modifierLabel + '4', keywords: 'lexicon words search', run: () => this.switchTab('lexicon') },
-      { badge: '统计', title: '前往：学习热力图与设置', shortcut: modifierLabel + '5', keywords: 'analytics stats heatmap settings', run: () => this.switchTab('analytics') },
+      { badge: '统计', title: windowsShell ? '前往：学习统计' : '前往：学习热力图与设置', shortcut: modifierLabel + '5', keywords: windowsShell ? 'analytics stats heatmap' : 'analytics stats heatmap settings', run: () => this.switchTab('analytics') },
+      ...(windowsShell ? [{ badge: '设置', title: '前往：设置', shortcut: 'Ctrl+6', keywords: 'settings 偏好 语音 外观 备份', run: () => this.switchTab('settings') }] : []),
       { badge: '外观', title: '切换 深空灰 / 瓷白 外观', shortcut: modifierLabel + '⇧L', keywords: 'theme dark light paper', run: () => this.toggleTheme() },
       ...deckSwitches,
     ];
@@ -481,9 +530,16 @@ class KotobaApp {
     };
     $('sidebar-close').onclick = $('sidebar-expand').onclick = toggleSidebar;
     $('queue-toggle').onclick = () => {
-      this.queueOpen = !this.queueOpen;
+      if (windowsShell && this.activeTab === 'study') this.windowsStudyQueueOpen = !this.windowsStudyQueueOpen;
+      else this.queueOpen = !this.queueOpen;
       this.updateLayout();
     };
+    $('queue-list').addEventListener('click', event => {
+      const button = event.target.closest('button[data-study-index]');
+      if (!button) return;
+      this.views.study.selectQueueCard(Number(button.dataset.studyIndex));
+      if (event.detail === 0) $('queue-list').querySelector('button[aria-current="step"]')?.focus({ preventScroll: true });
+    });
     $('header-today-pill').onclick = () => this.switchTab('analytics');
     $('btn-shortcuts').onclick = () => this.toggleShortcuts(true);
     $('quick-add').onclick = () => this.newWord();
@@ -546,10 +602,10 @@ class KotobaApp {
           this.toggleTheme();
           return;
         }
-        if (!e.shiftKey && ['1', '2', '3', '4', '5'].includes(k)) {
+        const tab = TABS.find(t => t.key === k);
+        if (!e.shiftKey && tab) {
           e.preventDefault();
-          const tab = TABS[Number(k) - 1];
-          if (tab) this.switchTab(tab.id);
+          this.switchTab(tab.id);
           return;
         }
       }

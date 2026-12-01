@@ -11,11 +11,11 @@ Japanese and English vocabulary practice for iPhone, macOS and Windows. [English
 
 ## 30 秒上手
 
-1. **macOS** 用户在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上打开 `Kotoba-v1.0.0-macOS.dmg`，将 Kotoba 拖入 Applications。**Windows 10/11 x64** 用户运行 NSIS 安装向导（`.exe`）或 Windows Installer 安装包（`.msi`），任选一个即可。
+1. **macOS** 用户在运行 macOS 13 或更高版本的 Apple 芯片 Mac 上打开 `Kotoba-v1.0.0-macOS.dmg`，将 Kotoba 拖入 Applications。**Windows 10/11 x64** 用户可[下载便携版 EXE](https://github.com/xuy29418-wq/kotoba-mac/releases/download/v1.0.1-windows/Kotoba-v1.0.1-windows-x64.exe)，双击运行。
 2. 启动后选择「稍后配置，先体验示范词」，从侧栏进入日语或英语体验词书。按 **Space** 揭晓，按 **1–4** 评分，按 **Z** 撤销。
 3. 按 **⌘2** 开始听写，或点击「导入词书」创建自己的词书。初始示范包含 16 个日语词、12 个英语词和两篇原创短文。
 
-Windows 版通过 Tauri v2 和 Microsoft Edge WebView2 加载与 Mac 相同的学习界面。Windows 11 支持 Mica，Windows 10 使用可用的 Acrylic 或系统背景。首次安装如缺少 WebView2 Runtime，安装程序会下载运行时。可在 PowerShell 中执行 `Get-FileHash -Algorithm SHA256 .\安装包文件名.exe`，与对应的 `.sha256` 文件比较；MSI 的校验方式相同。
+Windows 需要 Microsoft Edge WebView2 Runtime。侧栏「使用指南」介绍 AI 接入、词书导入、TTS 和听写；Ctrl+6 打开分类设置。
 
 macOS 安装包采用 ad-hoc 签名，尚未经过 Apple 公证。先核对下载的镜像和校验文件，在同一目录执行以下命令。
 
@@ -50,7 +50,7 @@ xattr -dr com.apple.quarantine /Applications/Kotoba.app
 
 ## AI 与语音
 
-在「统计与设置 → AI 与语音偏好」配置服务。使用系统语音、刷词、听写和结构化文件导入均可离线。学习数据保存在本机。macOS 将服务密钥保存在钥匙串，Windows 使用凭据管理器。Windows 的数据库、音频缓存与导入原件位于 `%APPDATA%\Kotoba`。可在 Windows 语言设置中安装日语或英语的语音和 OCR 组件。
+在 Windows 的「设置 → AI 与朗读 → AI 与语音偏好」或 Mac 的「统计与设置 → AI 与语音偏好」配置服务。使用系统语音、刷词、听写和结构化文件导入均可离线。学习数据保存在本机。macOS 将服务密钥保存在钥匙串，Windows 使用凭据管理器。Windows 的数据库、音频缓存与导入原件位于 `%APPDATA%\Kotoba`。可在 Windows 语言设置中安装日语或英语的语音和 OCR 组件。
 
 | 用途 | 支持的后端 |
 | --- | --- |

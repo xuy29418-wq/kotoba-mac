@@ -2,7 +2,7 @@ import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js'
 // ⌘2 Japanese IME Dictation & Final-Exam Conjugation Drill — Crafted for macOS Japanese IME.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, iosShell, haptic, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, windowsShell, iosShell, haptic, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -16,6 +16,9 @@ import {
 function hasKanji(text) {
   return /[一-龯々ヶ〆〇]/.test(String(text || ''));
 }
+
+const replayKey = windowsShell ? 'Alt+R' : 'Tab';
+const replaySentenceKey = windowsShell ? 'Alt+Shift+R' : '⇧Tab';
 
 export class DictationView {
   constructor({ container, getState, onStatsUpdated, onGoStudy, aiDrawer }) {
@@ -383,8 +386,9 @@ export class DictationView {
 
   handleKeydown(e) {
     if (isImeComposing(e)) return false;
+    const replay = windowsShell ? e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyR' : e.key === 'Tab';
     if (this.drillType === 'mock') {
-      if (e.key === 'Tab' && !this.mockResults) {
+      if (replay && !this.mockResults) {
         e.preventDefault();
         const item = this.mockItems[this.mockFocusIdx];
         if (item) playCardAudio(item);
@@ -400,7 +404,7 @@ export class DictationView {
     const card = this.currentCard;
     if (!card) return false;
 
-    if (e.key === 'Tab') {
+    if (replay) {
       e.preventDefault();
       if (e.shiftKey) this.triggerSentenceAudio();
       else this.triggerWordAudio();
@@ -569,13 +573,13 @@ export class DictationView {
       <article class="dictation-stage-card mock-quiz-card">
         <div class="exam-heading"><div>
           <h1 class="document-title">听写模拟考</h1>
-          <p class="muted-hint">共 ${this.mockItems.length} 题 · ${iosShell ? '轻点扬声器可重听' : '按 Enter 切换下一题，Tab 重听'}</p>
+          <p class="muted-hint">共 ${this.mockItems.length} 题 · ${iosShell ? '轻点扬声器可重听' : `按 Enter 切换下一题，${replayKey} 重听`}</p>
         </div><button class="btn btn-primary" id="mock-grade-btn">交卷判分 <kbd>${modifierLabel}↵</kbd></button></div>
         <div class="mock-sheet-grid">
           ${this.mockItems.map((c, i) => `
             <div class="mock-sheet-row ${this.mockFocusIdx === i ? 'is-active' : ''}" data-mrow="${i}">
               <span class="mock-num">${i + 1}</span>
-              <button class="apple-ghost-icon mock-play-btn" data-midx="${i}" title="播放第 ${i + 1} 题原声 (Tab)">${ICON_SPEAKER}</button>
+              <button class="apple-ghost-icon mock-play-btn" data-midx="${i}" title="播放第 ${i + 1} 题原声 (${replayKey})">${ICON_SPEAKER}</button>
               ${c.lang === 'en' ? lengthHint(c) : this.renderMoraRhythm(c.reading || c.word)}
               <input aria-label="第 ${i + 1} 题答案" class="mock-input" data-midx="${i}" type="text" value="${escapeHtml(this.mockAnswers[i] || '')}"
                 placeholder="${this.alwaysShowMeaning ? escapeHtml(c.meaning) : c.lang === 'en' ? '输入听到的英语' : '输入听到的日语'}"
@@ -584,7 +588,7 @@ export class DictationView {
           `).join('')}
         </div>
         <div class="dict-bottom-guide">
-          <button class="btn btn-ghost btn-sm" id="mock-replay-cur">重听第 ${this.mockFocusIdx + 1} 题 <kbd>Tab</kbd></button>
+          <button class="btn btn-ghost btn-sm" id="mock-replay-cur">重听第 ${this.mockFocusIdx + 1} 题 <kbd>${replayKey}</kbd></button>
 
         </div>
       </article>
@@ -612,20 +616,22 @@ export class DictationView {
         ${!this.mockResults || this.drillType !== 'mock' ? `<div class="stage-meta-bar">
           ${iosShell ? `<button class="phone-count" id="phone-dict-queue">${this.drillType === 'mock' ? '试题队列' : `${this.items.length ? this.index + 1 : 0} / ${this.items.length}`}</button>` : ''}
           <span class="section-label">${this.drillType === 'mock' ? '' : `第 ${this.items.length ? this.index + 1 : 0} / ${this.items.length} 题`}</span>
+          ${windowsShell && this.drillType === 'mock' ? '' : windowsShell ? '<details class="dict-options"><summary>听写选项</summary>' : ''}
           <div class="row-gap-sm">
-            ${!isConjMode ? `
+            ${!isConjMode && !(windowsShell && this.drillType === 'mock') ? `
               <label class="toggle-inline" title="默认开启第 1 级中文释义，方便区分日语同音词">
                 <input type="checkbox" id="dict-always-meaning" ${this.alwaysShowMeaning ? 'checked' : ''} />
-                <span>释义消歧</span>
+                <span>${windowsShell ? '显示释义提示' : '释义消歧'}</span>
               </label>
             ` : ''}
             ${this.drillType !== 'mock' ? `
               <label class="toggle-inline" title="将听写结果同步写入 FSRS 记忆调度">
                 <input type="checkbox" id="dict-sync-fsrs" ${this.syncFsrs ? 'checked' : ''} />
-                <span>同步 FSRS</span>
+                <span>${windowsShell ? '计入复习计划' : '同步 FSRS'}</span>
               </label>
             ` : ''}
           </div>
+          ${windowsShell && this.drillType !== 'mock' ? '</details>' : ''}
         </div>` : ''}
 
         <div class="study-stage-center">
@@ -658,16 +664,16 @@ export class DictationView {
                   ` : ''}
 
                   <div class="wave-row">
-                    <button class="wave-audio-btn ${this.isPlaying ? 'is-playing' : ''}" id="dict-wave-btn" title="重听单词原声 (Tab)">
+                    <button class="wave-audio-btn ${this.isPlaying ? 'is-playing' : ''}" id="dict-wave-btn" title="重听单词原声 (${replayKey})">
                       ${ICON_SPEAKER}
                       <span class="wave-bars"><i></i><i></i><i></i><i></i></span>
                       <span>${isConjMode ? '听原形发音' : '重听原声'}</span>
-                      <kbd>Tab</kbd>
+                      <kbd>${replayKey}</kbd>
                     </button>
                     ${!isConjMode && ex0 ? `
-                      <button class="ghost-action-btn" id="dict-sent-btn" title="听例句语境 (Shift+Tab)">
+                      <button class="ghost-action-btn" id="dict-sent-btn" title="听例句语境 (${replaySentenceKey})">
                         <span>▶ 听例句</span>
-                        <kbd>⇧Tab</kbd>
+                        <kbd>${replaySentenceKey}</kbd>
                       </button>
                     ` : ''}
                   </div>
@@ -818,7 +824,7 @@ export class DictationView {
           this.container.querySelectorAll('.mock-sheet-row').forEach((r, ri) => r.classList.toggle('is-active', ri === idx));
           this.container.dispatchEvent(new Event('queue-focus', { bubbles: true }));
           const curBtn = this.container.querySelector('#mock-replay-cur');
-          if (curBtn) curBtn.innerHTML = `重听第 ${idx + 1} 题 <kbd>Tab</kbd>`;
+          if (curBtn) curBtn.innerHTML = `重听第 ${idx + 1} 题 <kbd>${replayKey}</kbd>`;
         });
         inp.addEventListener('input', () => {
           this.mockAnswers[idx] = inp.value;
