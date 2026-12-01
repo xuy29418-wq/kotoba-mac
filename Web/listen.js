@@ -36,11 +36,53 @@ function formatClock(ms) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+let activeCleanup = null;
+
+export async function fetchListenCards(filters = {}, { maxCards = 5000 } = {}) {
+  const cards = [];
+  let total = Infinity;
+  while (cards.length < total && cards.length < maxCards) {
+    const page = await rpc('searchCards', { ...filters, limit: 250, offset: cards.length });
+    const batch = Array.isArray(page?.cards) ? page.cards : [];
+    total = Number.isFinite(page?.total) ? page.total : cards.length + batch.length;
+    if (!batch.length) break;
+    cards.push(...batch);
+  }
+  return cards.slice(0, maxCards);
+}
+
+function estimateQueuedSpeechMs(segments) {
+  if (!segments.length) return 0;
+  let total = 0;
+  for (const seg of segments) {
+    const text = String(seg?.text || '').trim();
+    if (!text) continue;
+    const rate = Math.max(0.5, Number(seg?.rate) || 1);
+    const isEn = seg.lang === 'en' || (/^[A-Za-z0-9\s.,!?'"-]+$/.test(text));
+    const perChar = isEn ? 88 : 215;
+    total += Math.max(700, (text.length * perChar) / rate);
+  }
+  if (segments.length > 1) total += (segments.length - 1) * 260;
+  return Math.min(35000, Math.round(total));
+}
+
+function captureFocusSelector(dialog) {
+  const el = document.activeElement;
+  if (!el || !dialog.contains(el)) return null;
+  if (el.id) return `#${el.id}`;
+  for (const attr of ['data-view', 'data-interval', 'data-repeat', 'data-timer', 'data-track-play']) {
+    if (el.hasAttribute(attr)) return `[${attr}="${el.getAttribute(attr)}"]`;
+  }
+  return null;
+}
+
 export function openListenPlayer({ cards = [], title = '听学连播', startId = null, onCardUpdated = null } = {}) {
   if (!cards.length) {
     showToast('当前列表没有可听学的词条', 'info');
     return null;
   }
+  activeCleanup?.();
+  activeCleanup = null;
   document.querySelector('#kotoba-listen-dialog')?.remove();
   stopAudio();
 
@@ -91,6 +133,15 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     if (!quiet && dialog.isConnected) render();
   }
 
+  function cleanup() {
+    clearClock();
+    stopPlayback({ quiet: true });
+    if (activeCleanup === cleanup) activeCleanup = null;
+    if (dialog.open) dialog.close();
+    dialog.remove();
+  }
+  activeCleanup = cleanup;
+
   function wait(ms, token) {
     return new Promise(resolve => {
       clearWait();
@@ -109,15 +160,15 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     const ex = state.withExample ? firstExample(card) : null;
     if (ex) items.push({ ...ex, lang: card.lang });
 
-    const started = performance.now();
-    const ok = await window.KotobaSetup.playSequence(items, { waitEnded: true });
+    const queuedSegments = [];
+    const ok = await window.KotobaSetup.playSequence(items, {
+      waitEnded: true,
+      onQueuedSpeech: (seg) => queuedSegments.push(seg),
+    });
     if (!ok || token !== state.runToken || !state.playing || !dialog.open) return false;
 
-    // On macOS system AVSpeechSynthesizer, playSequence resolves on enqueue; pad by natural reading time.
-    const elapsed = performance.now() - started;
-    const totalChars = items.reduce((sum, it) => sum + String(it.word || it.kanji || it.reading || '').length, 0);
-    const estimatedMs = Math.min(9000, Math.max(900, totalChars * 155));
-    const padMs = elapsed < 450 ? estimatedMs : 0;
+    // Apple AVSpeechSynthesizer returns on enqueue; wait for the exact enqueued segments to finish.
+    const padMs = estimateQueuedSpeechMs(queuedSegments);
     return wait(padMs + state.intervalMs, token);
   }
 
@@ -134,16 +185,19 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
         return;
       }
       const cont = await speakCurrentOnce(token);
-      if (!cont) return;
+      if (!cont) {
+        if (token === state.runToken && state.playing) stopPlayback();
+        return;
+      }
       if (state.pos + 1 < state.order.length) {
         state.pos += 1;
         state.peekRevealed = false;
-        render();
+        render({ preserveScroll: true });
       } else if (state.loop) {
         if (state.shuffled) state.order = shuffleIndices(state.cards.length, -1);
         state.pos = 0;
         state.peekRevealed = false;
-        render();
+        render({ preserveScroll: true });
       } else {
         stopPlayback();
         showToast('本组词条已听学完毕', 'success');
@@ -161,6 +215,15 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
       void runLoop();
     } else {
       stopPlayback();
+      render({ scrollActive: true });
+    }
+  }
+
+  function replayCurrent() {
+    if (state.playing) {
+      void runLoop();
+    } else {
+      void playCardAudio(current());
     }
   }
 
@@ -175,7 +238,7 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     if (min > 0) {
       state.timerEndsAt = Date.now() + min * 60 * 1000;
       state.clockTimer = setInterval(() => {
-        if (!dialog.open) return clearClock();
+        if (!dialog.open || !dialog.isConnected) return clearClock();
         const badge = dialog.querySelector('#listen-timer-badge');
         const remain = state.timerEndsAt - Date.now();
         if (remain <= 0) {
@@ -202,7 +265,7 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
             <span class="listen-index-pill">${state.pos + 1} / ${state.order.length}</span>
           </div>
           <div class="listen-card-tools">
-            <button type="button" class="btn btn-ghost btn-xs rim-mask-btn ${state.masked ? 'is-on' : ''}" id="listen-eye-btn" title="遮眼自测 (H)">
+            <button type="button" class="btn btn-ghost btn-xs rim-mask-btn ${state.masked ? 'is-on' : ''}" id="listen-eye-btn" title="切换遮眼自测 (H)">
               <img class="rim-chibi-ico" src="assets/${state.masked ? 'rim-cover.png' : 'rim-open.png'}" alt="" />
               <span>${state.masked ? '遮罩中' : '遮眼自测'}</span>
             </button>
@@ -217,10 +280,10 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
             ${!hideAnswer && card.furigana?.includes('[') ? renderFurigana(card.furigana) : escapeHtml(card.word)}
           </h2>
           <div class="listen-phonetics-row">
-            <div class="listen-phonetics ${hideAnswer ? 'is-masked' : ''}">
+            <div class="listen-phonetics ${hideAnswer ? 'is-masked' : ''}" ${hideAnswer ? 'aria-hidden="true"' : ''}>
               ${phonetics(card)}
             </div>
-            <button type="button" class="listen-replay-btn" id="listen-replay-word" title="重播发音 (R)">
+            <button type="button" class="listen-replay-btn" id="listen-replay-word" title="重播发音 (R)" aria-label="重播发音">
               ${ICON_SPEAKER}
             </button>
           </div>
@@ -228,15 +291,17 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
 
         <div class="listen-cutline" aria-hidden="true"></div>
 
-        <div class="listen-answer-zone ${hideAnswer ? 'is-masked' : ''}" id="listen-answer-zone" title="${hideAnswer ? '点击显露释义与例句' : ''}">
-          <div class="listen-meaning">${escapeHtml(card.meaning || '暂无释义')}</div>
+        <div class="listen-answer-zone ${hideAnswer ? 'is-masked' : ''}" id="listen-answer-zone"
+          ${state.masked ? `role="button" tabindex="0" aria-label="${hideAnswer ? '显露当前词条释义' : '重新遮住当前词条释义'}"` : ''}
+          title="${hideAnswer ? '点击显露当前释义' : ''}">
+          <div class="listen-meaning" ${hideAnswer ? 'aria-hidden="true"' : ''}>${escapeHtml(card.meaning || '暂无释义')}</div>
           ${ex ? `
-            <div class="listen-example">
+            <div class="listen-example" ${hideAnswer ? 'aria-hidden="true"' : ''}>
               <div class="listen-example-jp">${exampleText(card, ex)}</div>
               ${ex.meaning ? `<div class="listen-example-zh">${escapeHtml(ex.meaning)}</div>` : ''}
             </div>
           ` : ''}
-          ${hideAnswer ? '<span class="listen-peek-hint"><img class="rim-peek-sticker" src="assets/rim-cover.png" alt="" /><span>点击此处或按 H 显露释义</span></span>' : ''}
+          ${hideAnswer ? '<span class="listen-peek-hint"><img class="rim-peek-sticker" src="assets/rim-cover.png" alt="" /><span>点击此处或按 H 显露当前释义</span></span>' : ''}
         </div>
       </article>
     `;
@@ -248,7 +313,7 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
         ${state.order.map((cardIdx, pos) => {
           const c = state.cards[cardIdx];
           const active = pos === state.pos;
-          const hideAnswer = state.masked && !active;
+          const hideAnswer = state.masked && !(active && state.peekRevealed);
           return `
             <div class="listen-track ${active ? 'active' : ''}" data-pos="${pos}">
               <div class="listen-track-main">
@@ -256,10 +321,10 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
                 <div class="listen-track-text">
                   <div class="listen-track-head">
                     <strong class="${c.lang !== 'en' ? 'jp-serif' : ''}">${escapeHtml(c.word)}</strong>
-                    ${c.reading ? `<span class="lex-pipe" aria-hidden="true">|</span><span class="listen-track-reading ${hideAnswer ? 'is-masked' : ''}">${escapeHtml(c.reading)}</span>` : ''}
+                    ${c.reading ? `<span class="lex-pipe" aria-hidden="true">|</span><span class="listen-track-reading ${hideAnswer ? 'is-masked' : ''}" ${hideAnswer ? 'aria-hidden="true"' : ''}>${escapeHtml(c.reading)}</span>` : ''}
                     ${c.pitch ? `<span class="pitch-mini">${escapeHtml(c.pitch)}</span>` : ''}
                   </div>
-                  <div class="listen-track-meaning ${hideAnswer ? 'is-masked' : ''}">
+                  <div class="listen-track-meaning ${hideAnswer ? 'is-masked' : ''}" ${hideAnswer ? 'aria-hidden="true"' : ''}>
                     ${c.pos ? `<span class="lex-pos">[${escapeHtml(c.pos)}]</span> ` : ''}${escapeHtml(c.meaning)}
                   </div>
                 </div>
@@ -300,7 +365,11 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     `;
   }
 
-  function render() {
+  function render({ preserveScroll = false, scrollActive = false } = {}) {
+    const focusSel = captureFocusSelector(dialog);
+    const prevBody = dialog.querySelector('.listen-body');
+    const prevScroll = prevBody ? prevBody.scrollTop : 0;
+
     const card = current();
     const remain = state.timerEndsAt ? Math.max(0, state.timerEndsAt - Date.now()) : 0;
     dialog.innerHTML = `
@@ -314,7 +383,7 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
           <button type="button" data-view="card" aria-pressed="${state.view === 'card'}">卡片</button>
           <button type="button" data-view="list" aria-pressed="${state.view === 'list'}">列表</button>
         </div>
-        <button type="button" class="btn btn-ghost btn-xs" id="listen-close-btn" title="关闭 (Esc)">✕</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="listen-close-btn" title="关闭 (Esc)" aria-label="关闭">✕</button>
       </header>
 
       <div class="listen-body">
@@ -332,11 +401,11 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
         </button>
 
         <div class="listen-transport">
-          <button type="button" class="listen-icon-ctl" id="listen-prev-btn" title="上一个 (←)">⏮</button>
-          <button type="button" class="listen-play-main ${state.playing ? 'is-playing' : ''}" id="listen-play-btn" title="播放 / 暂停 (Space)">
+          <button type="button" class="listen-icon-ctl" id="listen-prev-btn" title="上一个 (←)" aria-label="上一个">⏮</button>
+          <button type="button" class="listen-play-main ${state.playing ? 'is-playing' : ''}" id="listen-play-btn" title="播放 / 暂停 (Space)" aria-label="${state.playing ? '暂停' : '播放'}">
             ${state.playing ? '⏸' : '▶'}
           </button>
-          <button type="button" class="listen-icon-ctl" id="listen-next-btn" title="下一个 (→)">⏭</button>
+          <button type="button" class="listen-icon-ctl" id="listen-next-btn" title="下一个 (→)" aria-label="下一个">⏭</button>
         </div>
 
         <button type="button" class="btn btn-ghost btn-xs listen-ctl-pill ${state.showSettings ? 'is-on' : ''}" id="listen-settings-btn" title="听学设置">
@@ -347,7 +416,11 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
 
     dialog.querySelector('#listen-close-btn').onclick = () => dialog.close();
     for (const btn of dialog.querySelectorAll('[data-view]')) {
-      btn.onclick = () => { state.view = btn.dataset.view; render(); };
+      btn.onclick = () => {
+        const switchingToList = btn.dataset.view === 'list' && state.view !== 'list';
+        state.view = btn.dataset.view;
+        render({ scrollActive: switchingToList });
+      };
     }
     dialog.querySelector('#listen-play-btn').onclick = togglePlay;
     dialog.querySelector('#listen-prev-btn').onclick = () => jumpTo(state.pos - 1);
@@ -362,32 +435,50 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
         state.order = state.cards.map((_, i) => i);
         state.pos = curIdx;
       }
-      render();
+      render({ scrollActive: state.view === 'list' });
     };
-    dialog.querySelector('#listen-loop-btn').onclick = () => { state.loop = !state.loop; render(); };
-    dialog.querySelector('#listen-settings-btn').onclick = () => { state.showSettings = !state.showSettings; render(); };
+    dialog.querySelector('#listen-loop-btn').onclick = () => { state.loop = !state.loop; render({ preserveScroll: true }); };
+    dialog.querySelector('#listen-settings-btn').onclick = () => { state.showSettings = !state.showSettings; render({ preserveScroll: true }); };
 
     const eyeBtn = dialog.querySelector('#listen-eye-btn');
-    if (eyeBtn) eyeBtn.onclick = () => { state.masked = !state.masked; state.peekRevealed = false; render(); };
+    if (eyeBtn) eyeBtn.onclick = () => { state.masked = !state.masked; state.peekRevealed = false; render({ preserveScroll: true }); };
     const answerZone = dialog.querySelector('#listen-answer-zone');
-    if (answerZone) answerZone.onclick = () => {
-      if (state.masked) { state.peekRevealed = !state.peekRevealed; render(); }
-    };
+    if (answerZone) {
+      const togglePeek = () => {
+        if (state.masked) { state.peekRevealed = !state.peekRevealed; render({ preserveScroll: true }); }
+      };
+      answerZone.onclick = togglePeek;
+      answerZone.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); togglePeek(); }
+      };
+    }
     const replayBtn = dialog.querySelector('#listen-replay-word');
-    if (replayBtn) replayBtn.onclick = () => { void playCardAudio(current()); };
+    if (replayBtn) replayBtn.onclick = replayCurrent;
     const starBtn = dialog.querySelector('#listen-star-btn');
     if (starBtn) starBtn.onclick = async () => {
       const c = current();
-      c.starred = c.starred ? 0 : 1;
-      await rpc('updateCardMeta', { cardId: c.id, starred: Boolean(c.starred) });
-      onCardUpdated?.(c);
-      render();
+      const prev = c.starred;
+      c.starred = prev ? 0 : 1;
+      try {
+        await rpc('updateCardMeta', { cardId: c.id, starred: Boolean(c.starred) });
+        onCardUpdated?.(c);
+      } catch (err) {
+        c.starred = prev;
+        showToast(`星标更新失败：${err.message || err}`, 'error');
+      }
+      if (dialog.isConnected) render({ preserveScroll: true });
     };
 
     for (const row of dialog.querySelectorAll('.listen-track[data-pos]')) {
       row.onclick = (e) => {
         if (e.target.closest('[data-track-play]')) return;
-        jumpTo(Number(row.dataset.pos), state.playing);
+        const pos = Number(row.dataset.pos);
+        if (pos === state.pos && state.masked) {
+          state.peekRevealed = !state.peekRevealed;
+          render({ preserveScroll: true });
+          return;
+        }
+        jumpTo(pos, state.playing);
       };
     }
     for (const btn of dialog.querySelectorAll('[data-track-play]')) {
@@ -395,46 +486,63 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
         e.stopPropagation();
         const pos = Number(btn.dataset.trackPlay);
         state.pos = pos;
-        render();
-        void playCardAudio(current());
+        state.peekRevealed = false;
+        if (state.playing) {
+          void runLoop();
+        } else {
+          render({ preserveScroll: true });
+          void playCardAudio(current());
+        }
       };
     }
     for (const btn of dialog.querySelectorAll('[data-interval]')) {
-      btn.onclick = () => { state.intervalMs = Number(btn.dataset.interval); render(); };
+      btn.onclick = () => { state.intervalMs = Number(btn.dataset.interval); render({ preserveScroll: true }); };
     }
     for (const btn of dialog.querySelectorAll('[data-repeat]')) {
-      btn.onclick = () => { state.repeats = Number(btn.dataset.repeat); render(); };
+      btn.onclick = () => { state.repeats = Number(btn.dataset.repeat); render({ preserveScroll: true }); };
     }
     const exBtn = dialog.querySelector('#listen-toggle-ex');
-    if (exBtn) exBtn.onclick = () => { state.withExample = !state.withExample; render(); };
+    if (exBtn) exBtn.onclick = () => { state.withExample = !state.withExample; render({ preserveScroll: true }); };
     for (const btn of dialog.querySelectorAll('[data-timer]')) {
       btn.onclick = () => setTimer(Number(btn.dataset.timer));
     }
 
-    if (state.view === 'list') {
+    const nextBody = dialog.querySelector('.listen-body');
+    if (nextBody && preserveScroll) {
+      nextBody.scrollTop = prevScroll;
+    } else if (state.view === 'list' && scrollActive) {
       dialog.querySelector('.listen-track.active')?.scrollIntoView({ block: 'nearest' });
+    }
+    if (focusSel) {
+      dialog.querySelector(focusSel)?.focus({ preventScroll: true });
     }
   }
 
   dialog.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+    const activeTag = document.activeElement?.tagName;
+    if (e.key === ' ') {
+      if (activeTag === 'BUTTON' || document.activeElement?.id === 'listen-answer-zone') return;
+      e.preventDefault();
+      togglePlay();
+    }
     else if (e.key === 'ArrowRight') { e.preventDefault(); jumpTo(state.pos + 1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); jumpTo(state.pos - 1); }
-    else if (e.key === 'h' || e.key === 'H') { e.preventDefault(); state.masked = !state.masked; state.peekRevealed = false; render(); }
-    else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); void playCardAudio(current()); }
+    else if (e.key === 'h' || e.key === 'H') {
+      e.preventDefault();
+      if (state.masked) state.peekRevealed = !state.peekRevealed;
+      else { state.masked = true; state.peekRevealed = false; }
+      render({ preserveScroll: true });
+    }
+    else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); replayCurrent(); }
   });
   dialog.addEventListener('click', (e) => {
     if (e.target === dialog) dialog.close();
   });
-  dialog.addEventListener('close', () => {
-    clearClock();
-    stopPlayback({ quiet: true });
-    dialog.remove();
-  }, { once: true });
+  dialog.addEventListener('close', cleanup, { once: true });
 
   document.body.append(dialog);
-  render();
+  render({ scrollActive: true });
   dialog.showModal();
   return dialog;
 }

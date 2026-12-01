@@ -3,7 +3,7 @@ import { openImporter, sheet } from './decks.js';
 import { icon } from './chrome.js';
 import { ICON_SEARCH, ICON_SPEAKER, escapeHtml as esc } from './japanese.js';
 import { sessionList } from './sessions.js';
-import { openListenPlayer } from './listen.js';
+import { openListenPlayer, fetchListenCards } from './listen.js';
 
 const lang = d => d.lang === 'en' ? 'EN' : 'JP';
 const cover = d => `<span aria-hidden="true" class="book-cover ${d.lang === 'en' ? 'en' : 'ja'}"><i>${d.lang === 'en' ? 'Aa' : 'あ'}</i></span>`;
@@ -127,17 +127,31 @@ export class Bookshelf {
     host.querySelector('#detail-menu').onclick = () => this.menu(d);
     host.querySelector('#shelf-start').onclick = async () => { await this.app.setBook(d.id); await this.app.switchTab('study'); };
     host.querySelector('#shelf-listen').onclick = async () => {
+      const token = (this.listenRequest = (this.listenRequest || 0) + 1);
+      const deckId = d.id;
+      const btn = host.querySelector('#shelf-listen');
+      if (btn) btn.disabled = true;
       try {
-        const { cards } = await rpc('searchCards', {
-          deckId: d.id,
+        const cards = await fetchListenCards({
+          deckId,
           query: this.query,
           stateFilter: this.filter === 'archive' ? 'all' : this.filter,
           starredOnly: this.filter === 'starred',
-          limit: 200,
-          offset: 0,
         });
-        openListenPlayer({ cards, title: d.title, onCardUpdated: () => this.app.refreshSummary() });
-      } catch (err) { showToast(err.message || String(err), 'error'); }
+        if (token !== this.listenRequest || this.detailId !== deckId) return;
+        openListenPlayer({
+          cards,
+          title: d.title,
+          onCardUpdated: () => {
+            this.app.refreshSummary();
+            if (this.detailId === deckId && this.filter === 'starred') void this.words();
+          },
+        });
+      } catch (err) {
+        if (token === this.listenRequest) showToast(err.message || String(err), 'error');
+      } finally {
+        if (token === this.listenRequest && btn?.isConnected) btn.disabled = false;
+      }
     };
     host.querySelector('input').oninput = e => {this.query=e.target.value; this.words();};
     for (const b of host.querySelectorAll('[data-filter]')) b.onclick = () => {

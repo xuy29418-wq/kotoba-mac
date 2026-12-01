@@ -145,7 +145,7 @@ async function browserSpeech(speech, diagnostic, token) {
   });
 }
 
-async function playItems(items, preview, waitAll = false) {
+async function playItems(items, preview, waitAll = false, onQueuedSpeech = null) {
   if (!items.length) return false;
   const stopped = stop();
   const token = sequence;
@@ -158,7 +158,10 @@ async function playItems(items, preview, waitAll = false) {
       if (!queued && await playFile(item, waitEnded, preview)) continue;
       if (sequence !== token) return false;
       const method = preview ? 'providerPreview' : 'tts';
-      const args = preview ? { ...preview } : { text: speechText(item), lang: item.lang || 'auto' };
+      const text = preview ? '' : speechText(item);
+      const lang = item.lang || 'auto';
+      const args = preview ? { ...preview } : { text, lang };
+      if (!preview && waitAll && !windowsShell) args.waitEnded = true;
       if (queued) Object.assign(args, { queue: true, systemOnly: true });
       if (windowsShell) args.webSpeechFallback = true;
       let result = await rpc(method, args);
@@ -177,9 +180,11 @@ async function playItems(items, preview, waitAll = false) {
       } else if (!result.spoken) {
         throw Error('未能开始朗读，请检查语音设置。');
       }
-      // Apple speech acknowledges enqueue. Windows waits for playback and can mix
-      // recordings and native speech in the same sequence without overlap.
-      queued = !windowsShell;
+      // Apple speech without waitEnded acknowledges enqueue; with waitEnded it resolves on didFinish.
+      if (!windowsShell && result.spoken && !result.waited) {
+        queued = true;
+        onQueuedSpeech?.({ text, lang, rate: result.rate });
+      }
     } catch (err) {
       if (sequence !== token) return false;
       if (preview) throw err;
@@ -195,7 +200,7 @@ function play(item, options = {}) {
 }
 
 export function playSequence(items, options = {}) {
-  return playItems(items.filter(Boolean), undefined, Boolean(options.waitEnded));
+  return playItems(items.filter(Boolean), undefined, Boolean(options.waitEnded), options.onQueuedSpeech || null);
 }
 
 const domesticMiniMaxURLs = ['https://api.minimaxi.com/v1', 'https://api.minimax.cn/v1'];

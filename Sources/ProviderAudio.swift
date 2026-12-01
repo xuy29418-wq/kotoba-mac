@@ -117,13 +117,21 @@ enum ProviderAudio {
 }
 
 @MainActor
-final class ProviderPlayback {
+final class ProviderPlayback: NSObject, AVSpeechSynthesizerDelegate {
     private var synthesizer: AVSpeechSynthesizer?
     private(set) var generation: UInt64 = 0
+    private var waiters: [ObjectIdentifier: CheckedContinuation<Void, Never>] = [:]
 
     func stop() {
         generation &+= 1
         synthesizer?.stopSpeaking(at: .immediate)
+        resumeAllWaiters()
+    }
+
+    private func resumeAllWaiters() {
+        let pending = Array(waiters.values)
+        waiters.removeAll()
+        for cont in pending { cont.resume() }
     }
 
     static var voices: [AVSpeechSynthesisVoice] {
@@ -141,14 +149,36 @@ final class ProviderPlayback {
         return utterance
     }
 
-    func speak(_ text: String, config: ProviderConfig, isolated: Bool, lang: String = "ja") throws {
+    func speak(_ text: String, config: ProviderConfig, isolated: Bool, lang: String = "ja", waitEnded: Bool = false) async throws {
         guard !isolated else { return }
         let utterance = try Self.utterance(text, config: config, lang: lang)
         #if os(iOS)
         try configurePlaybackSession()
         #endif
-        if synthesizer == nil { synthesizer = AVSpeechSynthesizer() }
-        synthesizer?.speak(utterance)
+        if synthesizer == nil {
+            let synth = AVSpeechSynthesizer()
+            synth.delegate = self
+            synthesizer = synth
+        }
+        if waitEnded {
+            let key = ObjectIdentifier(utterance)
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                waiters[key] = cont
+                synthesizer?.speak(utterance)
+            }
+        } else {
+            synthesizer?.speak(utterance)
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let key = ObjectIdentifier(utterance)
+        Task { @MainActor in self.waiters.removeValue(forKey: key)?.resume() }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let key = ObjectIdentifier(utterance)
+        Task { @MainActor in self.waiters.removeValue(forKey: key)?.resume() }
     }
 }
 

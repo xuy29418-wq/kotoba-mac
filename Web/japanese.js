@@ -205,14 +205,47 @@ export function normalizeKanaForCompare(str) {
   return out;
 }
 
-export function maskTargetInSentence(sentenceHtml, word, reading) {
-  if (!sentenceHtml) return '';
+function htmlToPlainText(html, { preferRt = false } = {}) {
+  if (!html) return '';
+  let text = String(html);
+  if (preferRt) {
+    text = text.replace(/<ruby>[\s\S]*?<rt>([\s\S]*?)<\/rt><\/ruby>/gi, '$1');
+  } else {
+    text = text.replace(/<rt>[\s\S]*?<\/rt>/gi, '');
+  }
+  text = text.replace(/<[^>]*>/g, '');
+  return text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .trim();
+}
+
+export function extractClozeTarget(sentenceHtml, word, reading) {
+  if (!sentenceHtml) return { maskedHtml: '', hasBlank: false, removedText: '', removedReading: '' };
   if (sentenceHtml.includes('class="kw-hl"')) {
-    return sentenceHtml.replace(/<mark class="kw-hl">[\s\S]*?<\/mark>/g, '<span class="cloze-blank">＿＿＿</span>');
+    const match = sentenceHtml.match(/<mark class="kw-hl">([\s\S]*?)<\/mark>/);
+    const inner = match ? match[1] : '';
+    const removedText = htmlToPlainText(inner, { preferRt: false });
+    const removedReading = htmlToPlainText(inner, { preferRt: true });
+    const maskedHtml = sentenceHtml.replace(/<mark class="kw-hl">[\s\S]*?<\/mark>/g, '<span class="cloze-blank">＿＿＿</span>');
+    return { maskedHtml, hasBlank: true, removedText, removedReading };
   }
   const cleanWord = String(word ?? '').replace(/^[〜～]|(\(.*?\))$/g, '').trim();
-  if (cleanWord && sentenceHtml.includes(escapeHtml(cleanWord))) {
-    return sentenceHtml.replaceAll(escapeHtml(cleanWord), '<span class="cloze-blank">＿＿＿</span>');
+  const escaped = cleanWord ? escapeHtml(cleanWord) : '';
+  if (escaped && sentenceHtml.includes(escaped)) {
+    return {
+      maskedHtml: sentenceHtml.replaceAll(escaped, '<span class="cloze-blank">＿＿＿</span>'),
+      hasBlank: true,
+      removedText: cleanWord,
+      removedReading: String(reading ?? '').trim(),
+    };
   }
-  return sentenceHtml;
+  return { maskedHtml: sentenceHtml, hasBlank: false, removedText: '', removedReading: '' };
+}
+
+export function maskTargetInSentence(sentenceHtml, word, reading) {
+  return extractClozeTarget(sentenceHtml, word, reading).maskedHtml;
 }

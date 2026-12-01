@@ -11,7 +11,7 @@ import {
   renderPitchDiagram,
   splitMorae,
   normalizeKanaForCompare,
-  maskTargetInSentence,
+  extractClozeTarget,
 } from './japanese.js';
 
 export const MODES = [
@@ -99,6 +99,7 @@ export class StudyView {
     this.choiceCache = null; // { key, options }
     this.distractorPool = [];
     this.poolDeckId = null;
+    this.poolRequestId = 0;
     this.busyRating = false;
   }
 
@@ -109,6 +110,20 @@ export class StudyView {
 
   get currentCard() {
     return this.queue[this.queueIndex] || null;
+  }
+
+  clozeDataFor(card) {
+    const ex0 = card?.examples?.find(ex => !['関', '変'].includes(ex.type));
+    if (!ex0) return { ex0: null, maskedHtml: '', hasBlank: false, removedText: '', removedReading: '' };
+    const masked = extractClozeTarget(exampleText(card, ex0, { hideRt: true }), card.word, card.reading);
+    const withRt = extractClozeTarget(exampleText(card, ex0, { hideRt: false }), card.word, card.reading);
+    return {
+      ex0,
+      maskedHtml: masked.maskedHtml,
+      hasBlank: masked.hasBlank,
+      removedText: masked.removedText,
+      removedReading: withRt.removedReading || masked.removedReading,
+    };
   }
 
   selectQueueCard(index) {
@@ -127,13 +142,18 @@ export class StudyView {
   async ensureDistractorPool() {
     const deckId = this.roundDeck || this.getState().settings.activeDeckId || 'all';
     if (this.poolDeckId === deckId && this.distractorPool.length >= 4) return;
+    const reqId = ++this.poolRequestId;
     try {
       const res = await rpc('searchCards', { deckId, limit: 80, offset: 0 });
+      const activeDeck = this.roundDeck || this.getState().settings.activeDeckId || 'all';
+      if (reqId !== this.poolRequestId || deckId !== activeDeck) return;
       this.poolDeckId = deckId;
       this.distractorPool = res?.cards || [];
-      this.choiceCache = null;
-      if ((this.mode === 'choice' || (this.mode === 'cloze' && this.clozeStyle === 'select')) && !this.revealed) {
-        this.render();
+      const showingChoices = (this.mode === 'choice' || (this.mode === 'cloze' && this.clozeStyle === 'select')) && !this.revealed;
+      const alreadyVisible = this.choiceCache && this.choiceCache.options.length > 1;
+      if (!alreadyVisible) {
+        this.choiceCache = null;
+        if (showingChoices) this.render();
       }
     } catch (_) {}
   }
@@ -142,16 +162,22 @@ export class StudyView {
     if (!card) return [];
     const key = `${card.id}|${kind}`;
     if (this.choiceCache?.key === key) return this.choiceCache.options;
+    const norm = s => String(s || '').normalize('NFKC').trim().toLowerCase();
     const labelOf = c => kind === 'meaning' ? String(c.meaning || '').trim() : String(c.word || '').trim();
     const subOf = c => kind === 'word' && c.reading && c.reading !== c.word ? String(c.reading).trim() : '';
     const answerLabel = labelOf(card);
-    const seen = new Set([answerLabel.toLowerCase()]);
+    const answerWordNorm = norm(card.word);
+    const answerMeaningNorm = norm(card.meaning);
+    const seen = new Set([norm(answerLabel)]);
     const candidates = [...this.distractorPool, ...this.queue].filter(c => {
       if (!c || c.id === card.id) return false;
       if (card.lang && c.lang && c.lang !== card.lang) return false;
+      if (kind === 'meaning' && answerWordNorm && norm(c.word) === answerWordNorm) return false;
+      if (kind === 'word' && answerMeaningNorm && norm(c.meaning) === answerMeaningNorm) return false;
       const lbl = labelOf(c);
-      if (!lbl || seen.has(lbl.toLowerCase())) return false;
-      seen.add(lbl.toLowerCase());
+      const lblNorm = norm(lbl);
+      if (!lblNorm || seen.has(lblNorm)) return false;
+      seen.add(lblNorm);
       return true;
     });
     for (let i = candidates.length - 1; i > 0; i--) {
@@ -178,6 +204,7 @@ export class StudyView {
     if (!card || this.revealed) return;
     const kind = this.mode === 'choice' ? 'meaning' : 'word';
     const options = this.optionsFor(card, kind);
+    if (options.length < 2) return;
     const chosen = options[idx];
     if (!chosen) return;
     const answer = options.find(o => o.correct);
@@ -209,6 +236,11 @@ export class StudyView {
       this.queueIndex = Math.max(0, this.queue.findIndex(c => c.id === resumeId));
       this.roundTotal = this.queue.length;
       this.roundDeck = deckId;
+      this.poolRequestId += 1;
+      if (this.poolDeckId !== deckId) {
+        this.poolDeckId = null;
+        this.distractorPool = [];
+      }
       this.roundId = roundId();
       this.roundItems = [];
       this.durationMs = 0;
@@ -299,15 +331,26 @@ export class StudyView {
       .split(/[,，;；/／・\s]+/)
       .map((s) => s.normalize('NFKC').trim())
       .filter(Boolean);
+    const cloze = this.mode === 'cloze' ? this.clozeDataFor(card) : null;
+    const removedText = cloze?.hasBlank ? String(cloze.removedText || '').normalize('NFKC').trim() : '';
+    const removedKana = cloze?.hasBlank ? normalizeKanaForCompare(cloze.removedReading || removedText) : '';
     const normTypedKana = normalizeKanaForCompare(normInput);
     const targetKana = normalizeKanaForCompare(card.reading || cleanWord);
 
     let status = 'miss';
-    if (card.lang === 'en') status = gradeEnglish(typed, card.word, card.variants);
-    else if (normInput === normWord || normInput === cleanWord || variants.includes(normInput)) {
+    if (card.lang === 'en') {
+      const enVariants = removedText ? [card.variants, removedText].filter(Boolean).join(', ') : card.variants;
+      status = gradeEnglish(typed, card.word, enVariants);
+    } else if (
+      normInput === normWord ||
+      normInput === cleanWord ||
+      variants.includes(normInput) ||
+      (removedText && normInput === removedText)
+    ) {
       status = 'perfect';
-    } else if (normTypedKana && normTypedKana === targetKana) {
-      status = /[一-龯々ヶ〆〇]/.test(cleanWord) ? 'kana_only' : 'perfect';
+    } else if (normTypedKana && (normTypedKana === targetKana || (removedKana && normTypedKana === removedKana))) {
+      const expectedSurface = removedText || cleanWord;
+      status = /[一-龯々ヶ〆〇]/.test(expectedSurface) ? 'kana_only' : 'perfect';
     }
     this.recallResult = { typed, status };
     this.reveal();
@@ -472,10 +515,10 @@ export class StudyView {
   }
 
   handleKeydown(e) {
-    if (isImeComposing(e)) return false;
+    if (isImeComposing(e) || e.repeat) return false;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') {
-      if (isReplayKey(e) && this.currentCard) {
+      if (this.mode === 'recall' && isReplayKey(e) && this.currentCard) {
         e.preventDefault();
         if (e.shiftKey && this.currentCard.examples?.[0]) {
           playExampleAudio(this.currentCard.examples[0], { fallbackTts: true });
@@ -541,11 +584,19 @@ export class StudyView {
 
     if (!this.revealed) {
       if ((this.mode === 'choice' || (this.mode === 'cloze' && this.clozeStyle === 'select')) && ['1', '2', '3', '4'].includes(e.key)) {
-        e.preventDefault();
-        this.pickOption(Number(e.key) - 1);
-        return true;
+        const kind = this.mode === 'choice' ? 'meaning' : 'word';
+        const options = this.optionsFor(card, kind);
+        if (options.length > 1) {
+          e.preventDefault();
+          this.pickOption(Number(e.key) - 1);
+          return true;
+        }
       }
       if (e.key === ' ' || e.key === 'Enter') {
+        const activeBtn = document.activeElement?.closest?.('button, a');
+        if (activeBtn && activeBtn.closest('.flashcard') && (e.key === 'Enter' || activeBtn.matches(':focus-visible'))) {
+          return false;
+        }
         e.preventDefault();
         this.reveal();
         return true;
@@ -627,12 +678,11 @@ export class StudyView {
     }
 
     if (mode === 'cloze') {
-      const masked = ex0 ? maskTargetInSentence(
-        exampleText(card, ex0, { hideRt: true }),
-        card.word,
-        card.reading,
-      ) : '';
-      const hasBlank = masked.includes('class="cloze-blank"');
+      const cloze = this.clozeDataFor(card);
+      const masked = cloze.maskedHtml;
+      const hasBlank = cloze.hasBlank;
+      const cleanWord = String(card.word || '').normalize('NFKC').replace(/^[〜～]|(\([^)]*\))|（[^）]*）$/g, '').trim();
+      const isInflectedBlank = Boolean(hasBlank && cloze.removedText && cloze.removedText.normalize('NFKC') !== cleanWord);
       const options = this.clozeStyle === 'select' ? this.optionsFor(card, 'word') : [];
       const letters = ['A', 'B', 'C', 'D'];
       return `
@@ -655,7 +705,7 @@ export class StudyView {
           ${this.clozeStyle === 'type' ? `
             <div class="ime-typing-zone ime-typing-compact">
               <input id="study-recall-input" class="ime-underline-input" type="text"
-                placeholder="输入填入空缺处的单词（Enter 核对，空按 Space 看答案）"
+                placeholder="${isInflectedBlank ? '输入空缺处词形或词条原形（Enter 核对，空按 Space 看答案）' : '输入填入空缺处的单词（Enter 核对，空按 Space 看答案）'}"
                 autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off" enterkeyhint="done" lang="${card.lang}" />
             </div>
           ` : options.length > 1 ? `
@@ -671,7 +721,7 @@ export class StudyView {
                 </button>
               `).join('')}
             </div>
-            <div class="front-sub-hint">根据句子语境按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选词填空，或切换到「语境拼写」。</div>
+            <div class="front-sub-hint">${isInflectedBlank ? `根据句子语境按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选出划线处对应的词条原形，或切换到「语境拼写」。` : `根据句子语境按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选词填空，或切换到「语境拼写」。`}</div>
           ` : `
             <div class="front-sub-hint">${hasBlank ? '补全句中的词，回想它的读音，按 <kbd>Space</kbd> 核对。' : '根据释义，回想对应的词。'}</div>
           `}

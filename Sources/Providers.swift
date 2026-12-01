@@ -175,8 +175,18 @@ final class Providers {
             }
         }
         if cacheOnly { throw fail("请先选择 AI 语音再预缓存。") }
-        try playback.speak(text, config: config, isolated:http.isolated, lang:lang)
-        return ["spoken": true, "audioUrl": "", "cached": false, "notice": notice, "mocked": http.isolated]
+        let waitEnded = args.flag("waitEnded")
+        try await playback.speak(text, config: config, isolated: http.isolated, lang: lang, waitEnded: waitEnded)
+        if !cacheOnly, token != playback.generation { return ["cancelled": true] }
+        return [
+            "spoken": true,
+            "waited": waitEnded,
+            "rate": config.rate,
+            "audioUrl": "",
+            "cached": false,
+            "notice": notice,
+            "mocked": http.isolated,
+        ]
     }
     static func dictionary(_ term: String) -> [String: Any] {
         let text = String(term.prefix(150))

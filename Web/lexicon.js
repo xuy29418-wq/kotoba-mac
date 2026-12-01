@@ -4,7 +4,7 @@ import { phonetics, exampleText } from './language.js';
 import { icon, publishToolbar } from './chrome.js';
 import { iosShell, modifierLabel, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import { ICON_SPEAKER, ICON_SEARCH, escapeHtml, renderFurigana } from './japanese.js';
-import { openListenPlayer } from './listen.js';
+import { openListenPlayer, fetchListenCards } from './listen.js';
 
 export class LexiconView {
   constructor({ container, getState, onCardsChanged, aiDrawer }) {
@@ -26,6 +26,20 @@ export class LexiconView {
     this.creatingNew = false;
     this.debounceTimer = null;
     this.requestId = 0;
+    this.listenRequest = 0;
+  }
+
+  hasActiveDraft() {
+    return (this.editing || this.creatingNew) && Boolean(this.container.querySelector('#ed-word'));
+  }
+
+  currentSearchFilters() {
+    return {
+      query: this.query,
+      deckId: this.deckFilter,
+      stateFilter: this.stateFilter === 'starred' || this.stateFilter === 'all' ? '' : this.stateFilter,
+      starredOnly: this.stateFilter === 'starred',
+    };
   }
 
   async loadAndSelect(cardToSelect = null) {
@@ -51,13 +65,7 @@ export class LexiconView {
     const requestId = ++this.requestId;
     const more = this.container.querySelector('#lex-load-more');
     if (more) more.disabled = true;
-    const filters = {
-      query: this.query,
-      deckId: this.deckFilter,
-      stateFilter: this.stateFilter === 'starred' || this.stateFilter === 'all' ? '' : this.stateFilter,
-      starredOnly: this.stateFilter === 'starred',
-      limit: 120,
-    };
+    const filters = { ...this.currentSearchFilters(), limit: 120 };
     try {
       const cards = append ? this.cards.slice() : [];
       let total;
@@ -70,7 +78,7 @@ export class LexiconView {
       } while (cards.length < total);
       this.cards = cards;
       this.total = total;
-      const preserveDraft = (this.editing || this.creatingNew) && Boolean(this.container.querySelector("#ed-word"));
+      const preserveDraft = this.hasActiveDraft();
       if (!preserveDraft) {
         const selected = cards.find(c => c.id === (targetId || this.selectedCard?.id));
         this.selectedCard = selected || (targetId ? null : cards[0]) || null;
@@ -113,6 +121,7 @@ export class LexiconView {
       return true;
     }
     if (e.key === ' ' && this.selectedCard) {
+      if (tag === 'BUTTON' || tag === 'A') return false;
       e.preventDefault();
       playCardAudio(this.selectedCard);
       return true;
@@ -392,11 +401,11 @@ export class LexiconView {
               <div class="lex-row-main">
                 <span class="sem-dot ${dotCls}" title="${c.state === 0 ? '未学习' : (c.state === 2 && Number(c.stability) >= 14) ? '已掌握' : '复习中'}"></span>
                 <span class="lex-word ${c.lang !== 'en' ? 'jp-serif' : ''}">${escapeHtml(c.word)}</span>
-                ${c.reading && c.reading !== c.word ? `<span class="lex-pipe" aria-hidden="true">|</span><span class="lex-reading ${maskR ? 'is-masked' : ''}">${escapeHtml(c.reading)}</span>` : ''}
+                ${c.reading && c.reading !== c.word ? `<span class="lex-pipe" aria-hidden="true">|</span><span class="lex-reading ${maskR ? 'is-masked' : ''}" ${maskR ? 'aria-hidden="true"' : ''}>${escapeHtml(c.reading)}</span>` : ''}
                 ${c.pitch ? `<span class="pitch-mini">${escapeHtml(c.pitch)}</span>` : ''}
                 ${c.starred ? '<span class="star-mark">★</span>' : ''}
               </div>
-              <div class="lex-row-meaning ${maskM ? 'is-masked' : ''}">
+              <div class="lex-row-meaning ${maskM ? 'is-masked' : ''}" ${maskM ? 'aria-hidden="true"' : ''}>
                 ${c.pos ? `<span class="lex-pos">[${escapeHtml(c.pos)}]</span> ` : ''}${escapeHtml(c.meaning)}
               </div>
             </div>
@@ -441,23 +450,50 @@ export class LexiconView {
     if (maskReadingBtn) maskReadingBtn.onclick = () => {
       this.hideReading = !this.hideReading;
       this.peekId = null;
-      this.render(preserveDraft);
+      this.render(this.hasActiveDraft());
     };
     const maskMeaningBtn = this.container.querySelector('#lex-mask-meaning');
     if (maskMeaningBtn) maskMeaningBtn.onclick = () => {
       this.hideMeaning = !this.hideMeaning;
       this.peekId = null;
-      this.render(preserveDraft);
+      this.render(this.hasActiveDraft());
     };
     const listenBtn = this.container.querySelector('#lex-listen-btn');
-    if (listenBtn) listenBtn.onclick = () => {
+    if (listenBtn) listenBtn.onclick = async () => {
+      clearTimeout(this.debounceTimer);
+      const token = ++this.listenRequest;
+      const filters = this.currentSearchFilters();
       const deckTitle = this.getState().decks.find(d => d.id === this.deckFilter)?.title || '词库听学';
-      openListenPlayer({
-        cards: this.cards,
-        title: deckTitle,
-        startId: this.selectedCard?.id || null,
-        onCardUpdated: () => { this.onCardsChanged?.(); this.render(preserveDraft); },
-      });
+      const startId = this.selectedCard?.id || null;
+      listenBtn.disabled = true;
+      try {
+        const allCards = await fetchListenCards(filters);
+        if (token !== this.listenRequest) return;
+        openListenPlayer({
+          cards: allCards,
+          title: deckTitle,
+          startId,
+          onCardUpdated: (updated) => {
+            const idx = this.cards.findIndex(x => x.id === updated.id);
+            if (idx >= 0) {
+              Object.assign(this.cards[idx], updated);
+              if (this.stateFilter === 'starred' && !updated.starred) {
+                this.cards.splice(idx, 1);
+                this.total = Math.max(0, this.total - 1);
+                if (this.selectedCard?.id === updated.id && !this.hasActiveDraft()) {
+                  this.selectedCard = this.cards[Math.min(idx, this.cards.length - 1)] || null;
+                }
+              }
+            }
+            this.onCardsChanged?.();
+            this.render(this.hasActiveDraft());
+          },
+        });
+      } catch (err) {
+        if (token === this.listenRequest) showToast(`加载听学列表失败：${err.message || err}`, 'error');
+      } finally {
+        if (token === this.listenRequest && listenBtn.isConnected) listenBtn.disabled = !this.cards.length;
+      }
     };
 
     this.container.querySelectorAll('.lex-row-audio[data-play-cid]').forEach((btn) => {
