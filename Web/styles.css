@@ -749,6 +749,7 @@ ruby rt {
   align-items: center;
   gap: 7px;
 }
+.rate-key { font: inherit; }
 .rate-ivl {
   font-size: 11px;
   color: var(--fg-muted);

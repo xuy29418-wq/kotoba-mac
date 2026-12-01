@@ -1,4 +1,4 @@
-import { rpc, showToast } from './bridge.js';
+import { iosShell, rpc, showToast } from './bridge.js';
 import { escapeHtml as esc } from './japanese.js';
 import { language } from './language.js';
 
@@ -97,9 +97,9 @@ export function openImporter(app) {
   function showInputs() {
     body.innerHTML = `<div class="mode-seg import-tabs"><button id="tab-ai" class="seg-btn ${tab === 'ai' ? 'active' : ''}">AI 智能整理</button><button id="tab-file" class="seg-btn ${tab === 'file' ? 'active' : ''}">结构化文件 · 免 AI</button></div>
       <label>目标语言<select id="import-lang">${langs}</select></label>
-      ${tab === 'ai' ? `<label>粘贴词表、文章或笔记<textarea id="material" rows="5" placeholder="在此粘贴文字，或将照片、文档拖入面板"></textarea></label>
+      ${tab === 'ai' ? `<label>粘贴词表、文章或笔记<textarea id="material" rows="5" placeholder="${iosShell ? '粘贴要整理的学习材料' : '在此粘贴文字，或将照片、文档拖入面板'}"></textarea></label>
         <label class="check-line"><input type="checkbox" id="vision">多模态视觉直读原图</label>` : ''}
-      <div class="drop-area"><button class="btn btn-secondary" id="pick-files">${tab === 'ai' ? '选择照片或文档' : '选择结构化文件'}</button>
+      <div class="drop-area">${iosShell && tab === 'ai' ? `<div class="photo-actions"><button class="btn btn-secondary" id="pick-photos">选择相册照片</button>${window.__KOTOBA_CAMERA__ ? '<button class="btn btn-secondary" id="pick-camera">拍照</button>' : ''}</div>` : ''}<button class="btn btn-secondary" id="pick-files">${tab === 'ai' ? (iosShell ? '从文件选择' : '选择照片或文档') : '选择结构化文件'}</button>
       <small>${tab === 'ai' ? 'PNG · JPEG · HEIC · WebP · DOCX · PDF · TXT · MD' : 'TSV · CSV · APKG · Kotoba JSON'}</small><div id="file-list"></div></div>
       ${tab === 'ai' ? '<div class="deck-buttons"><button id="extract" class="btn btn-primary">开始整理</button></div>' : ''}`;
     find('#import-lang').value = choice;
@@ -135,6 +135,10 @@ export function openImporter(app) {
       }
       if (!file.cards) throw Error('请选择支持的结构化文件');
       ready(file.cards, file.name, file.deck);
+    }
+    for (const source of ['photos', 'camera']) {
+      if (find('#pick-' + source)) action('#pick-' + source, async () =>
+        receive((await rpc('pickDeckFiles', { source, vision: visual })).files));
     }
     action('#pick-files', async () => receive((await rpc('pickDeckFiles',{structured:tab === 'file',vision:visual})).files));
     async function dropped(input) {

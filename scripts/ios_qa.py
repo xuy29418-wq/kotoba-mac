@@ -1,0 +1,67 @@
+"""Install the simulator build, validate import fixtures and capture the native iPhone display."""
+import argparse
+import json
+import shutil
+import subprocess
+import time
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BUNDLE = "org.kotoba.ios"
+CHECKS = ["imports", "interactions", "photos", "files", "reader-files", "share-deck", "share-backup"]
+SCREENS = ["study-jp", "study-en", "dictation", "drawer", "analytics", "light", "import-preview"]
+
+
+def simctl(*args):
+    return subprocess.check_output(["xcrun", "simctl", *map(str, args)], text=True).strip()
+
+
+def prepare_fixtures(folder):
+    folder.mkdir(exist_ok=True)
+    for name in ("legacy.apkg", "modern.apkg"):
+        shutil.copyfile(ROOT / "Tests/Fixtures" / name, folder / name)
+    with zipfile.ZipFile(folder / "test.docx", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", '<document><p>春の朝</p></document>')
+    with zipfile.ZipFile(folder / "test.epub", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+        archive.writestr("book.opf", '<package><item id="a" href="a.xhtml"/><itemref idref="a"/></package>')
+        archive.writestr("a.xhtml", '<html><body><p>A spring morning.</p></body></html>')
+
+
+def run(args):
+    simctl("bootstatus", args.device, "-b")
+    simctl("install", args.device, args.app)
+    container = Path(simctl("get_app_container", args.device, BUNDLE, "data"))
+    marker = container / "tmp/ios-qa-marker.json"
+    prepare_fixtures(container / "tmp/qa-inputs")
+    args.output.mkdir(parents=True, exist_ok=True)
+    for scene in args.views:
+        marker.unlink(missing_ok=True)
+        extra = ["--ios-qa-compact"] if args.compact else []
+        simctl("launch", "--terminate-running-process", args.device, BUNDLE, "--ios-qa", scene, *extra)
+        deadline = time.monotonic() + 60
+        while not marker.exists():
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"Timed out waiting for {scene}")
+            time.sleep(0.15)
+        info = json.loads(marker.read_text())
+        if info["scenario"] != scene or not info.get("ok"):
+            raise RuntimeError(info)
+        if scene in SCREENS:
+            if info["header"]["y"] < info["safeTop"] or info["tabs"]["bottom"] > info["viewport"]["height"] - info["safeBottom"]:
+                raise RuntimeError(f"Content outside safe area: {info}")
+            if args.compact and info["viewport"] != {"width": 393, "height": 852}:
+                raise RuntimeError(f"Incorrect compact viewport: {info}")
+            simctl("io", args.device, "screenshot", args.output / f"ios-{scene}.png")
+        print(json.dumps(info, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", required=True, help="Simulator UDID")
+    parser.add_argument("--app", required=True, type=Path, help="Built simulator .app")
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--compact", action="store_true", help="Exercise a 393 × 852 WebView")
+    parser.add_argument("views", nargs="*", default=[*CHECKS, *SCREENS])
+    run(parser.parse_args())

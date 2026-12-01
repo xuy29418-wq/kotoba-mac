@@ -19,6 +19,13 @@ export function isImeComposing(event) {
   return false;
 }
 
+export const iosShell = window.__KOTOBA_IOS__ === true;
+if (iosShell) document.documentElement.classList.add('platform-ios');
+
+export function haptic(kind = 'light') {
+  if (iosShell) void rpc('haptic', { kind }).catch(() => {});
+}
+
 export const windowsShell = !window.webkit?.messageHandlers?.native && Boolean(window.__TAURI_INTERNALS__);
 if (windowsShell) document.documentElement.classList.add('platform-windows');
 

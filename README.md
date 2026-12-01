@@ -4,8 +4,8 @@
 
 # Kotoba 言葉
 
-**日语与英语词汇、听写和沉浸阅读，一款为键盘操作设计的 macOS 与 Windows 原生桌面应用。**
-Japanese and English vocabulary practice for macOS and Windows. [English guide](README_EN.md)
+**在 iPhone、macOS 与 Windows 上学习日语和英语，刷词、听写和阅读共用一套学习记录格式。**
+Japanese and English vocabulary practice for iPhone, macOS and Windows. [English guide](README_EN.md)
 
 ![英语词条的 IPA、词形派生与高亮例句](docs/screenshots/english-study.png)
 
@@ -95,3 +95,13 @@ npx --yes --package @tauri-apps/cli@2 tauri build -- --locked
 ```
 
 安装包位于 `windows/src-tauri/target/release/bundle/nsis/` 与 `msi/`。GitHub Actions 在主分支和拉取请求上检查两个平台。手动运行 Release 工作流可以下载构建产物，推送 `v*` 标签会将两平台安装包和校验文件附加到对应的 GitHub Release。
+
+## iPhone（iOS）编译安装到真机
+
+需要装有 Xcode 的 Mac，以及运行 iOS 17 或更高版本的 iPhone。
+
+1. 连接 iPhone，在仓库根目录运行 `open ios/Kotoba.xcodeproj`。
+2. 选择 **Kotoba** target，在 **Signing & Capabilities → Team** 选择个人 Apple ID 的 **Personal Team**。首次使用可在 **Xcode → Settings → Accounts** 添加账号。如果标识符已被占用，把 Bundle Identifier 改成自己的唯一值。
+3. 在运行设备菜单选中你的 iPhone，按 **⌘R** 安装并启动。首次调试按系统提示信任设备并开启开发者模式。
+
+在「导入词书」可从相册、相机或“文件”选取材料。在「统计 → 偏好设置 → 备份导出」可用系统分享面板保存到 iCloud Drive 或隔空投送。

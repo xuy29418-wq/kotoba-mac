@@ -68,8 +68,13 @@ final class Database {
                 try sql.count("SELECT count(*) FROM decks WHERE id=?", [active]) == 0 {
                 try sql.execute("UPDATE settings SET value='all' WHERE key='activeDeckId'")
             }
+            #if os(iOS)
+            let location = "Documents/Kotoba"
+            #else
+            let location = "Application Support/Kotoba"
+            #endif
             return ["decks": try getDecksSummary(), "todayStats": try getTodayStats(), "settings": try settingsValues(),
-                    "directory": "Application Support/Kotoba"]
+                    "directory": location]
         }
     }
     func settingsValues() throws -> [String: String] {

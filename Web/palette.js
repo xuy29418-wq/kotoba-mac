@@ -1,6 +1,6 @@
 // Raycast-style Global Command Palette (⌘K): instant 7,800+ lexicon search + quick actions.
 
-import { rpc, isImeComposing, playCardAudio } from './bridge.js';
+import { iosShell, rpc, isImeComposing, playCardAudio } from './bridge.js';
 import { ICON_SEARCH, escapeHtml, renderPitchDiagram } from './japanese.js';
 
 export class CommandPalette {
@@ -24,7 +24,7 @@ export class CommandPalette {
         <div class="palette-input-wrap">
           <span class="palette-icon">${ICON_SEARCH}</span>
           <input id="palette-input" type="text" placeholder="搜索词库或命令…" autocomplete="off" spellcheck="false" />
-          <kbd class="kbd-hint">Esc</kbd>
+          ${iosShell ? '<button class="phone-back" id="palette-close">取消</button>' : '<kbd class="kbd-hint">Esc</kbd>'}
         </div>
         <div class="palette-list" id="palette-list"></div>
         <div class="palette-foot">
@@ -43,6 +43,7 @@ export class CommandPalette {
       if (e.target === el) this.close();
     });
 
+    el.querySelector('#palette-close')?.addEventListener('click', () => this.close());
     this.input.addEventListener('input', () => {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = setTimeout(() => this.refreshResults(), 70);
@@ -66,7 +67,7 @@ export class CommandPalette {
           this.selectedIndex = (this.selectedIndex - 1 + this.items.length) % this.items.length;
           this.renderList();
         }
-      } else if (e.key === ' ' && this.items[this.selectedIndex]?.type === 'card') {
+      } else if (!iosShell && e.key === ' ' && this.items[this.selectedIndex]?.type === 'card') {
         e.preventDefault();
         playCardAudio(this.items[this.selectedIndex].card);
       } else if (e.key === 'Enter') {

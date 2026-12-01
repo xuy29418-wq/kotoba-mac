@@ -4,7 +4,7 @@
 
 # Kotoba 言葉
 
-**Study Japanese and English on macOS or Windows.** Review a word, hear it in context, then practise recalling it in dictation. The interface uses Chinese labels and supports Japanese IME composition. [中文说明](README.md)
+**Study Japanese and English on iPhone, macOS and Windows.** Review a word, hear it in context, then practise recalling it in dictation. The interface uses Chinese labels and supports Japanese IME composition. [中文说明](README.md)
 
 ![Japanese pitch accent, inflections and examples](docs/screenshots/study-back.png)
 
@@ -79,7 +79,7 @@ On Windows, use **Ctrl** for **⌘** in the table below. The macOS reader also i
 
 ## Build
 
-Install Xcode Command Line Tools and Python 3 on macOS or Windows. From the repository root run
+Install Xcode Command Line Tools and Python 3 on an Apple Silicon Mac. From the repository root run
 
 ```sh
 python3 scripts/build.py
@@ -96,3 +96,13 @@ npx --yes --package @tauri-apps/cli@2 tauri build -- --locked
 ```
 
 Find the installers in `windows/src-tauri/target/release/bundle/nsis/` and `msi/`. GitHub Actions checks both platforms on main and pull requests. Manual Release runs produce downloadable artifacts. Pushing a `v*` tag attaches both platforms’ installers and their SHA-256 files to the matching GitHub Release.
+
+## Build and install on iPhone
+
+Use a Mac with Xcode and an iPhone running iOS 17 or later.
+
+1. Connect your iPhone and run `open ios/Kotoba.xcodeproj` from the repository root.
+2. Select the **Kotoba** target. Under **Signing & Capabilities → Team**, choose your free Apple ID **Personal Team**. Add your account in **Xcode → Settings → Accounts** if needed. If the bundle identifier is already taken, enter a unique one.
+3. Select your iPhone as the run destination and press **⌘R** to install and launch. Follow the device prompts to trust the Mac and enable Developer Mode.
+
+Import study materials from Photos, Camera or Files. The backup action in Analytics settings opens the system share sheet for AirDrop or Save to Files.

@@ -2,7 +2,7 @@ import { phonetics, exampleText } from './language.js';
 // ⌘4 Lexicon & Deck Workbench — Millisecond SQLite search, inspector, inline edit & export.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { iosShell, modifierLabel, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import { ICON_SPEAKER, ICON_SEARCH, escapeHtml, renderFurigana, renderPitchDiagram } from './japanese.js';
 
 export class LexiconView {
@@ -25,6 +25,7 @@ export class LexiconView {
   }
 
   async loadAndSelect(cardToSelect = null) {
+    if (iosShell) this.container.classList.toggle('phone-detail', Boolean(cardToSelect));
     if (cardToSelect) {
       this.selectedCard = cardToSelect;
       this.query = cardToSelect.word || '';
@@ -281,6 +282,7 @@ export class LexiconView {
   }
 
   newWord() {
+    if (iosShell) this.container.classList.add('phone-detail');
     this.creatingNew = true;
     this.editing = false;
     this.render();
@@ -346,7 +348,10 @@ export class LexiconView {
 
     const inspectorEl = this.container.querySelector('#lex-inspector');
     if (inspectorEl) {
-      inspectorEl.innerHTML = this.renderInspector();
+      inspectorEl.innerHTML = (iosShell ? '<button class="phone-back" id="lex-back">‹ 词条列表</button>' : '') + this.renderInspector();
+      inspectorEl.querySelector('#lex-back')?.addEventListener('click', () => {
+        this.container.classList.remove('phone-detail');
+      });
     }
 
     this.bindEvents();
@@ -366,6 +371,7 @@ export class LexiconView {
       row.addEventListener('click', () => {
         const found = this.cards.find((c) => c.id === row.dataset.cid);
         if (found) {
+          if (iosShell) this.container.classList.add('phone-detail');
           this.selectedCard = found;
           this.creatingNew = false;
           this.editing = false;

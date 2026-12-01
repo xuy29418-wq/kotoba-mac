@@ -2,7 +2,7 @@ import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js'
 // ⌘2 Japanese IME Dictation & Final-Exam Conjugation Drill — Crafted for macOS Japanese IME.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, iosShell, haptic, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -307,6 +307,7 @@ export class DictationView {
       this.streak = 0;
     }
 
+    haptic(status === 'miss' ? 'miss' : 'correct');
     this.checked = {
       status,
       typed,
@@ -331,6 +332,7 @@ export class DictationView {
       : card.word;
     this.sessionTotal += 1;
     this.streak = 0;
+    haptic('miss');
     this.checked = {
       status: 'miss',
       typed: '',
@@ -567,7 +569,7 @@ export class DictationView {
       <article class="dictation-stage-card mock-quiz-card">
         <div class="exam-heading"><div>
           <h1 class="document-title">听写模拟考</h1>
-          <p class="muted-hint">共 ${this.mockItems.length} 题 · 按 Enter 切换下一题，Tab 重听</p>
+          <p class="muted-hint">共 ${this.mockItems.length} 题 · ${iosShell ? '轻点扬声器可重听' : '按 Enter 切换下一题，Tab 重听'}</p>
         </div><button class="btn btn-primary" id="mock-grade-btn">交卷判分 <kbd>${modifierLabel}↵</kbd></button></div>
         <div class="mock-sheet-grid">
           ${this.mockItems.map((c, i) => `
@@ -608,6 +610,7 @@ export class DictationView {
           ${this.checked ? `<button id="dict-toolbar-ai" title="AI 助教">${icon('tutor')}<span>AI 助教</span></button>` : ''}
         </div>` : ''}
         ${!this.mockResults || this.drillType !== 'mock' ? `<div class="stage-meta-bar">
+          ${iosShell ? `<button class="phone-count" id="phone-dict-queue">${this.drillType === 'mock' ? '试题队列' : `${this.items.length ? this.index + 1 : 0} / ${this.items.length}`}</button>` : ''}
           <span class="section-label">${this.drillType === 'mock' ? '' : `第 ${this.items.length ? this.index + 1 : 0} / ${this.items.length} 题`}</span>
           <div class="row-gap-sm">
             ${!isConjMode ? `
@@ -677,7 +680,7 @@ export class DictationView {
                       placeholder="${isConjMode && targetConj ? `输入「${escapeHtml(card.word)}」的${escapeHtml(targetConj.label)}…` : card.lang === 'en' ? '输入听到的英语单词或短语…' : '用日语输入法输入听到的单词…'}"
                       autocomplete="off" spellcheck="false" lang="${card.lang}" />
                     <div class="ime-status-row">
-                      <span class="ime-indicator" id="dict-ime-indicator">${card.lang === "en" ? "按 Enter 核对拼写" : "按 Enter 核对 · 组词时按 Enter 确认候选词"}</span>
+                      <span class="ime-indicator" id="dict-ime-indicator">${iosShell ? (card.lang === 'en' ? '英语拼写' : '日语输入') : card.lang === "en" ? "按 Enter 核对拼写" : "按 Enter 核对 · 组词时按 Enter 确认候选词"}</span>
                     </div>
                   </div>
                 </div>
@@ -770,6 +773,7 @@ export class DictationView {
   }
 
   bindEvents() {
+    this.container.querySelector('#phone-dict-queue')?.addEventListener('click', () => document.getElementById('queue-toggle').click());
     this.container.querySelectorAll('.seg-btn[data-drill]').forEach((b) => {
       b.addEventListener('click', () => {
         if (this.drillType === b.dataset.drill) return;
@@ -880,14 +884,14 @@ export class DictationView {
       input.addEventListener('compositionstart', () => {
         this.imeActive = true;
         if (ind) {
-          ind.textContent = '日语输入法选词中…（按 Enter 确认候选词）';
+          ind.textContent = iosShell ? '选词中…' : '日语输入法选词中…（按 Enter 确认候选词）';
           ind.classList.add('is-composing');
         }
       });
       input.addEventListener('compositionend', () => {
         this.imeActive = false;
         if (ind) {
-          ind.textContent = '支持系统日语输入法 · 按 Enter 核对答案';
+          ind.textContent = iosShell ? '点「核对答案」检查拼写' : '支持系统日语输入法 · 按 Enter 核对答案';
           ind.classList.remove('is-composing');
         }
       });

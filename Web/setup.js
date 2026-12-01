@@ -1,5 +1,5 @@
 // Provider configuration and playback shared by onboarding, Preferences and the study views.
-import { audioURL, rpc, showToast } from './bridge.js';
+import { iosShell, audioURL, rpc, showToast } from './bridge.js';
 
 const presets = {
   deepseek: ['DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-chat'],
@@ -15,6 +15,7 @@ const speechDefaults = {
   voicevox: ['http://127.0.0.1:50021', '', '3'],
 };
 const player = new Audio();
+if (iosShell && navigator.audioSession) navigator.audioSession.type = 'playback';
 let sequence = 0;
 let sheet;
 let opening;
@@ -292,7 +293,7 @@ function createSheet(status, voices, onboarding) {
   changeStep(1);
   document.body.append(dialog);
   dialog.showModal();
-  f.preset.focus();
+  if (!iosShell) f.preset.focus();
   return dialog;
 }
 

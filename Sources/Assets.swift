@@ -1,12 +1,15 @@
 import Foundation
 import WebKit
+import UniformTypeIdentifiers
 
 final class Assets: NSObject, WKURLSchemeHandler {
     let root: URL, cache: URL
+    let originals: URL?
     let media: URL?
-    init(_ root: URL, cache: URL, media: URL? = nil) {
+    init(_ root: URL, cache: URL, media: URL? = nil, originals: URL? = nil) {
         self.root = root
         self.cache = cache
+        self.originals = originals
         self.media = media
     }
     func resource(_ url: URL) throws -> (URL, String) {
@@ -29,6 +32,11 @@ final class Assets: NSObject, WKURLSchemeHandler {
                 "woff2": "font/woff2", "json": "application/json",
             ]
             mime = types[(relative as NSString).pathExtension.lowercased()] ?? "application/octet-stream"
+        case "originals":
+            guard let originals, path == "/" + name, safeFilename(name) else { throw fail("无效原文件名称") }
+            parent = originals
+            relative = name
+            mime = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         case "media", "cache":
             guard path == "/" + name, safeFilename(name) else { throw fail("无效音频名称") }
             if host == "cache" {

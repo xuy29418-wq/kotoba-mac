@@ -1,4 +1,9 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
+import ImageIO
 import Foundation
 import PDFKit
 import Vision
@@ -55,45 +60,6 @@ final class Importers {
         return urls.sorted { $0.path < $1.path }
     }
 
-    static func process(_ executable: String, _ arguments: [String], limit: Int = 16_000_000) throws -> Data {
-        let p = Process()
-        let out = Pipe()
-        p.executableURL = URL(fileURLWithPath: executable)
-        p.arguments = arguments
-        p.standardInput = FileHandle.nullDevice
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        try p.run()
-        var data = Data()
-        while true {
-            let chunk = out.fileHandleForReading.readData(ofLength: 65536)
-            if chunk.isEmpty { break }
-            data.append(chunk)
-            if data.count > limit {
-                p.terminate()
-                throw fail("解压后的内容超过安全读取上限。")
-            }
-        }
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else { throw fail("无法读取压缩文件；它可能已损坏、加密或不受支持。") }
-        return data
-    }
-    static func archiveEntries(_ url: URL) throws -> [String] {
-        let list = try process("/usr/bin/unzip", ["-Z1", url.path], limit: 2_000_000)
-        let entries = String(decoding: list, as: UTF8.self).split(separator: "\n").map(String.init)
-        guard entries.count < 10000 else { throw fail("压缩文件包含过多条目。") }
-        guard
-            entries.allSatisfy({
-                !$0.hasPrefix("/") && !$0.split(separator: "/").contains("..")
-                    && $0.rangeOfCharacter(from: CharacterSet(charactersIn: "*?[]\\")) == nil
-            })
-        else { throw fail("压缩文件包含不安全的路径。") }
-        return entries
-    }
-    static func entry(_ path: String, in url: URL, entries: [String]) throws -> Data {
-        guard entries.contains(path) else { throw fail("文档缺少所需内容：\(path)") }
-        return try process("/usr/bin/unzip", ["-p", url.path, path])
-    }
     static func paragraphs(_ text: String) -> [String] {
         text.replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n").map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -121,13 +87,13 @@ final class Importers {
         var usedOCR = false
         switch ext {
         case "epub":
-            let entries = try archiveEntries(url)
-            if entries.contains("META-INF/encryption.xml") { throw fail("这本 EPUB 含加密资源，当前版本不支持。请使用可正常导出的非加密版本。") }
-            let container = try XMLCollector.parse(entry("META-INF/container.xml", in: url, entries: entries))
+            let archive = try DocumentArchive(url)
+            if archive.names.contains("META-INF/encryption.xml") { throw fail("这本 EPUB 含加密资源，当前版本不支持。请使用可正常导出的非加密版本。") }
+            let container = try XMLCollector.parse(archive.read("META-INF/container.xml"))
             guard let path = container.elements.first(where: { $0.0 == "rootfile" })?.1["full-path"] else {
                 throw fail("EPUB 缺少目录入口。")
             }
-            let opf = try XMLCollector.parse(entry(path, in: url, entries: entries))
+            let opf = try XMLCollector.parse(archive.read(path))
             var manifest: [String: String] = [:]
             for (tag, a) in opf.elements where tag == "item" {
                 if let id = a["id"], let href = a["href"] { manifest[id] = href }
@@ -138,7 +104,7 @@ final class Importers {
                 guard a["linear"] != "no", let id = a["idref"], let href = manifest[id] else { continue }
                 let rel = href.components(separatedBy: "#")[0].removingPercentEncoding ?? href
                 let entryPath = base.appendingPathComponent(rel).standardizedFileURL.path.dropFirst()
-                let html = try XMLCollector.parse(entry(String(entryPath), in: url, entries: entries))
+                let html = try XMLCollector.parse(archive.read(String(entryPath)))
                 totalBytes += html.text.utf8.count
                 guard totalBytes < 12_000_000 else { throw fail("正文过大，请分卷导入。") }
                 if !paragraphs(html.text).isEmpty {
@@ -147,8 +113,8 @@ final class Importers {
                 guard chapters.count <= 1000 else { throw fail("章节数超过 1000。") }
             }
         case "docx":
-            let entries = try archiveEntries(url)
-            let xml = try XMLCollector.parse(entry("word/document.xml", in: url, entries: entries))
+            let archive = try DocumentArchive(url)
+            let xml = try XMLCollector.parse(archive.read("word/document.xml"))
             chapters = [chapter(name, xml.text)]
         case "pdf":
             guard let pdf = PDFDocument(url: url), !pdf.isLocked else { throw fail("PDF 无法读取或需要密码。") }
@@ -157,8 +123,13 @@ final class Importers {
                 guard let page = pdf.page(at: i) else { continue }
                 var text = page.string ?? ""
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let image = page.thumbnail(of: NSSize(width: 1800, height: 2400), for: .mediaBox)
-                    if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                    let image = page.thumbnail(of: CGSize(width: 1800, height: 2400), for: .mediaBox)
+                    #if os(macOS)
+                    let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                    #else
+                    let cg = image.cgImage
+                    #endif
+                    if let cg {
                         text = try ocr(cg)
                         usedOCR = true
                     }
@@ -166,9 +137,19 @@ final class Importers {
                 if !paragraphs(text).isEmpty { chapters.append(chapter("第 \(i+1) 页", text, page: i + 1)) }
             }
         case "png", "jpg", "jpeg", "heic", "tiff", "webp":
+            #if os(macOS)
             guard let image = NSImage(contentsOf: url),
-                let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                  let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
             else { throw fail("图片无法读取。") }
+            #else
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 4096
+                ] as CFDictionary)
+            else { throw fail("图片无法读取。") }
+            #endif
             chapters = [chapter(name, try ocr(cg))]
             usedOCR = true
         case "txt", "md", "markdown":

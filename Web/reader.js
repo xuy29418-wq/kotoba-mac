@@ -2,7 +2,7 @@ import { phonetics } from './language.js';
 // ⌘3 Immersion Reader & Bookshelf — EPUB/PDF/DOCX/MD/OCR + Instant JLPT/macOS Lookup + AI Companion.
 
 import { icon, publishToolbar } from './chrome.js';
-import { windowsShell, rpc, playCardAudio, showToast } from './bridge.js';
+import { iosShell, windowsShell, rpc, playCardAudio, showToast } from './bridge.js';
 import { ICON_SPEAKER, escapeHtml, renderPitchDiagram } from './japanese.js';
 
 export class ReaderView {
@@ -14,7 +14,7 @@ export class ReaderView {
     this.books = [];
     this.activeBook = null;
     this.chapterIdx = 0;
-    this.shelfCollapsed = false;
+    this.shelfCollapsed = iosShell;
     this.useSerif = true;
     this.fontSize = 18;
     this.lookupState = null; // { text, sentence, localMatches, systemDefinition, lemmas }
@@ -88,7 +88,7 @@ export class ReaderView {
 
   async handlePasteOcr() {
     try {
-      showToast(windowsShell ? '正在用 Windows OCR 识别剪贴板图片文字…' : '正在用 macOS Vision 识别剪贴板图片文字…', 'info', 2500);
+      showToast(windowsShell ? '正在用 Windows OCR 识别剪贴板图片文字…' : '正在用 Vision 识别剪贴板图片文字…', 'info', 2500);
       const res = await rpc('pasteImage', {});
       const book = res?.book || res;
       if (book?.id) {
@@ -110,6 +110,7 @@ export class ReaderView {
         sentence: sentenceContext || clean,
         localMatches: res?.localMatches || [],
         systemDefinition: res?.systemDefinition || res?.definition || '',
+        hasSystemDefinition: res?.hasSystemDefinition,
         lemmas: res?.lemmas || [],
       };
       this.renderLookupDock();
@@ -161,6 +162,7 @@ export class ReaderView {
 
         <div class="lookup-actions-row">
           <button class="btn btn-secondary btn-xs" id="lookup-speak-btn">${ICON_SPEAKER} 朗读</button>
+          ${st.hasSystemDefinition ? '<button class="btn btn-secondary btn-xs" id="lookup-system">系统词典</button>' : ''}
           <button class="btn btn-secondary btn-xs" id="lookup-ask-ai-btn">✦ AI 解释本句</button>
         </div>
 
@@ -196,13 +198,15 @@ export class ReaderView {
           </div>
         </div>
 
-        <div class="lookup-section" ${windowsShell ? 'hidden' : ''}>
+        <div class="lookup-section" ${windowsShell || iosShell ? 'hidden' : ''}>
           <div class="lookup-sec-label">macOS 系统词典</div>
           <div class="sys-dict-box">${st.systemDefinition ? escapeHtml(st.systemDefinition) : '<span class="muted-hint">系统词典无直接词条，可点上方「AI 解释本句」拆解活用。</span>'}</div>
         </div>
       </div>
     `;
 
+    dock.querySelector('#lookup-system')?.addEventListener('click', () =>
+      rpc('showDictionary', { text: st.text }).catch(err => showToast(err.message, 'warn')));
     dock.querySelector('#lookup-close-btn')?.addEventListener('click', () => {
       this.lookupState = null;
       this.renderLookupDock();
@@ -403,6 +407,7 @@ export class ReaderView {
     this.container.querySelectorAll('.shelf-item[data-book-id]').forEach((el) => {
       el.addEventListener('click', (e) => {
         if (e.target.closest('.shelf-del-btn')) return;
+        if (iosShell) this.shelfCollapsed = true;
         this.openBook(el.dataset.bookId);
       });
     });
@@ -439,7 +444,26 @@ export class ReaderView {
         }
       }, 250);
     });
+    if (iosShell) {
+      paper?.addEventListener('click', e => {
+        const para = e.target.closest('.reader-para');
+        if (!para) return;
+        const selected = window.getSelection()?.toString().trim();
+        if (selected) { this.lookupSelection(selected, para.textContent); return; }
+        const caret = document.caretRangeFromPoint(e.clientX, e.clientY);
+        if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE || !para.contains(caret.startContainer)) return;
+        const words = new Intl.Segmenter('ja', { granularity: 'word' }).segment(caret.startContainer.textContent);
+        const word = words.containing(caret.startOffset);
+        if (word?.isWordLike) this.lookupSelection(word.segment, para.textContent);
+      });
+      paper?.addEventListener('touchend', () => setTimeout(() => {
+        const sel = window.getSelection();
+        const para = sel?.anchorNode?.parentElement?.closest('.reader-para');
+        if (para && sel.toString().trim()) this.lookupSelection(sel.toString(), para.textContent);
+      }, 100));
+    }
     paper?.addEventListener('mouseup', () => {
+      if (iosShell) return;
       const sel = window.getSelection();
       const text = sel?.toString()?.trim() || '';
       if (!text || text.length > 80) return;

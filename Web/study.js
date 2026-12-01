@@ -2,7 +2,7 @@ import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js'
 // ⌘1 High-Speed FSRS-5 Study Stage — Editorial clarity, guided flow, and inline IME dictation mode.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, rpc, iosShell, haptic, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -113,6 +113,7 @@ export class StudyView {
   reveal() {
     const card = this.currentCard;
     if (!card || this.revealed) return;
+    haptic();
     this.revealed = true;
     this.render();
     const settings = this.getState().settings;
@@ -165,6 +166,7 @@ export class StudyView {
         durationMs,
         mode: this.cramMode ? 'cram' : 'srs',
       });
+      haptic();
       this.completed.unshift({ cardId: card.id, word: card.word, rating });
       this.queue.shift();
       const updated = res?.card;
@@ -353,10 +355,10 @@ export class StudyView {
           <button class="wave-audio-btn is-playing" id="front-replay-btn" title="重播发音 (R)">
             ${ICON_SPEAKER}
             <span class="wave-bars"><i></i><i></i><i></i><i></i></span>
-            <span>点击或按 R 重听原声</span>
+            <span>${iosShell ? '重听原声' : '点击或按 R 重听原声'}</span>
           </button>
           ${card.lang === 'en' ? lengthHint(card) : morae.length ? `<div class="mora-rhythm"><span class="mora-dots">${morae.map(() => '<span class="mora-dot"></span>').join('')}</span><span class="mora-count">${morae.length} 拍</span></div>` : ''}
-          <div class="front-sub-hint">先靠听觉辨认词形与含义，准备好了按 <kbd>Space</kbd></div>
+          <div class="front-sub-hint">${iosShell ? '听音回想词形与含义，再点「显示答案」。' : '先靠听觉辨认词形与含义，准备好了按 <kbd>Space</kbd>'}</div>
         </div>
       `;
     }
@@ -505,7 +507,7 @@ export class StudyView {
         <div class="note-section">
           ${this.editingNote ? `
             <div class="note-editor">
-              <textarea id="card-note-textarea" rows="2" placeholder="写下你的谐音助记、易混词对比或语法要点（Enter 保存，Esc 取消）…">${escapeHtml(card.note || '')}</textarea>
+              <textarea id="card-note-textarea" rows="2" placeholder="写下你的谐音助记、易混词对比或语法要点${iosShell ? '' : '（Enter 保存，Esc 取消）'}…">${escapeHtml(card.note || '')}</textarea>
             </div>
           ` : card.note ? `
             <div class="note-display" id="note-click-edit" title="点击或按 N 编辑笔记">
@@ -566,6 +568,7 @@ export class StudyView {
             <article lang="${card.lang}" class="flashcard ${this.revealed ? 'is-revealed' : 'is-front anim-card-enter'}">
               <div class="card-top-quiet">
                 <span class="card-state-dot ${stateClasses[card.state] || 'st-new'}">${stateLabels[card.state] || '新词'}</span>
+                ${iosShell ? `<button id="phone-progress" class="phone-count" aria-label="查看学习队列"></button>` : ''}
                 <span class="card-order-meta">${card.freqOrder && card.freqOrder < 900000 ? `词序 ${card.freqOrder}` : escapeHtml(card.deckId)}</span>
               </div>
               ${this.revealed ? this.renderBack(card) : this.renderFront(card)}
@@ -584,19 +587,19 @@ export class StudyView {
               <div class="rating-grid">
                 <button class="rate-btn rate-again" data-rate="1">
                   <span class="rate-top"><span class="sem-dot dot-again"></span>重来</span>
-                  <span class="rate-ivl">${escapeHtml(card.intervals?.['1'] || '1m')} · 1</span>
+                  <span class="rate-ivl">${escapeHtml(card.intervals?.['1'] || '1m')}<small class="rate-key"> · 1</small></span>
                 </button>
                 <button class="rate-btn rate-hard" data-rate="2">
                   <span class="rate-top"><span class="sem-dot dot-hard"></span>困难</span>
-                  <span class="rate-ivl">${escapeHtml(card.intervals?.['2'] || '6m')} · 2</span>
+                  <span class="rate-ivl">${escapeHtml(card.intervals?.['2'] || '6m')}<small class="rate-key"> · 2</small></span>
                 </button>
                 <button class="rate-btn rate-good is-primary-choice" data-rate="3">
                   <span class="rate-top"><span class="sem-dot dot-good"></span>良好</span>
-                  <span class="rate-ivl">${escapeHtml(card.intervals?.['3'] || '1d')} · 3</span>
+                  <span class="rate-ivl">${escapeHtml(card.intervals?.['3'] || '1d')}<small class="rate-key"> · 3</small></span>
                 </button>
                 <button class="rate-btn rate-easy" data-rate="4">
                   <span class="rate-top"><span class="sem-dot dot-easy"></span>简单</span>
-                  <span class="rate-ivl">${escapeHtml(card.intervals?.['4'] || '4d')} · 4</span>
+                  <span class="rate-ivl">${escapeHtml(card.intervals?.['4'] || '4d')}<small class="rate-key"> · 4</small></span>
                 </button>
                 <button class="dock-undo" id="study-undo-btn" ${canUndo ? '' : 'disabled'} title="撤销上一张评分 Z">撤销<small>Z</small></button>
               </div>
@@ -611,6 +614,7 @@ export class StudyView {
   }
 
   bindEvents() {
+    this.container.querySelector('#phone-progress')?.addEventListener('click', () => document.getElementById('queue-toggle').click());
     this.container.querySelectorAll('.seg-btn[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => this.setMode(btn.dataset.mode));
     });

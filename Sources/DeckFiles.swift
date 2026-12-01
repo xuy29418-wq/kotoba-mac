@@ -1,4 +1,5 @@
-import AppKit
+import Foundation
+import UniformTypeIdentifiers
 import CryptoKit
 import ImageIO
 
@@ -7,7 +8,7 @@ import ImageIO
 
 enum DeckFiles {
     static let structured = ["csv","tsv","json","apkg"]
-    static let materials = ["png","jpg","jpeg","heic","webp","docx","pdf","txt","md"]
+    static let materials = ["png","jpg","jpeg","heic","webp","epub","docx","pdf","txt","md"]
 
     static func decodedFrame(_ data: Data, limit: Int) throws -> Data {
         try data.withUnsafeBytes { src in
@@ -51,13 +52,14 @@ enum DeckFiles {
     }
 
     static func apkg(_ file: URL, staging: URL) throws -> [Row] {
-        let entries = try Importers.archiveEntries(file)
+        let archive = try DocumentArchive(file)
+        let entries = archive.names
         guard let name = ["collection.anki21b","collection.anki21","collection.anki2"].first(where: entries.contains)
         else { throw fail("词书包缺少 Anki 数据库") }
         let modern = name.hasSuffix("b")
         func member(_ key: String, limit: Int) throws -> Data {
             guard entries.contains(key) else { throw fail("词书包缺少媒体文件") }
-            let data = try Importers.process("/usr/bin/unzip", ["-p",file.path,key], limit:limit)
+            let data = try archive.read(key, limit:limit)
             return try modern ? decodedFrame(data, limit:limit) : data
         }
         let tmp = staging.appendingPathComponent(UUID().uuidString)
@@ -116,6 +118,21 @@ enum DeckFiles {
         return rows
     }
 
+    static func jpeg(_ url: URL, maxPixels: Int) throws -> Data {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: maxPixels]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { throw fail("无法读取图片") }
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw fail("无法转换图片") }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { throw fail("无法转换图片") }
+        return data as Data
+    }
+
     static func read(_ url: URL, vision: Bool, staging: URL) throws -> Row {
         let ext = url.pathExtension.lowercased()
         guard (try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0) <= 300_000_000 else { throw fail("文件过大，请分卷导入") }
@@ -145,11 +162,7 @@ enum DeckFiles {
         default:
             guard materials.contains(ext) else { throw fail("不支持此文件格式") }
             if vision && ["png","jpg","jpeg","heic","webp"].contains(ext) {
-                guard let source = CGImageSourceCreateWithURL(url as CFURL,nil),
-                      let image = CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:1800] as CFDictionary),
-                      let jpeg = NSBitmapImageRep(cgImage:image).representation(using:.jpeg, properties:[.compressionFactor:0.8])
-                else { throw fail("无法读取图片") }
-                result["image"] = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+                result["image"] = "data:image/jpeg;base64," + (try jpeg(url, maxPixels: 1800)).base64EncodedString()
             } else {
                 let book = try Importers.read(url)
                 result["pages"] = (book["chapters"] as? [Row] ?? []).map { ($0["paragraphs"] as? [String] ?? []).joined(separator:"\n") }

@@ -8,7 +8,7 @@ func safeFilename(_ name: String) -> Bool {
 }
 func validateDestination(_ url: URL) throws {
     let fm = FileManager.default
-    let home = fm.homeDirectoryForCurrentUser
+    let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
     let protected = ["Library/Application Support/Anki2"]
     var cursor = url.standardizedFileURL
     var tail = [String]()
@@ -30,9 +30,13 @@ func validateDestination(_ url: URL) throws {
 enum AnkiImporter {
     static let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Anki2")
     static var profiles: [URL] {
+        #if os(iOS)
+        return []
+        #else
         let urls = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         return urls.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("collection.anki2").path) }
                    .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        #endif
     }
     static var available: Bool { !profiles.isEmpty }
     static func mediaMap(at dir: URL) throws -> [String: String] {

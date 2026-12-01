@@ -1,8 +1,8 @@
-import { openAnki } from './decks.js';
+import { openAnki, openImporter } from './decks.js';
 // ⌘5 Analytics Heatmap, FSRS Forecast & System Settings.
 
 import { publishToolbar } from './chrome.js';
-import { rpc, showToast } from './bridge.js';
+import { iosShell, rpc, showToast } from './bridge.js';
 import { escapeHtml } from './japanese.js';
 
 export class AnalyticsView {
@@ -196,8 +196,8 @@ export class AnalyticsView {
                 <span class="tag-subtle">Anki 离线媒体库：${providers.ankiAvailable ? '已挂载只读' : '未检测到'}</span>
               </div>
               <div class="row-gap-sm wrap-row" style="margin-top:10px">
-                <button class="btn btn-secondary btn-sm" id="btn-provider-settings">AI 与语音偏好</button><button class="btn btn-ghost btn-sm" id="btn-sync-anki">选择 Anki 牌组</button>
-                <button class="btn btn-ghost btn-sm" id="btn-export-json">备份 JSON</button>
+                <button class="btn btn-secondary btn-sm" id="btn-provider-settings">AI 与语音偏好</button><button class="btn btn-ghost btn-sm" id="btn-sync-anki">${iosShell ? '导入词书' : '选择 Anki 牌组'}</button>
+                <button class="btn btn-ghost btn-sm" id="btn-export-json">${iosShell ? '备份导出' : '备份 JSON'}</button>
                 <button class="btn btn-ghost btn-sm" id="btn-reveal-dir">打开数据文件夹</button>
               </div>
             </div>
@@ -234,7 +234,7 @@ export class AnalyticsView {
     });
 
     this.container.querySelector('#btn-provider-settings').onclick = () => window.KotobaSetup.open();
-    this.container.querySelector('#btn-sync-anki').onclick = () => openAnki(window.__kotobaApp);
+    this.container.querySelector('#btn-sync-anki').onclick = () => (iosShell ? openImporter : openAnki)(window.__kotobaApp);
 
     this.container.querySelector('#btn-export-json')?.addEventListener('click', async () => {
       try {

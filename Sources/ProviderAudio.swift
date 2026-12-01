@@ -128,7 +128,7 @@ final class ProviderPlayback {
         let locale = lang == "en" ? config.englishLocale ?? "en-US" : "ja-JP"
         let id = lang == "en" ? config.englishVoice ?? "" : config.systemVoice
         let voice = voices.first { $0.language == locale && $0.identifier == id } ?? AVSpeechSynthesisVoice(language: locale)
-        guard let voice else { throw fail("请在 macOS 系统设置的朗读语音中下载对应语言的音色。") }
+        guard let voice else { throw fail("请在系统朗读设置中下载对应语言的音色。") }
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
         utterance.rate = Float(config.rate) * AVSpeechUtteranceDefaultSpeechRate
@@ -138,6 +138,9 @@ final class ProviderPlayback {
     func speak(_ text: String, config: ProviderConfig, isolated: Bool, lang: String = "ja") throws {
         guard !isolated else { return }
         let utterance = try Self.utterance(text, config: config, lang: lang)
+        #if os(iOS)
+        try configurePlaybackSession()
+        #endif
         if synthesizer == nil { synthesizer = AVSpeechSynthesizer() }
         synthesizer?.speak(utterance)
     }

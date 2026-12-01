@@ -1,0 +1,535 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		2E8485CA74591905D7FC9276 /* AnkiImporter.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "AnkiImporter.swift";
+			sourceTree = "<group>";
+		};
+		3D70D1986FA7680FF9574563 /* AnkiImporter.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 2E8485CA74591905D7FC9276 /* AnkiImporter.swift */;
+		};
+		C57BF45E601EF401817FC574 /* Assets.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Assets.swift";
+			sourceTree = "<group>";
+		};
+		5911BBD45C56D3E3B7F03C24 /* Assets.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = C57BF45E601EF401817FC574 /* Assets.swift */;
+		};
+		A70892609485187C9A90C4A2 /* Database.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Database.swift";
+			sourceTree = "<group>";
+		};
+		97993D1C46FEE259C6E8CDF7 /* Database.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A70892609485187C9A90C4A2 /* Database.swift */;
+		};
+		A8D52BA963AB7C710A6BB3D5 /* DeckFiles.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "DeckFiles.swift";
+			sourceTree = "<group>";
+		};
+		90B74EF7D9BC8FF21FB67B4E /* DeckFiles.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A8D52BA963AB7C710A6BB3D5 /* DeckFiles.swift */;
+		};
+		EE15863D3EAB025385B7FD97 /* Decks.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Decks.swift";
+			sourceTree = "<group>";
+		};
+		123E8D10B7DF9ADFF67A2BEE /* Decks.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = EE15863D3EAB025385B7FD97 /* Decks.swift */;
+		};
+		72FA2D278C91180B6C42A7B8 /* DocumentArchive.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "DocumentArchive.swift";
+			sourceTree = "<group>";
+		};
+		5EC264E28AD96ED73E995F0F /* DocumentArchive.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 72FA2D278C91180B6C42A7B8 /* DocumentArchive.swift */;
+		};
+		A748B6D79CD1A490913374F9 /* FSRS.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "FSRS.swift";
+			sourceTree = "<group>";
+		};
+		92A14F383D765A17B933A60A /* FSRS.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A748B6D79CD1A490913374F9 /* FSRS.swift */;
+		};
+		B54F605C53C9196E96FEE0FE /* Importers.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Importers.swift";
+			sourceTree = "<group>";
+		};
+		DFA85403CC280B38B28E742C /* Importers.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B54F605C53C9196E96FEE0FE /* Importers.swift */;
+		};
+		CEAF25F034CCFD89F36E853B /* Keychain.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Keychain.swift";
+			sourceTree = "<group>";
+		};
+		AAA52ACAEED1B73933D46FE0 /* Keychain.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = CEAF25F034CCFD89F36E853B /* Keychain.swift */;
+		};
+		4116EE27E03230A284A1C390 /* Library.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Library.swift";
+			sourceTree = "<group>";
+		};
+		347A48ACA8583D524C03E15A /* Library.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 4116EE27E03230A284A1C390 /* Library.swift */;
+		};
+		8600197D16EC2E40C03184A6 /* LibraryRPC.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "LibraryRPC.swift";
+			sourceTree = "<group>";
+		};
+		01452E99C1418081D4B70CAE /* LibraryRPC.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 8600197D16EC2E40C03184A6 /* LibraryRPC.swift */;
+		};
+		00781B5F7CB4CB816F0AA020 /* ProviderAudio.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ProviderAudio.swift";
+			sourceTree = "<group>";
+		};
+		7E0D60B8CBC4B52152D3F89D /* ProviderAudio.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00781B5F7CB4CB816F0AA020 /* ProviderAudio.swift */;
+		};
+		C59DB83D675CDD392C2146E0 /* ProviderDeck.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ProviderDeck.swift";
+			sourceTree = "<group>";
+		};
+		3AB9BCE8322898F71293DF73 /* ProviderDeck.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = C59DB83D675CDD392C2146E0 /* ProviderDeck.swift */;
+		};
+		F5AB09894D8374AE7C9643C1 /* ProviderFixtures.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ProviderFixtures.swift";
+			sourceTree = "<group>";
+		};
+		9F1FAF146D248E39AEC5CFE9 /* ProviderFixtures.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = F5AB09894D8374AE7C9643C1 /* ProviderFixtures.swift */;
+		};
+		69C918BF9D8F13816BA184F9 /* ProviderHTTP.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ProviderHTTP.swift";
+			sourceTree = "<group>";
+		};
+		BB4E622B32EF595590EFC589 /* ProviderHTTP.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 69C918BF9D8F13816BA184F9 /* ProviderHTTP.swift */;
+		};
+		894EA458A71E6E24EC3AB1B8 /* ProviderSettings.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ProviderSettings.swift";
+			sourceTree = "<group>";
+		};
+		3F79AAF16BFDECF4DCF24194 /* ProviderSettings.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 894EA458A71E6E24EC3AB1B8 /* ProviderSettings.swift */;
+		};
+		26414DACBBF5D1D783019401 /* Providers.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Providers.swift";
+			sourceTree = "<group>";
+		};
+		E271726A63BD63299E0032B7 /* Providers.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 26414DACBBF5D1D783019401 /* Providers.swift */;
+		};
+		9FBDC431AAAB700B0B3A2477 /* SQLite.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "SQLite.swift";
+			sourceTree = "<group>";
+		};
+		153CA4EC6B65461BC38CB85C /* SQLite.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 9FBDC431AAAB700B0B3A2477 /* SQLite.swift */;
+		};
+		D00D06B5CE9CA3D175EAC367 /* Schema.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Schema.swift";
+			sourceTree = "<group>";
+		};
+		F40C067E604374E21696562D /* Schema.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = D00D06B5CE9CA3D175EAC367 /* Schema.swift */;
+		};
+		4E25C1BF79D85FCD471601DE /* StarterDeck.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "StarterDeck.swift";
+			sourceTree = "<group>";
+		};
+		04EEF5706327B06341D6B558 /* StarterDeck.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 4E25C1BF79D85FCD471601DE /* StarterDeck.swift */;
+		};
+		EB4B635426E6A154A9F07F8E /* SwiftMP3Vendor.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "SwiftMP3Vendor.swift";
+			sourceTree = "<group>";
+		};
+		9666F7DE6135526A5742887A /* SwiftMP3Vendor.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = EB4B635426E6A154A9F07F8E /* SwiftMP3Vendor.swift */;
+		};
+		233179268867ED8476D3A244 /* zstddeclib.c */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c;
+			path = "Vendor/zstddeclib.c";
+			sourceTree = "<group>";
+		};
+		C2123BF0BB13622BA64A3205 /* zstddeclib.c in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 233179268867ED8476D3A244 /* zstddeclib.c */;
+		};
+		765822F71FDA15F7D07F9DFC /* VoiceInput.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "VoiceInput.swift";
+			sourceTree = "<group>";
+		};
+		C2AFED4141214CFAFF2D15F3 /* VoiceInput.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 765822F71FDA15F7D07F9DFC /* VoiceInput.swift */;
+		};
+		2D4361B718AF467B984B5C34 /* Shared core */ = {
+			isa = PBXGroup;
+			children = (
+				2E8485CA74591905D7FC9276 /* AnkiImporter.swift */,
+				C57BF45E601EF401817FC574 /* Assets.swift */,
+				A70892609485187C9A90C4A2 /* Database.swift */,
+				A8D52BA963AB7C710A6BB3D5 /* DeckFiles.swift */,
+				EE15863D3EAB025385B7FD97 /* Decks.swift */,
+				72FA2D278C91180B6C42A7B8 /* DocumentArchive.swift */,
+				A748B6D79CD1A490913374F9 /* FSRS.swift */,
+				B54F605C53C9196E96FEE0FE /* Importers.swift */,
+				CEAF25F034CCFD89F36E853B /* Keychain.swift */,
+				4116EE27E03230A284A1C390 /* Library.swift */,
+				8600197D16EC2E40C03184A6 /* LibraryRPC.swift */,
+				00781B5F7CB4CB816F0AA020 /* ProviderAudio.swift */,
+				C59DB83D675CDD392C2146E0 /* ProviderDeck.swift */,
+				F5AB09894D8374AE7C9643C1 /* ProviderFixtures.swift */,
+				69C918BF9D8F13816BA184F9 /* ProviderHTTP.swift */,
+				894EA458A71E6E24EC3AB1B8 /* ProviderSettings.swift */,
+				26414DACBBF5D1D783019401 /* Providers.swift */,
+				9FBDC431AAAB700B0B3A2477 /* SQLite.swift */,
+				D00D06B5CE9CA3D175EAC367 /* Schema.swift */,
+				4E25C1BF79D85FCD471601DE /* StarterDeck.swift */,
+				EB4B635426E6A154A9F07F8E /* SwiftMP3Vendor.swift */,
+				233179268867ED8476D3A244 /* zstddeclib.c */,
+				765822F71FDA15F7D07F9DFC /* VoiceInput.swift */,
+			);
+			name = "Shared core";
+			sourceTree = "<group>";
+			path = "../Sources";
+		};
+		B31C400AF98423DA9B5BC89D /* ImportPickers.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ImportPickers.swift";
+			sourceTree = "<group>";
+		};
+		60BE7A2532765079A77765C4 /* ImportPickers.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = B31C400AF98423DA9B5BC89D /* ImportPickers.swift */;
+		};
+		84A6A7A189618D35888C3B07 /* KotobaIOSApp.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "KotobaIOSApp.swift";
+			sourceTree = "<group>";
+		};
+		45652D9A183AD6D94FACE0EC /* KotobaIOSApp.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 84A6A7A189618D35888C3B07 /* KotobaIOSApp.swift */;
+		};
+		A1EF95F5DE47C08248E057CE /* SimulatorQA.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "SimulatorQA.swift";
+			sourceTree = "<group>";
+		};
+		EAC475710F0C4B209F07FEB7 /* SimulatorQA.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A1EF95F5DE47C08248E057CE /* SimulatorQA.swift */;
+		};
+		6A8398488ACD7E835AA99C0E /* iPhone host */ = {
+			isa = PBXGroup;
+			children = (
+				B31C400AF98423DA9B5BC89D /* ImportPickers.swift */,
+				84A6A7A189618D35888C3B07 /* KotobaIOSApp.swift */,
+				A1EF95F5DE47C08248E057CE /* SimulatorQA.swift */,
+			);
+			name = "iPhone host";
+			sourceTree = "<group>";
+			path = "Sources";
+		};
+		2975104784A401E3880E2215 /* Web */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = "../Web";
+			sourceTree = "<group>";
+		};
+		6BA5218EF258E20AAEFB9D69 /* Web in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 2975104784A401E3880E2215 /* Web */;
+		};
+		795A02A63DC9C1E86758E98F /* Assets.xcassets */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = "Assets.xcassets";
+			sourceTree = "<group>";
+		};
+		78AF5E2570DB7AC0A60F72C3 /* Assets.xcassets in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 795A02A63DC9C1E86758E98F /* Assets.xcassets */;
+		};
+		7DD2E73EE767D3BF28DC1D6E /* ios-qa.js */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.javascript;
+			path = "ios-qa.js";
+			sourceTree = "<group>";
+		};
+		8C37FC53FCA3260D48D98228 /* ios-qa.js in Resources */ = {
+			isa = PBXBuildFile;
+			fileRef = 7DD2E73EE767D3BF28DC1D6E /* ios-qa.js */;
+		};
+		2F431044231B969BF182805A /* Kotoba.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Kotoba.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		4EDC8BFAFC6BD936B849F38C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				2F431044231B969BF182805A /* Kotoba.app */,
+			);
+			name = "Products";
+			sourceTree = "<group>";
+		};
+		9AC3B5AD93CBC0305C62F78F /* Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = "Info.plist";
+			sourceTree = "<group>";
+		};
+		D471180B5DF00227A136DC82 /* Kotoba */ = {
+			isa = PBXGroup;
+			children = (
+				2D4361B718AF467B984B5C34 /* Shared core */,
+				6A8398488ACD7E835AA99C0E /* iPhone host */,
+				2975104784A401E3880E2215 /* Web */,
+				795A02A63DC9C1E86758E98F /* Assets.xcassets */,
+				7DD2E73EE767D3BF28DC1D6E /* ios-qa.js */,
+				9AC3B5AD93CBC0305C62F78F /* Info.plist */,
+				4EDC8BFAFC6BD936B849F38C /* Products */,
+			);
+			name = "Kotoba";
+			sourceTree = "<group>";
+		};
+		CAF85B0888D78F1F83771A07 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3D70D1986FA7680FF9574563 /* AnkiImporter.swift in Sources */,
+				5911BBD45C56D3E3B7F03C24 /* Assets.swift in Sources */,
+				97993D1C46FEE259C6E8CDF7 /* Database.swift in Sources */,
+				90B74EF7D9BC8FF21FB67B4E /* DeckFiles.swift in Sources */,
+				123E8D10B7DF9ADFF67A2BEE /* Decks.swift in Sources */,
+				5EC264E28AD96ED73E995F0F /* DocumentArchive.swift in Sources */,
+				92A14F383D765A17B933A60A /* FSRS.swift in Sources */,
+				DFA85403CC280B38B28E742C /* Importers.swift in Sources */,
+				AAA52ACAEED1B73933D46FE0 /* Keychain.swift in Sources */,
+				347A48ACA8583D524C03E15A /* Library.swift in Sources */,
+				01452E99C1418081D4B70CAE /* LibraryRPC.swift in Sources */,
+				7E0D60B8CBC4B52152D3F89D /* ProviderAudio.swift in Sources */,
+				3AB9BCE8322898F71293DF73 /* ProviderDeck.swift in Sources */,
+				9F1FAF146D248E39AEC5CFE9 /* ProviderFixtures.swift in Sources */,
+				BB4E622B32EF595590EFC589 /* ProviderHTTP.swift in Sources */,
+				3F79AAF16BFDECF4DCF24194 /* ProviderSettings.swift in Sources */,
+				E271726A63BD63299E0032B7 /* Providers.swift in Sources */,
+				153CA4EC6B65461BC38CB85C /* SQLite.swift in Sources */,
+				F40C067E604374E21696562D /* Schema.swift in Sources */,
+				04EEF5706327B06341D6B558 /* StarterDeck.swift in Sources */,
+				9666F7DE6135526A5742887A /* SwiftMP3Vendor.swift in Sources */,
+				C2123BF0BB13622BA64A3205 /* zstddeclib.c in Sources */,
+				C2AFED4141214CFAFF2D15F3 /* VoiceInput.swift in Sources */,
+				60BE7A2532765079A77765C4 /* ImportPickers.swift in Sources */,
+				45652D9A183AD6D94FACE0EC /* KotobaIOSApp.swift in Sources */,
+				EAC475710F0C4B209F07FEB7 /* SimulatorQA.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CAFD6B725820BD8EFB592E21 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E89B30AA1DC30A6AD8C34610 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6BA5218EF258E20AAEFB9D69 /* Web in Resources */,
+				78AF5E2570DB7AC0A60F72C3 /* Assets.xcassets in Resources */,
+				8C37FC53FCA3260D48D98228 /* ios-qa.js in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E20609128BE34B268B1C1700 /* Project Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = iphoneos;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				ENABLE_TESTABILITY = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+			};
+			name = Debug;
+		};
+		06D9FAC4492C016BD6137653 /* Project Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = iphoneos;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SWIFT_VERSION = 5.0;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				ENABLE_TESTABILITY = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			};
+			name = Release;
+		};
+		9CFF64D8AE28E83EB00193AA /* Project configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E20609128BE34B268B1C1700 /* Project Debug */,
+				06D9FAC4492C016BD6137653 /* Project Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		49CF2059FC089A383331E989 /* Target Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "org.kotoba.ios";
+				PRODUCT_NAME = Kotoba;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+			};
+			name = Debug;
+		};
+		85DB3EA4977AD2ACA15445C7 /* Target Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = "org.kotoba.ios";
+				PRODUCT_NAME = Kotoba;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+			};
+			name = Release;
+		};
+		CE9488645BD954E80511F265 /* Target configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				49CF2059FC089A383331E989 /* Target Debug */,
+				85DB3EA4977AD2ACA15445C7 /* Target Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AE57D06F2F0A4B27868E786E /* Kotoba target */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CE9488645BD954E80511F265 /* Target configurations */;
+			buildPhases = (
+				CAF85B0888D78F1F83771A07 /* Sources */,
+				CAFD6B725820BD8EFB592E21 /* Frameworks */,
+				E89B30AA1DC30A6AD8C34610 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = Kotoba;
+			productName = Kotoba;
+			productReference = 2F431044231B969BF182805A /* Kotoba.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B8D2338B916FD855775F09A2 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {LastUpgradeCheck = 2700;};
+			buildConfigurationList = 9CFF64D8AE28E83EB00193AA /* Project configurations */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (zh_CN, en, Base);
+			mainGroup = D471180B5DF00227A136DC82 /* Kotoba */;
+			productRefGroup = 4EDC8BFAFC6BD936B849F38C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				AE57D06F2F0A4B27868E786E /* Kotoba target */,
+			);
+		};
+	};
+	rootObject = B8D2338B916FD855775F09A2 /* Project object */;
+}

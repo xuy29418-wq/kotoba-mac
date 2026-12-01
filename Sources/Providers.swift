@@ -1,5 +1,7 @@
 import AVFoundation
+#if os(macOS)
 import CoreServices
+#endif
 import Foundation
 import NaturalLanguage
 
@@ -154,10 +156,16 @@ final class Providers {
     }
     static func dictionary(_ term: String) -> [String: Any] {
         let text = String(term.prefix(150))
+        #if os(macOS)
         let cf = text as CFString
         let definition =
             DCSCopyTextDefinition(nil, cf, CFRange(location: 0, length: (text as NSString).length))?.takeRetainedValue()
             as String?
+        let source = "macOS 系统词典"
+        #else
+        let definition: String? = nil
+        let source = "iOS 系统词典"
+        #endif
         let tagger = NLTagger(tagSchemes: [.lemma])
         tagger.string = text
         tagger.setLanguage(cardLanguage("",text) == "en" ? .english : .japanese, range: text.startIndex..<text.endIndex)
@@ -170,7 +178,7 @@ final class Providers {
             return true
         }
         return [
-            "term": text, "systemDefinition": definition ?? "", "definition": definition ?? "", "source": "macOS 系统词典",
+            "term": text, "systemDefinition": definition ?? "", "definition": definition ?? "", "source": source,
             "lemmas": lemmas,
         ]
     }
