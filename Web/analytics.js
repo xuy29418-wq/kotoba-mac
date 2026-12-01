@@ -1,17 +1,16 @@
-import { openAnki, openImporter } from './decks.js';
-// ⌘5 Analytics Heatmap, FSRS Forecast & System Settings.
+// ⌘5 Analytics Heatmap, FSRS Forecast & Deck Mastery.
 
-import { publishToolbar } from './chrome.js';
+import { icon, publishToolbar } from './chrome.js';
 import { sessionList } from './sessions.js';
 import { iosShell, rpc, showToast } from './bridge.js';
 import { escapeHtml } from './japanese.js';
 
 export class AnalyticsView {
-  constructor({ container, getState, onSettingsChanged, onSynced }) {
+  constructor({ container, getState, openSettings, selectDeck }) {
     this.container = container;
     this.getState = getState;
-    this.onSettingsChanged = onSettingsChanged;
-    this.onSynced = onSynced;
+    this.openSettings = openSettings;
+    this.selectDeck = selectDeck;
     this.data = null;
   }
 
@@ -76,7 +75,7 @@ export class AnalyticsView {
     const d = this.data || {};
     const decks = st.decks || [];
     const settings = st.settings || {};
-    const providers = st.providers || {};
+    const settingsButton = `<button id="btn-provider-settings" class="btn btn-ghost">${icon('settings')} 打开偏好设置</button>`;
     const today = st.todayStats || {};
 
     const retentionPct = d.totalReviews > 0 && d.retentionRate != null ? `${Math.round(Number(d.retentionRate) * 100)}%` : '—';
@@ -84,11 +83,10 @@ export class AnalyticsView {
     const sb = d.stateBreakdown || { new: 0, learning: 0, review: 0, mastered: 0 };
 
     this.container.innerHTML = `
-      <div data-toolbar="modes" class="action-group">
-        <button data-scroll-to="summary">学习概览</button><button data-scroll-to="settings">偏好设置</button>
-      </div>
+      ${iosShell ? '' : `<div data-toolbar="modes" class="action-group">${settingsButton}</div>`}
       <div class="analytics-scroll">
-        <h1 class="document-title" id="analytics-summary">${iosShell ? '我的' : '学习概览'}</h1>
+        <div class="row-between"><h1 class="document-title" id="analytics-summary">${iosShell ? '我的' : '学习统计'}</h1>
+          ${iosShell ? settingsButton : ''}</div>
         <div class="kpi-grid bento">
           <div class="kpi-card">
             <span class="kpi-label">今日复习次数</span>
@@ -131,80 +129,31 @@ export class AnalyticsView {
         </div>
 
         <section class="panel-card bento"><div class="panel-head"><h3>全部学习存档</h3></div><div class="session-list"></div></section>
-        <div class="analytics-two-col">
-          <section class="panel-card bento">
-            <div class="panel-head">
-              <h3>词书掌握进度</h3>
-              <span class="muted-hint">${decks.length} 本</span>
-            </div>
-            <div class="deck-progress-list">
-              ${decks.filter(dk => !dk.archived).map((dk) => {
-                const total = Math.max(1, dk.total || 0);
-                const pMaster = Math.round(((dk.masteredCount || 0) / total) * 100);
-                const pLearn = Math.round((((dk.total - dk.newCount - (dk.masteredCount || 0)) || 0) / total) * 100);
-                return `
-                  <button class="deck-prog-row ${settings.activeDeckId === dk.id ? 'active' : ''}" data-pick-deck="${escapeHtml(dk.id)}">
-                    <div class="row-between">
-                      <strong>${escapeHtml(dk.title)}</strong>
-                      <span class="muted-hint">总 ${dk.total} · 待新学 ${dk.newCount} · 今日到期 ${dk.dueCount}</span>
-                    </div>
-                    <div class="prog-bar-stack">
-                      <span class="prog-seg-master" style="width:${pMaster}%"></span>
-                      <span class="prog-seg-learn" style="width:${Math.max(0, pLearn)}%"></span>
-                    </div>
-                  </button>
-                `;
-              }).join('')}
-            </div>
-          </section>
-
-          <section class="panel-card bento">
-            <div class="panel-head">
-              <h3 id="analytics-settings">偏好设置</h3>
-              <span class="muted-hint">本机</span>
-            </div>
-            <div class="settings-form">
-              <div class="setting-row">
-                <span>每日新词上限</span>
-                <select id="set-daily-new" class="select-sm">
-                  ${['10', '20', '25', '35', '50', '80', '120'].map((n) => `<option value="${n}" ${String(settings.dailyNewLimit) === n ? 'selected' : ''}>每天 ${n} 个新词</option>`).join('')}
-                </select>
-              </div>
-              <div class="setting-row">
-                <span>界面外观</span>
-                <select id="set-theme" class="select-sm">
-                  <option value="dark" ${settings.theme !== 'paper' ? 'selected' : ''}>石墨灰</option>
-                  <option value="paper" ${settings.theme === 'paper' ? 'selected' : ''}>瓷白</option>
-                </select>
-              </div>
-              <div class="setting-row">
-                <span>翻面自动朗读单词</span>
-                <label class="apple-switch">
-                  <input type="checkbox" aria-label="翻面自动朗读单词" id="set-autoplay-word" ${settings.autoPlayWord !== 'false' ? 'checked' : ''} />
-                  <span class="apple-slider"></span>
-                </label>
-              </div>
-              <div class="setting-row">
-                <span>翻面自动朗读首条句子</span>
-                <label class="apple-switch">
-                  <input type="checkbox" aria-label="翻面自动朗读首条例句" id="set-autoplay-sent" ${settings.autoPlaySentence === 'true' ? 'checked' : ''} />
-                  <span class="apple-slider"></span>
-                </label>
-              </div>
-              <div class="setting-divider"></div>
-              <div class="provider-badges">
-                <span class="tag-subtle">AI：${providers.chatReady ? escapeHtml(providers.model || '已就绪') : '未配置'}</span>
-                <span class="tag-subtle">语音：${escapeHtml(providers.voice || '系统语音')}</span>
-                <span class="tag-subtle">Anki 离线媒体库：${providers.ankiAvailable ? '已挂载只读' : '未检测到'}</span>
-              </div>
-              <div class="row-gap-sm wrap-row" style="margin-top:10px">
-                <button class="btn btn-secondary btn-sm" id="btn-provider-settings">AI 与语音偏好</button><button class="btn btn-ghost btn-sm" id="btn-sync-anki">${iosShell ? '导入词书' : '选择 Anki 牌组'}</button>
-                <button class="btn btn-ghost btn-sm" id="btn-export-json">${iosShell ? '备份导出' : '备份 JSON'}</button>
-                <button class="btn btn-ghost btn-sm" id="btn-reveal-dir">打开数据文件夹</button>
-              </div>
-            </div>
-          </section>
-        </div>
+        <section class="panel-card bento">
+          <div class="panel-head">
+            <h3>词书掌握进度</h3>
+            <span class="muted-hint">${decks.length} 本</span>
+          </div>
+          <div class="deck-progress-list">
+            ${decks.filter(dk => !dk.archived).map((dk) => {
+              const total = Math.max(1, dk.total || 0);
+              const pMaster = Math.round(((dk.masteredCount || 0) / total) * 100);
+              const pLearn = Math.round((((dk.total - dk.newCount - (dk.masteredCount || 0)) || 0) / total) * 100);
+              return `
+                <button class="deck-prog-row ${settings.activeDeckId === dk.id ? 'active' : ''}" data-pick-deck="${escapeHtml(dk.id)}">
+                  <div class="row-between">
+                    <strong>${escapeHtml(dk.title)}</strong>
+                    <span class="muted-hint">总 ${dk.total} · 待新学 ${dk.newCount} · 今日到期 ${dk.dueCount}</span>
+                  </div>
+                  <div class="prog-bar-stack">
+                    <span class="prog-seg-master" style="width:${pMaster}%"></span>
+                    <span class="prog-seg-learn" style="width:${Math.max(0, pLearn)}%"></span>
+                  </div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </section>
       </div>
     `;
 
@@ -214,42 +163,9 @@ export class AnalyticsView {
   }
 
   bindEvents() {
-    this.container.querySelectorAll('[data-scroll-to]').forEach(button => {
-      button.onclick = () => this.container.querySelector('#analytics-' + button.dataset.scrollTo).scrollIntoView({ block: 'start' });
-    });
-    const saveKey = async (k, v) => {
-      try {
-        await rpc('saveSettings', { settings: { [k]: String(v) } });
-        this.onSettingsChanged?.({ [k]: String(v) });
-        showToast('设置已更新', 'info', 1100);
-      } catch (err) {
-        showToast(`保存设置失败：${err.message || err}`, 'error');
-      }
-    };
-
-    this.container.querySelector('#set-daily-new')?.addEventListener('change', (e) => saveKey('dailyNewLimit', e.target.value));
-    this.container.querySelector('#set-theme')?.addEventListener('change', (e) => saveKey('theme', e.target.value));
-    this.container.querySelector('#set-autoplay-word')?.addEventListener('change', (e) => saveKey('autoPlayWord', e.target.checked));
-    this.container.querySelector('#set-autoplay-sent')?.addEventListener('change', (e) => saveKey('autoPlaySentence', e.target.checked));
-
-    this.container.querySelectorAll('.deck-prog-row[data-pick-deck]').forEach((row) => {
-      row.addEventListener('click', () => saveKey('activeDeckId', row.dataset.pickDeck));
-    });
-
-    this.container.querySelector('#btn-provider-settings').onclick = () => window.KotobaSetup.open();
-    this.container.querySelector('#btn-sync-anki').onclick = () => (iosShell ? openImporter : openAnki)(window.__kotobaApp);
-
-    this.container.querySelector('#btn-export-json')?.addEventListener('click', async () => {
-      try {
-        const res = await rpc('exportBackup', { format: 'json' });
-        if (res?.saved) showToast('完整学习备份已导出', 'success');
-      } catch (err) {
-        showToast(`备份失败：${err.message || err}`, 'error');
-      }
-    });
-
-    this.container.querySelector('#btn-reveal-dir')?.addEventListener('click', () => {
-      rpc('revealData', {}).catch(() => {});
+    this.container.querySelector('#btn-provider-settings').onclick = this.openSettings;
+    this.container.querySelectorAll('[data-pick-deck]').forEach(row => {
+      row.onclick = () => this.selectDeck(row.dataset.pickDeck).catch(err => showToast(err.message || String(err), 'error'));
     });
   }
 }

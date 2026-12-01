@@ -75,7 +75,11 @@ private func testStore(_ store: Database) throws {
     try check((undone["completed"] as? [Row])?.isEmpty == true, "Undo removes completed queue entry")
     try check(try store.searchCards(["query": "玻璃"]).int("total") == 1, "Definition search")
     _ = try store.rateCard(["cardId": id, "rating": 3])
-    _ = try store.saveSettings(["dailyNewLimit": 0])
+    _ = try store.saveSettings(["dailyNewLimit": 0, "dailyReviewLimit": 150, "readerFontSize": 22, "readerSerif": false, "dictationAlwaysMeaning": true])
+    let savedPrefs = try store.settingsValues()
+    try check(savedPrefs["dailyReviewLimit"] == "150" && savedPrefs["readerFontSize"] == "22"
+              && savedPrefs["readerSerif"] == "false" && savedPrefs["dictationAlwaysMeaning"] == "true", "Extended settings round trip")
+    try expectFailure("invalid reader font size") { _ = try store.saveSettings(["readerFontSize": 99]) }
     let limited = try store.getStudyQueue(deckId: "all", mode: "srs", extraNew: 0)
     try check((limited["cards"] as? [Row])?.isEmpty == true, "Daily new limit")
     let cram = try store.getStudyQueue(deckId: "all", mode: "cram", extraNew: 0)

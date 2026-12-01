@@ -3,7 +3,7 @@ import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js'
 // ⌘1 High-Speed FSRS-5 Study Stage — Editorial clarity, guided flow, and inline IME dictation mode.
 
 import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, rpc, iosShell, haptic, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, rpc, iosShell, haptic, isImeComposing, stopAudio, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -14,7 +14,7 @@ import {
   maskTargetInSentence,
 } from './japanese.js';
 
-const MODES = [
+export const MODES = [
   { id: 'meaning', label: '看词记义' },
   { id: 'listening', label: '听音辨词' },
   { id: 'cloze', label: '例句完形' },
@@ -71,9 +71,10 @@ function bindCardSwipe(stage, rate) {
 }
 
 export class StudyView {
-  constructor({ container, getState, onStatsUpdated, onCardsChanged, onGoDictation, onArchive, aiDrawer }) {
+  constructor({ container, getState, savePreference, onStatsUpdated, onCardsChanged, onGoDictation, onArchive, aiDrawer }) {
     this.container = container;
     this.getState = getState;
+    this.savePreference = savePreference;
     this.onStatsUpdated = onStatsUpdated;
     this.roundItems = [];
     this.onArchive = onArchive;
@@ -151,16 +152,16 @@ export class StudyView {
     }
   }
 
-  async setMode(modeId) {
-    const st = this.getState();
-    st.settings.reviewMode = modeId;
+  setMode(modeId) {
+    return this.savePreference('reviewMode', modeId);
+  }
+
+  modeChanged() {
+    stopAudio();
     this.revealed = false;
     this.recallResult = null;
     this.render();
     this.onCardPresented();
-    try {
-      await rpc('saveSettings', { settings: { reviewMode: modeId } });
-    } catch (_) {}
   }
 
   cycleMode() {
@@ -177,11 +178,13 @@ export class StudyView {
     this.revealed = true;
     this.render();
     const settings = this.getState().settings;
-    if (settings.autoPlayWord !== 'false') {
-      playCardAudio(card);
-    } else if (settings.autoPlaySentence === 'true' && card.examples?.[0]) {
-      playExampleAudio(card.examples[0]);
+    const items = [];
+    if (settings.autoPlayWord !== 'false') items.push(card);
+    if (settings.autoPlaySentence === 'true') {
+      const example = card.examples?.find(ex => ex.type !== '変' && ex.type !== '関');
+      if (example) items.push({ ...example, lang: card.lang });
     }
+    if (items.length) void window.KotobaSetup.playSequence(items);
   }
 
   submitRecallInput() {
@@ -225,6 +228,7 @@ export class StudyView {
       const last = this.queue.length === 1;
       const res = last ? await rpc('saveStudySession',{...this.sessionPayload([...this.roundItems,item],this.durationMs+durationMs),finalRating:grade})
         : await rpc('rateCard',grade);
+      stopAudio();
       haptic(feedback);
       this.completed.unshift({ cardId: card.id, word: card.word, rating });
       this.queue.shift();
@@ -332,6 +336,7 @@ export class StudyView {
 
   handleKeydown(e) {
     if (isImeComposing(e)) return false;
+    if (e.metaKey || e.ctrlKey || e.altKey) return false;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') {
       if (e.key === 'Tab' && this.currentCard) {
@@ -347,11 +352,9 @@ export class StudyView {
     }
 
     if (e.key === 'z' || e.key === 'Z') {
-      if (!e.metaKey && !e.ctrlKey) {
-        e.preventDefault();
-        this.undo();
-        return true;
-      }
+      e.preventDefault();
+      this.undo();
+      return true;
     }
     const card = this.currentCard;
     if (!card) {
@@ -385,11 +388,9 @@ export class StudyView {
       return true;
     }
     if (e.key === 'a' || e.key === 'A') {
-      if (!e.metaKey && !e.ctrlKey) {
-        e.preventDefault();
-        this.aiDrawer.openForCard(card);
-        return true;
-      }
+      e.preventDefault();
+      this.aiDrawer.openForCard(card);
+      return true;
     }
     if (e.key === 'n' || e.key === 'N') {
       if (this.revealed) {

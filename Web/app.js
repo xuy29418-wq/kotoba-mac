@@ -5,7 +5,7 @@ import { openImporter, manageDecks } from './decks.js';
 import { lengthHint } from './language.js';
 // Kotoba · Mac — Apple-Native Unified Window Shell, Segmented Toolbar & Global Router.
 
-import { modifierLabel, windowsShell, iosShell, commandKey, rpc, isImeComposing, showToast } from './bridge.js';
+import { modifierLabel, windowsShell, iosShell, commandKey, rpc, stopAudio, isImeComposing, showToast } from './bridge.js';
 import { ICON_SEARCH, escapeHtml } from './japanese.js';
 import { icon } from './chrome.js';
 import { AiDrawer } from './ai.js';
@@ -16,12 +16,15 @@ import { ReaderView } from './reader.js';
 import { LexiconView } from './lexicon.js';
 import { AnalyticsView } from './analytics.js';
 
+import { SettingsView } from './settings.js';
+
 const TABS = [
   { id: 'study', label: '高速刷词', key: '1' },
   { id: 'dictation', label: '双语听写', key: '2' },
   { id: 'reader', label: '沉浸阅读', key: '3' },
   { id: 'lexicon', label: '词库管理', key: '4' },
-  { id: 'analytics', label: '统计与设置', key: '5' },
+  { id: 'analytics', label: '学习统计', key: '5' },
+  { id: 'settings', label: '偏好设置', key: ',' },
 ];
 
 const PHONE_TABS = [
@@ -44,11 +47,16 @@ class KotobaApp {
         autoPlayWord: 'true',
         autoPlaySentence: 'false',
         reviewMode: 'meaning',
+        dictationSyncFsrs: 'false',
+        dictationAlwaysMeaning: 'false',
+        readerFontSize: '18',
+        readerSerif: 'true',
       },
       todayStats: { reviewedCount: 0, newLearnedCount: 0, streakDays: 0, canUndo: false },
       providers: {},
       directory: '',
     };
+    this.preferenceWrites = new Map();
     this.activeTab = iosShell ? 'home' : 'study';
     this.sidebarOpen = !iosShell;
     this.queueOpen = !iosShell;
@@ -143,11 +151,13 @@ class KotobaApp {
     });
 
     this.shelf = new Bookshelf(this);
+    const savePreference = (key, value) => this.savePreference(key, value);
     this.views = {
       home: {container:$('pane-home')},
       bookshelf: {container:$('pane-bookshelf')},
       study: new StudyView({
         container: document.getElementById('pane-study'),
+        savePreference,
         getState: () => this.state,
         onStatsUpdated: onStatsAndDecks,
         onCardsChanged: () => this.refreshSummary(),
@@ -157,6 +167,7 @@ class KotobaApp {
       }),
       dictation: new DictationView({
         container: document.getElementById('pane-dictation'),
+        savePreference,
         getState: () => this.state,
         onStatsUpdated: onStatsAndDecks,
         onArchive: session => showSession(this,session,true),
@@ -165,6 +176,8 @@ class KotobaApp {
       }),
       reader: new ReaderView({
         container: document.getElementById('pane-reader'),
+        getState: () => this.state,
+        savePreference,
         aiDrawer: this.aiDrawer,
         onCardsChanged: () => this.refreshSummary(),
       }),
@@ -177,18 +190,13 @@ class KotobaApp {
       analytics: new AnalyticsView({
         container: document.getElementById('pane-analytics'),
         getState: () => this.state,
-        onSettingsChanged: (patch) => {
-          this.state.settings = { ...this.state.settings, ...patch };
-          this.applyTheme();
-          this.renderDeckSelector();
-          if (patch.activeDeckId) {
-            this.switchTab('study');
-          } else {
-            this.views.analytics.render();
-          }
+        openSettings: () => this.openSettings(),
+        selectDeck: async id => {
+          await this.setBook(id);
+          await this.switchTab('study');
         },
-        onSynced: () => this.bootstrapData(),
       }),
+      settings: new SettingsView(this),
     };
 
     if ($('open-bookshelf')) $('open-bookshelf').onclick = () => this.switchTab('bookshelf');
@@ -196,7 +204,7 @@ class KotobaApp {
     $('manage-decks').onclick = () => { this.closePhonePanels(); manageDecks(this); };
     window.addEventListener('kotoba-providers-changed', e => {
       this.state.providers = e.detail;
-      if (this.activeTab === 'analytics') this.views.analytics.render();
+      this.views.settings.syncProviderStatus(e.detail, true);
     });
     this.bindShellEvents();
     await this.bootstrapData();
@@ -211,9 +219,8 @@ class KotobaApp {
       this.state.todayStats = { ...this.state.todayStats, ...(data?.todayStats || {}) };
       this.state.providers = data?.providers || {};
       this.state.directory = data?.directory || '';
-      if (data?.importWarning) {
-        showToast(`Anki 自动同步提示：${data.importWarning}`, 'warn', 4000);
-      }
+      const warnings = [data?.importWarning && `Anki 自动同步提示：${data.importWarning}`, data?.providers?.configWarning];
+      if (warnings.some(Boolean)) showToast(warnings.filter(Boolean).join(' · '), 'warn', 5000);
       if (iosShell) await this.ensureBook();
       this.applyTheme();
       this.renderDeckSelector();
@@ -253,13 +260,48 @@ class KotobaApp {
     rpc('setAppearance', { theme }).catch(() => {});
   }
 
-  async toggleTheme() {
-    const next = this.state.settings.theme === 'paper' ? 'dark' : 'paper';
-    this.state.settings.theme = next;
-    this.applyTheme();
-    try {
-      await rpc('saveSettings', { settings: { theme: next } });
-    } catch (_) {}
+  toggleTheme() {
+    return this.savePreference('theme', this.state.settings.theme === 'paper' ? 'dark' : 'paper');
+  }
+
+  savePreference(key, input) {
+    const value = String(input);
+    const pending = this.preferenceWrites.get(key) || { saved: this.state.settings[key], task: Promise.resolve() };
+    const apply = current => {
+      this.state.settings[key] = current;
+      this.views.settings.syncPreference(key);
+      if (key === 'theme') this.applyTheme();
+      if (key === 'dailyNewLimit') this.renderHeaderMeta();
+      if (key.startsWith('reader') && this.activeTab === 'reader') this.views.reader.syncTypography();
+      if (key.startsWith('dictation') && this.activeTab === 'dictation') this.views.dictation.syncPreferences();
+      if (key === 'reviewMode' && this.activeTab === 'study') this.views.study.modeChanged();
+    };
+    apply(value);
+    // Serialize writes for one key. A rejected older edit must not undo a newer one.
+    const task = pending.task.then(async () => {
+      try {
+        await rpc('saveSettings', { settings: { [key]: value } });
+        pending.saved = value;
+        return true;
+      } catch (err) {
+        if (pending.task === task) apply(pending.saved);
+        showToast(`保存设置失败：${err.message || err}`, 'error');
+        return false;
+      } finally {
+        if (pending.task === task) this.preferenceWrites.delete(key);
+      }
+    });
+    pending.task = task;
+    this.preferenceWrites.set(key, pending);
+    return task;
+  }
+
+  openSettings() {
+    if (document.querySelector('dialog[open], #extract-modal:not(.hidden), .view-pane:not(.hidden-pane) .modal-backdrop:not(.hidden)')) return;
+    if (!$('shortcuts-modal').classList.contains('hidden')) this.toggleShortcuts(false);
+    if (this.palette.isOpen) this.palette.close();
+    if (this.aiDrawer.isOpen) this.aiDrawer.close();
+    if (this.activeTab !== 'settings') return this.switchTab('settings');
   }
 
   renderDeckSelector() {
@@ -391,7 +433,7 @@ class KotobaApp {
     const view = this.views?.[this.activeTab];
     const title = deck?.title || COLLECTIONS[id] || id;
     $('window-title').textContent = this.hasQueue ? title : PANES.find(t => t.id === this.activeTab).label;
-    let subtitle = '学习记录与偏好';
+    let subtitle = this.activeTab === 'settings' ? '应用与服务' : '学习记录';
     if (this.hasQueue) subtitle = `${this.deckTotals?.[id] || 0} 词 · 今日已学 ${this.state.todayStats.reviewedCount || 0}`;
     if (this.activeTab === 'reader') subtitle = view?.activeBook?.title || '我的书架';
     if (this.activeTab === 'lexicon') subtitle = `${view?.total || 0} 个词条`;
@@ -436,6 +478,12 @@ class KotobaApp {
     if (this.views.study.busyRating || this.views.dictation.savingGrade || this.views.dictation.archiving) return;
     const navigation = this.navigation = (this.navigation || 0) + 1;
     const leavingFocus = this.hasQueue;
+    if (leavingFocus) {
+      stopAudio();
+      this.views.study.requestId++;
+      this.views.dictation.requestId++;
+    }
+    if (this.activeTab === 'settings' && tabId !== 'settings') this.views.settings.leave();
     if (this.activeTab === 'study' && this.views.study.roundItems?.length) {
       await this.views.study.finish(false);
       if (navigation !== this.navigation) return;
@@ -443,12 +491,12 @@ class KotobaApp {
     if (this.activeTab === 'dictation') {
       await this.views.dictation.flush();
       if (navigation !== this.navigation) return;
-      this.views.dictation.requestId++;
     }
     this.closePhonePanels();
     this.activeTab = tabId;
+    const phoneTab = ({ lexicon: 'bookshelf', settings: 'analytics' })[tabId] || tabId;
     if (iosShell) {
-      const index = PHONE_TABS.findIndex(t => t.id === (tabId === 'lexicon' ? 'bookshelf' : tabId));
+      const index = PHONE_TABS.findIndex(t => t.id === phoneTab);
       if (index >= 0) $('phone-tabs').style.setProperty('--tab-index', index);
       if (this.hasQueue) {
         $('finish-round').disabled = true;
@@ -461,7 +509,7 @@ class KotobaApp {
     $('toolbar-modes').replaceChildren();
     $('toolbar-actions').replaceChildren();
     document.querySelectorAll('.nav-tab[data-tab]').forEach((b) => {
-      const selected = b.dataset.tab === (b.closest('#phone-tabs') && tabId === 'lexicon' ? 'bookshelf' : tabId);
+      const selected = b.dataset.tab === (b.closest('#phone-tabs') ? phoneTab : tabId);
       b.classList.toggle('active', selected);
       if (selected) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
@@ -472,6 +520,10 @@ class KotobaApp {
     this.updateLayout();
     this.renderHeaderMeta();
 
+    if (this.hasQueue && this.preferenceWrites.size) {
+      await Promise.all([...this.preferenceWrites.values()].map(write => write.task));
+      if (navigation !== this.navigation) return;
+    }
     if (tabId === 'home') {
       await this.refreshSummary();
       await this.ensureBook();
@@ -487,6 +539,8 @@ class KotobaApp {
       await this.views.reader.loadBooks();
     } else if (tabId === 'lexicon') {
       await this.views.lexicon.loadAndSelect(payload);
+    } else if (tabId === 'settings') {
+      await this.views.settings.load();
     } else if (tabId === 'analytics') {
       await this.views.analytics.load();
     }
@@ -509,7 +563,8 @@ class KotobaApp {
       } },
       { badge: '阅读', title: '前往：沉浸阅读与书架', shortcut: modifierLabel + '3', keywords: 'reader book epub ocr', run: () => this.switchTab('reader') },
       { badge: '词库', title: '前往：词库管理', shortcut: modifierLabel + '4', keywords: 'lexicon words search', run: () => this.switchTab('lexicon') },
-      { badge: '统计', title: '前往：学习热力图与设置', shortcut: modifierLabel + '5', keywords: 'analytics stats heatmap settings', run: () => this.switchTab('analytics') },
+      { badge: '统计', title: '前往：学习统计', shortcut: modifierLabel + '5', keywords: 'analytics stats heatmap', run: () => this.switchTab('analytics') },
+      { badge: '设置', title: '前往：偏好设置', shortcut: modifierLabel + ',', keywords: 'settings preferences', run: () => this.openSettings() },
       { badge: '外观', title: '切换 深空灰 / 瓷白 外观', shortcut: modifierLabel + '⇧L', keywords: 'theme dark light paper', run: () => this.toggleTheme() },
       ...deckSwitches,
     ];
@@ -587,7 +642,8 @@ class KotobaApp {
     $('quick-add').onclick = () => this.newWord();
     $('app-sidebar').addEventListener('click', e => {
       const button = e.target.closest('button');
-      if (button?.dataset.tab) this.switchTab(button.dataset.tab);
+      if (button?.dataset.tab === 'settings') this.openSettings();
+      else if (button?.dataset.tab) this.switchTab(button.dataset.tab);
       if (button?.dataset.deck) {
         const id = button.dataset.deck;
         const scope = id;
@@ -601,9 +657,15 @@ class KotobaApp {
       if (e.target.id === 'shortcuts-modal') this.toggleShortcuts(false);
     });
 
+    window.addEventListener('kotoba-open-settings', () => this.openSettings());
     window.addEventListener('keydown', (e) => {
       if (isImeComposing(e) || document.querySelector('dialog[open]')) return;
 
+      if (commandKey(e) && !e.shiftKey && !e.altKey && e.key === ',') {
+        e.preventDefault();
+        this.openSettings();
+        return;
+      }
       const sm = document.getElementById('shortcuts-modal');
       if (sm && !sm.classList.contains('hidden')) {
         if (e.key === 'Tab') { e.preventDefault(); $('shortcuts-close-btn').focus(); }

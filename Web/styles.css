@@ -1905,3 +1905,82 @@ ruby rt {
 .side-mastery { display:flex; margin-top:4px; width:48px; height:3px; border-radius:3px; overflow:hidden; background:var(--border-strong); }
 .side-mastery i:first-child { background:var(--c-easy); }
 .side-mastery i:nth-child(2) { background:var(--c-hard); }
+
+/* Preferences share the window materials and typography in both appearances. */
+.pref-scroll { height: 100%; overflow: auto; overscroll-behavior: contain; }
+.pref-document { width: min(100%, 864px); margin: 0 auto; padding: 28px clamp(18px, 4vw, 54px) 56px; }
+.pref-document > h1 { margin-bottom: 26px; }
+.pref-section { margin-bottom: 28px; scroll-margin-block-start: 16px; }
+.pref-section > header { display: flex; gap: 9px; align-items: center; margin: 0 4px 10px; }
+.pref-section h2 { font-size: 16px; font-weight: 620; letter-spacing: -.02em; }
+.pref-section header i { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px;
+  color: var(--icon-tint); background: var(--accent-soft); box-shadow: var(--rim-top); }
+.pref-card { padding: 0 19px; border-radius: 17px; border: .5px solid var(--glass-rim);
+  background: linear-gradient(150deg, var(--glass), var(--bg-subtle) 75%); box-shadow: var(--rim-top), 0 3px 12px #00000006; }
+.pref-row { display: flex; align-items: center; justify-content: space-between; gap: 12px 18px; min-height: 54px; padding: 12px 0; }
+.pref-row + .pref-row { border-top: .5px solid var(--hairline); }
+.pref-label { font-size: 13.5px; font-weight: 540; }
+.pref-label small { display: block; margin-top: 3px; color: var(--fg-muted); font-size: 12px; font-weight: 400; }
+.pref-row .apple-switch { flex-shrink: 0; }
+.pref-document :is(input:not([type=checkbox],[type=radio],[type=range]), textarea, select) {
+  min-width: 0; max-width: 100%; padding: 6px 9px; border: .5px solid var(--border-strong); border-radius: 8px;
+  background: var(--matte); color: var(--fg-primary); font: inherit; font-size: 13px; user-select: text; }
+.pref-document :is(input, textarea, button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pref-document input { accent-color: var(--accent); }
+.pref-document select option { background: var(--bg-card); color: var(--fg-primary); }
+.pref-limit, .pref-pills, .pref-size, .pref-buttons { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.pref-limit, .pref-buttons { justify-content: flex-end; }
+.pref-limit { gap: 10px; }
+.pref-limit input { width: 82px; text-align: center; font-variant-numeric: tabular-nums; }
+.pref-pills button { font: inherit; font-size: 11px; min-width: 29px; padding: 3px 7px; color: var(--fg-secondary); cursor: pointer;
+  background: transparent; border: .5px solid var(--hairline); border-radius: 99px; }
+.pref-pills button:hover, .pref-pills button[aria-pressed=true], .pref-anchors button[aria-current] {
+  background: var(--segment); color: var(--fg-primary); box-shadow: var(--shadow-thumb); }
+.pref-anchors { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.pref-anchors button { flex: none; white-space: nowrap; }
+.pref-size { gap: 10px; }
+.pref-size input { width: clamp(92px, 14vw, 180px); }
+.pref-size output { min-width: 40px; text-align: right; color: var(--fg-secondary); font-variant-numeric: tabular-nums; }
+.pref-preview { border-radius: 10px; border: .5px solid var(--hairline); margin: 0 0 16px; padding: 14px 17px;
+  line-height: 1.65; color: var(--fg-primary); background: var(--matte); user-select: text; }
+.pref-preview p + p { color: var(--fg-secondary); }
+.pref-status { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px;
+  color: var(--fg-secondary); background: var(--bg-subtle); border: .5px solid var(--hairline); border-radius: 99px; padding: 3px 9px; }
+.pref-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--fg-muted); }
+.pref-status[data-ready=true]::before { background: var(--c-easy); }
+.pref-form { padding: 16px 0 12px; }
+.pref-fields, .pref-form [id$="-remote"], .pref-form .setup-pair {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 16px; min-width: 0; }
+.pref-fields, .pref-form .setup-options { margin: 0; padding: 0; border: 0; }
+.pref-fields label { display: grid; gap: 5px; color: var(--fg-secondary); font-size: 12px; }
+.pref-fields :is(input:not([type=checkbox],[type=radio]), select, textarea) { width: 100%; }
+.pref-fields textarea { resize: vertical; min-height: 60px; }
+.pref-fields :is(.setup-options, [id$="-remote"], .setup-pair, .setup-sample, .setup-clear, label:has(textarea), [id$="-test"]) { grid-column: 1 / -1; }
+.pref-form .setup-clear { display: flex; align-items: center; gap: 7px; }
+.pref-form .setup-options { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+.pref-form .setup-options label { display: flex; align-items: center; gap: 10px; border: .5px solid var(--border-strong);
+  padding: 11px 12px; border-radius: 11px; cursor: pointer; font-size: 13px; color: var(--fg-primary); }
+.pref-form .setup-options small { font-size: 11px; }
+.pref-form .setup-rate { grid-template-columns: 1fr auto; }
+.pref-form .setup-sample { flex-wrap: wrap; }
+.pref-form .setup-sample p { flex-basis: 100%; }
+.pref-form [id$="-test"] { justify-self: start; }
+.pref-form footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 15px;
+  padding-top: 12px; border-top: .5px solid var(--hairline); }
+.pref-form footer output { color: var(--fg-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.pref-form footer button { flex: none; }
+.pref-path { display: grid; justify-items: end; gap: 8px; min-width: 0; }
+.pref-path code { color: var(--fg-secondary); font-size: 12px; overflow-wrap: anywhere; text-align: end; user-select: all; }
+@container (max-width: 625px) {
+  .pref-row:has(.pref-limit) { align-items: flex-start; flex-direction: column; }
+}
+@media (max-width: 640px) {
+  .pref-document { padding: 18px 16px 28px; }
+  .pref-card { padding-inline: 14px; }
+  .pref-row:has(.pref-limit, .pref-path) { align-items: flex-start; flex-direction: column; }
+  .pref-limit { justify-content: flex-start; }
+  .pref-path { justify-items: start; }
+  .pref-path code { text-align: start; }
+  .pref-fields, .pref-form [id$="-remote"], .pref-form .setup-pair { grid-template-columns: minmax(0, 1fr); }
+  .pref-pills button { min-height: 32px; }
+}

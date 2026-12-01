@@ -81,6 +81,9 @@ const PREFS: &[(&str, &str)] = &[
     ("autoPlaySentence", "false"),
     ("reviewMode", "meaning"),
     ("dictationSyncFsrs", "false"),
+    ("dictationAlwaysMeaning", "false"),
+    ("readerFontSize", "18"),
+    ("readerSerif", "true"),
 ];
 fn prefs(db: &Connection) -> Result<J> {
     let mut out = json!({});
@@ -757,6 +760,9 @@ pub fn rpc(db: &Connection, method: &str, a: &J) -> Result<J> {
                     .unwrap_or_else(|| v.to_string());
                 if k.ends_with("Limit") {
                     ensure!((0..=100000).contains(&val.parse::<i64>()?), "无效限额")
+                }
+                if k == "readerFontSize" {
+                    ensure!((14..=26).contains(&val.parse::<i64>()?), "无效阅读字号")
                 }
                 db.execute(
                     "INSERT OR REPLACE INTO settings VALUES(?,?)",

@@ -117,6 +117,7 @@ final class ProviderSettings {
     private let file: URL?
     private let vault: ProviderKeychain
     private var config: ProviderConfig
+    private var configWarning: String?
 
     static func checkIsolation(_ path: URL) throws {
         let production = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -135,7 +136,13 @@ final class ProviderSettings {
         if let file, FileManager.default.fileExists(atPath: file.path) {
             if isolated { try Self.checkIsolation(file) }
             try validateDestination(file)
-            config = try JSONDecoder().decode(ProviderConfig.self, from: Data(contentsOf: file)).editing([:])
+            do {
+                config = try JSONDecoder().decode(ProviderConfig.self, from: Data(contentsOf: file)).editing([:])
+            } catch {
+                if isolated { throw error }
+                config = ProviderConfig()
+                configWarning = "AI 与语音配置文件损坏，已回退为默认配置，请在「设置」中重新保存。"
+            }
         }
     }
 
@@ -146,12 +153,14 @@ final class ProviderSettings {
             let chat = config.account(.chat).map(vault.contains) == true
             let tts = config.account(.tts).map(vault.contains) == true
             let aiReady = config.backend == "voicevox" || tts || ProviderEndpoint.local(URL(string: config.ttsBaseURL)?.host)
-            return ["config": config.publicFields, "setupComplete": config.setupComplete, "qa": qa,
+            var out: Row = ["config": config.publicFields, "setupComplete": config.setupComplete, "qa": qa,
                     "chatKeyMask": chat ? "••••••••" : "", "ttsKeyMask": tts ? "••••••••" : "",
                     "chatReady": chat || ProviderEndpoint.local(URL(string: config.baseURL)?.host),
                     "ttsReady": config.engine == "system" || aiReady, "model": config.model,
                     "voice": config.engine == "system" ? "系统语音" : config.voice,
                     "ankiAvailable": !qa && AnkiImporter.available, "source": "BYOK"]
+            if let configWarning { out["configWarning"] = configWarning }
+            return out
         }
     }
 
@@ -182,12 +191,18 @@ final class ProviderSettings {
         }
     }
 
-    func save(_ args: Row, skip: Bool = false) throws {
+    @discardableResult
+    func save(_ args: Row, skip: Bool = false) throws -> String? {
         try lock.withLock {
-            var next = try config.editing(skip ? [:] : args)
+            let section = args.str("section")
+            let editChat = skip || section.isEmpty || section == "chat"
+            let editTts = skip || section.isEmpty || section == "tts"
+            var next = try config.editing(skip ? [:] : args, chat: editChat, tts: editTts)
             var staged = [String]()
             do {
                 for kind in KeyKind.allCases where !skip {
+                    if kind == .chat && !editChat { continue }
+                    if kind == .tts && !editTts { continue }
                     let key = try input(args, kind: kind)
                     if kind == .tts && next.backend == "voicevox" { next.setReference(nil, for: kind); continue }
                     if let key {
@@ -208,6 +223,7 @@ final class ProviderSettings {
                 throw error
             }
             config = next
+            configWarning = nil
             // Persist the cleanup list before touching superseded credentials. If the Keychain
             // is locked or this process is interrupted, the next save retries idempotently.
             if let retired = next.retiredAccounts {
@@ -217,9 +233,10 @@ final class ProviderSettings {
                     try persist(next)
                     config = next
                 } catch {
-                    throw fail("新设置已保存。请解锁钥匙串后再保存一次，以清理旧密钥。")
+                    return "新设置已保存。请解锁钥匙串后再保存一次，以清理旧密钥。"
                 }
             }
+            return nil
         }
     }
 }

@@ -6,8 +6,10 @@ import { iosShell, windowsShell, rpc, playCardAudio, showToast } from './bridge.
 import { ICON_SPEAKER, escapeHtml, renderPitchDiagram } from './japanese.js';
 
 export class ReaderView {
-  constructor({ container, aiDrawer, onCardsChanged }) {
+  constructor({ container, getState, savePreference, aiDrawer, onCardsChanged }) {
     this.container = container;
+    this.getState = getState;
+    this.savePreference = savePreference;
     this.aiDrawer = aiDrawer;
     this.onCardsChanged = onCardsChanged;
 
@@ -15,10 +17,21 @@ export class ReaderView {
     this.activeBook = null;
     this.chapterIdx = 0;
     this.shelfCollapsed = iosShell;
-    this.useSerif = true;
-    this.fontSize = 18;
     this.lookupState = null; // { text, sentence, localMatches, systemDefinition, lemmas }
     this.pasteModalOpen = false;
+  }
+
+  get fontSize() { return Number(this.getState().settings.readerFontSize || 18); }
+  get useSerif() { return this.getState().settings.readerSerif !== 'false'; }
+
+  syncTypography() {
+    const paper = this.container.querySelector('#reader-paper');
+    if (!paper) return;
+    paper.style.setProperty('--reader-fs', this.fontSize + 'px');
+    paper.classList.toggle('jp-serif', this.useSerif);
+    paper.classList.toggle('jp-sans', !this.useSerif);
+    const button = document.getElementById('btn-font-style');
+    if (button) button.textContent = this.useSerif ? '明朝体' : '黑体';
   }
 
   async loadBooks(selectId = null) {
@@ -376,18 +389,13 @@ export class ReaderView {
       this.render();
     });
     this.container.querySelector('#btn-font-dec')?.addEventListener('click', () => {
-      this.fontSize = Math.max(14, this.fontSize - 2);
-      const paperEl = this.container.querySelector('#reader-paper');
-      if (paperEl) paperEl.style.setProperty('--reader-fs', `${this.fontSize}px`);
+      this.savePreference('readerFontSize', Math.max(14, this.fontSize - 2));
     });
     this.container.querySelector('#btn-font-inc')?.addEventListener('click', () => {
-      this.fontSize = Math.min(26, this.fontSize + 2);
-      const paperEl = this.container.querySelector('#reader-paper');
-      if (paperEl) paperEl.style.setProperty('--reader-fs', `${this.fontSize}px`);
+      this.savePreference('readerFontSize', Math.min(26, this.fontSize + 2));
     });
     this.container.querySelector('#btn-font-style')?.addEventListener('click', () => {
-      this.useSerif = !this.useSerif;
-      this.render();
+      this.savePreference('readerSerif', !this.useSerif);
     });
     this.container.querySelector('#btn-prev-ch')?.addEventListener('click', () => this.setChapter(this.chapterIdx - 1));
     this.container.querySelector('#btn-next-ch')?.addEventListener('click', () => this.setChapter(this.chapterIdx + 1));

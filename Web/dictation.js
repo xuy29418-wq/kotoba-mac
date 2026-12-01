@@ -19,9 +19,10 @@ function hasKanji(text) {
 }
 
 export class DictationView {
-  constructor({ container, getState, onStatsUpdated, onGoStudy, onArchive, aiDrawer }) {
+  constructor({ container, getState, savePreference, onStatsUpdated, onGoStudy, onArchive, aiDrawer }) {
     this.container = container;
     this.getState = getState;
+    this.savePreference = savePreference;
     this.onStatsUpdated = onStatsUpdated;
     this.onArchive = onArchive;
     this.writes = Promise.resolve();
@@ -31,8 +32,6 @@ export class DictationView {
 
     this.requestId = 0;
     this.drillType = 'word'; // 'word' (原形听写) | 'conjugation' (变形听写) | 'mock' (10词模拟考)
-    this.alwaysShowMeaning = false;
-    this.syncFsrs = false;
     this.allFetched = [];
     this.items = [];
     this.completed = [];
@@ -48,6 +47,22 @@ export class DictationView {
     this.shownAt = 0;
     this.isPlaying = false;
     this.imeActive = false;
+  }
+
+  get alwaysShowMeaning() { return this.getState().settings.dictationAlwaysMeaning === 'true'; }
+  get syncFsrs() { return this.getState().settings.dictationSyncFsrs === 'true'; }
+
+  syncPreferences() {
+    const meaning = this.container.querySelector('#dict-always-meaning');
+    const sync = this.container.querySelector('#dict-sync-fsrs');
+    if (meaning) meaning.checked = this.alwaysShowMeaning;
+    if (sync) sync.checked = this.syncFsrs;
+    const hints = this.container.querySelector('.dict-live-hints');
+    if (hints && this.currentCard) hints.innerHTML = this.renderProgressiveHints(this.currentCard);
+    this.container.querySelectorAll('.mock-input').forEach(input => {
+      const card = this.mockItems[Number(input.dataset.midx)];
+      input.placeholder = this.alwaysShowMeaning ? card.meaning : card.lang === 'en' ? '输入听到的英语' : '输入听到的日语';
+    });
   }
 
   get currentCard() {
@@ -79,7 +94,6 @@ export class DictationView {
     const settings = this.getState().settings;
     const deckId = settings.activeDeckId || 'all';
     const requestId = ++this.requestId;
-    this.syncFsrs = settings.dictationSyncFsrs === 'true';
     try {
       await this.writes;
       const drills = ['word','conjugation','mock'];
@@ -131,7 +145,7 @@ export class DictationView {
     this.forms = p?.forms || {};
     this.restore = p?.restore || null;
     this.conjIndex = p?.conjIndex ?? this.forms[this.currentCard?.id] ?? this.pickNextConjIndex(this.currentCard);
-    this.hintLevel = p?.hintLevel ?? (this.alwaysShowMeaning ? 1 : 0);
+    this.hintLevel = p?.hintLevel ?? 0;
     this.checked = p?.checked && cursor === this.currentCard?.id ? {...p.checked} : null;
     if (this.checked) this.checked.diffHtml = this.buildCharDiff(this.checked.typed || '',this.checked.expected || '');
     this.entries = p?.entries || [];
@@ -479,7 +493,7 @@ export class DictationView {
       this.index += 1;
       this.draft = '';
       this.conjIndex = this.forms[this.currentCard?.id] ?? this.pickNextConjIndex(this.currentCard);
-      this.hintLevel = this.alwaysShowMeaning ? 1 : 0;
+      this.hintLevel = 0;
       this.checked = null;
       this.persist();
       this.render();
@@ -515,7 +529,9 @@ export class DictationView {
       else this.triggerWordAudio();
       return true;
     }
-    if (commandKey(e) && e.key.toLowerCase() === 'h' && !this.checked) {
+    const h = e.key.toLowerCase() === 'h';
+    if (!this.checked && !e.shiftKey && ((commandKey(e) && !e.altKey && (e.key === '/' || h)) ||
+        (e.altKey && !e.metaKey && !e.ctrlKey && (h || e.code === 'KeyH')))) {
       e.preventDefault();
       this.advanceHint();
       return true;
@@ -559,7 +575,7 @@ export class DictationView {
       const target = this.currentTargetConj?.kanji || card.word;
       const skeleton = target.split(/\s+/).map(w => Array.from(w).map((c,i) => i === 0 || i === w.length - 1 ? c : '_').join(' ')).join('　');
       return `<div class="hint-stack">${this.hintLevel >= 1 ? `<div class="hint-line hint-skeleton">${escapeHtml(skeleton)}</div>` : ''}
-        ${this.hintLevel >= 2 ? `<div class="hint-line hint-meaning">${escapeHtml(card.pos)} · ${escapeHtml(card.meaning)}</div>` : ''}
+        ${this.hintLevel >= 2 || this.alwaysShowMeaning ? `<div class="hint-line hint-meaning">${escapeHtml(card.pos)} · ${escapeHtml(card.meaning)}</div>` : ''}
         ${this.hintLevel >= 3 ? `<div class="hint-line">${escapeHtml(target[0])} … ${escapeHtml(target.at(-1))} ${phonetics(card)}</div>` : ''}</div>`;
     }
     if (this.drillType === 'conjugation') {
@@ -724,7 +740,7 @@ export class DictationView {
           <span class="section-label">${this.drillType === 'mock' ? '' : `第 ${this.items.length ? this.index + 1 : 0} / ${this.items.length} 题`}</span>
           <div class="row-gap-sm">
             ${!isConjMode ? `
-              <label class="toggle-inline" title="默认开启第 1 级中文释义，方便区分日语同音词">
+              <label class="toggle-inline" title="默认显示中文释义，方便区分同音词">
                 <input type="checkbox" id="dict-always-meaning" ${this.alwaysShowMeaning ? 'checked' : ''} />
                 <span>释义消歧</span>
               </label>
@@ -785,7 +801,7 @@ export class DictationView {
                   </div>
 
                   ${card.lang === 'en' ? lengthHint(card) : this.renderMoraRhythm(isConjMode && targetConj ? targetConj.reading : (card.reading || card.word))}
-                  ${iosShell ? `<div class="dict-live-hints">${this.renderProgressiveHints(card)}</div>` : this.renderProgressiveHints(card)}
+                  <div class="dict-live-hints">${this.renderProgressiveHints(card)}</div>
 
                   <div class="ime-typing-zone">
                     <input id="dict-input" class="ime-underline-input" type="text" value="${escapeHtml(this.draft)}"
@@ -800,7 +816,7 @@ export class DictationView {
                 <div class="dict-bottom-guide">
                   <div class="row-gap-sm">
                     <button class="btn btn-ghost btn-sm" id="dict-hint-btn" ${this.hintLevel >= maxHint ? 'disabled' : ''}>
-                      提示 (${this.hintLevel}/${maxHint}) <kbd>${modifierLabel}H</kbd>
+                      提示 (${this.hintLevel}/${maxHint}) <kbd>${modifierLabel}/</kbd>
                     </button>
                     <button class="btn btn-ghost btn-sm" id="dict-giveup-btn">看答案 <kbd>${modifierLabel}↵</kbd></button>
                   </div>
@@ -934,22 +950,11 @@ export class DictationView {
       else this.triggerWordAudio();
     });
     this.container.querySelector('#dict-toolbar-ai')?.addEventListener('click', () => this.aiDrawer.openForCard(this.currentCard));
-    this.container.querySelector('#dict-always-meaning')?.addEventListener('change', (e) => {
-      this.alwaysShowMeaning = e.target.checked;
-      if (!this.checked) {
-        this.hintLevel = this.alwaysShowMeaning ? Math.max(1, this.hintLevel) : 0;
-        const draft = this.container.querySelector('#dict-input')?.value || '';
-        this.render();
-        const input = this.container.querySelector('#dict-input');
-        if (input) input.value = draft;
-        setTimeout(() => this.container.querySelector('#dict-input')?.focus(), 20);
-      }
+    this.container.querySelector('#dict-always-meaning')?.addEventListener('change', e => {
+      this.savePreference('dictationAlwaysMeaning', e.target.checked);
     });
-    this.container.querySelector('#dict-sync-fsrs')?.addEventListener('change', (e) => {
-      this.syncFsrs = e.target.checked;
-      const value = String(this.syncFsrs);
-      this.getState().settings.dictationSyncFsrs = value;
-      rpc('saveSettings',{settings:{dictationSyncFsrs:value}}).catch(err=>showToast(String(err),'error'));
+    this.container.querySelector('#dict-sync-fsrs')?.addEventListener('change', e => {
+      this.savePreference('dictationSyncFsrs', e.target.checked);
     });
     this.container.querySelector('#dict-go-study')?.addEventListener('click', () => this.onGoStudy?.());
 

@@ -145,6 +145,10 @@ import Foundation
     try verify(preCacheFailed, "background pre-cache failure is silent")
     _ = try await rpc("providerSave", ["clearChatKey": true])
     try verify(provider.status.str("chatKeyMask").isEmpty && provider.status.str("ttsKeyMask").isEmpty, "explicit clear and backend rebinding")
-    let local = try await rpc("providerSave", ["baseURL": "http://localhost:11434/v1", "model": "qwen2.5:7b"])
-    try verify(local.flag("chatReady") && local.str("chatKeyMask").isEmpty, "local keyless model")
+    let local = try await rpc("providerSave", ["section": "chat", "baseURL": "http://localhost:11434/v1", "model": "qwen2.5:7b"])
+    try verify(local.flag("chatReady") && local.str("chatKeyMask").isEmpty, "local keyless model and chat-only save")
+    let ttsOnly = try await rpc("providerSave", ["section": "tts", "engine": "system", "rate": 1.15])
+    try verify(ttsOnly.flag("ttsReady") && (ttsOnly["config"] as? Row)?.str("model") == "qwen2.5:7b", "tts-only save preserves chat config")
+    let queuedSpeech = try await rpc("tts", ["text": "続けて読む", "queue": true])
+    try verify(queuedSpeech.flag("spoken"), "queued system speech")
 }

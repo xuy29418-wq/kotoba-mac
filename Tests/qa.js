@@ -30,7 +30,7 @@
   };
   const eventually = async (name, predicate) => {
     for (let i = 0; i < 60; i += 1) {
-      if (predicate()) return assert(name, true);
+      if (await predicate()) return assert(name, true);
       await sleep(50);
     }
     assert(name, false, 'Timed out waiting for the interface');
@@ -53,6 +53,8 @@
 
     await eventually('onboarding_shown', () => !!$('#kotoba-setup[open]'));
     assert('byok_key_masked_input_and_presets', $('#kotoba-setup input[name=chatKey]').type === 'password' && $('#kotoba-setup select[name=preset]').options.length === 6);
+    window.dispatchEvent(new CustomEvent('kotoba-open-settings'));
+    assert('native_settings_respects_onboarding', app.activeTab !== 'settings' && !!$('#kotoba-setup[open]'));
     await snapshot('onboarding-ai.png');
     $('#setup-next').click();
     assert('free_voice_default_and_jp_en_previews', $('#setup-speech input[value=system]').checked && !!$('#setup-preview-en') && !!$('#setup-preview'));
@@ -102,7 +104,7 @@
     });
 
     await callNative('saveSettings', { settings: {
-      theme: 'dark', activeDeckId: 'qa-ja', reviewMode: 'meaning', autoPlayWord: 'false',
+      theme: 'dark', activeDeckId: 'qa-ja', dailyNewLimit: '37', reviewMode: 'meaning', autoPlayWord: 'false',
     } });
     for (const cardId of ['qa-1', 'qa-2']) await callNative('updateCardMeta', { cardId, resetFsrs: true });
     await app.bootstrapData();
@@ -161,6 +163,8 @@
       assert('queue_toggle_available', false);
     }
 
+    assert('study_ignores_system_shortcuts', ['m', 'f', 'r'].every(k =>
+      !app.views.study.handleKeydown(new KeyboardEvent('keydown', { key: k, metaKey: true }))));
     // 2. Space Reveal + Pitch Contour + Ruby Furigana
     window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
     await sleep(140);
@@ -190,7 +194,7 @@
     assert('mora_rhythm_dots_rendered', document.querySelectorAll('.mora-dot').length === 4, 'ち・か・づ・く = 4 morae');
 
     // Advance 1 hint level so snapshot shows progressive hint cleanly
-    key('h', { metaKey: true });
+    key('/', { metaKey: true });
     await sleep(100);
     key('h', { metaKey: true });
     assert('progressive_hint_rendered', Boolean(document.querySelector('.hint-meaning')));
@@ -299,8 +303,68 @@
     assert('analytics_heatmap_20_weeks', document.querySelectorAll('.heatmap-grid .hm-cell').length === 140 &&
       !!$('.heatmap-legend'));
     assert('analytics_forecast_14_days', app.views.analytics.data?.forecast.length === 14);
-    assert('analytics_settings_and_deck_mastery', !!$('.apple-switch input') && !!$('.deck-prog-row'));
+    assert('analytics_deck_mastery_and_settings_entry', !!$('.deck-prog-row') && !!$('#btn-provider-settings') && !$('#pane-analytics .settings-form'));
     await snapshot('analytics.png');
+
+    const editSetting = (control, value) => {
+      control.value = value;
+      control.dispatchEvent(new Event('input', { bubbles: true }));
+      control.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    // A second field in the other form may contain an incomplete, unsaved draft.
+    key('k', { metaKey: true });
+    key(',', { metaKey: true }, $('#palette-input'));
+    await eventually('settings_shortcut_from_palette', () => app.activeTab === 'settings' && !app.palette.isOpen &&
+      $('#pref-form-chat [type=submit]')?.disabled === false);
+    assert('existing_custom_new_limit', $('#pref-dailyNewLimit').value === '37' &&
+      !$('#pane-settings [data-limit=dailyNewLimit][aria-pressed=true]'));
+    const reviewLimit = $('#pref-dailyReviewLimit');
+    reviewLimit.focus();
+    editSetting(reviewLimit, '237');
+    await eventually('custom_review_limit_persisted', async () => (await callNative('bootstrap')).settings.dailyReviewLimit === '237');
+    assert('settings_keeps_focus_and_custom_limit', reviewLimit === document.activeElement && reviewLimit.value === '237' &&
+      !$('#pane-settings [data-limit=dailyReviewLimit][aria-pressed=true]'));
+    $('#pane-settings [data-limit=dailyReviewLimit][value="300"]').click();
+    await eventually('review_limit_preset_persisted', async () => (await callNative('bootstrap')).settings.dailyReviewLimit === '300' &&
+      reviewLimit.value === '300');
+    editSetting($('#pref-readerFontSize'), '21');
+    await eventually('reader_size_persisted_and_previewed', async () => (await callNative('bootstrap')).settings.readerFontSize === '21' &&
+      $('.pref-preview').style.fontSize === '21px');
+    await snapshot('settings.png');
+
+    const aiForm = $('#pref-form-chat'), ttsForm = $('#pref-form-tts');
+    const ai = aiForm.elements, tts = ttsForm.elements;
+    ttsForm.querySelector('[name=engine][value=ai]').click();
+    editSetting(tts.ttsBaseURL, '');
+    editSetting(ai.preset, 'ollama');
+    editSetting(ai.model, 'qa-tutor');
+    $('#pref-chat-test').click();
+    await eventually('settings_provider_test', () => aiForm.querySelector('output').textContent.includes('连接成功'));
+    aiForm.querySelector('[type=submit]').click();
+    await eventually('chat_saves_without_speech', async () => (await callNative('providerStatus')).config.model === 'qa-tutor' &&
+      aiForm.querySelector('output').textContent === '已保存' && tts.ttsBaseURL.value === '' && tts.engine.value === 'ai');
+    editSetting(ai.model, '');
+    ttsForm.querySelector('[name=engine][value=system]').click();
+    editSetting(tts.rate, '1.15');
+    for (const id of ['#pref-tts-preview', '#pref-tts-preview-en']) {
+      $(id).click();
+      await eventually(id + '_ready', () => ttsForm.querySelector('footer output').textContent === '试听已就绪');
+    }
+    ttsForm.querySelector('[type=submit]').click();
+    await eventually('speech_saves_without_chat', async () => {
+      const {config} = await callNative('providerStatus');
+      return config.rate === 1.15 && config.model === 'qa-tutor' && ai.model.value === '' &&
+        ttsForm.querySelector('footer output').textContent === '已保存';
+    });
+    key('3', { metaKey: true });
+    await eventually('reader_uses_settings_size', () => app.activeTab === 'reader' &&
+      $('#reader-paper')?.style.getPropertyValue('--reader-fs') === '21px');
+    $('#btn-font-inc').click();
+    await eventually('reader_control_persists_size', async () => (await callNative('bootstrap')).settings.readerFontSize === '23');
+    app.toggleShortcuts(true);
+    window.dispatchEvent(new CustomEvent('kotoba-open-settings'));
+    await eventually('native_settings_dismisses_shortcuts', () => !rect($('#shortcuts-modal')).width &&
+      app.activeTab === 'settings' && $('#pref-readerFontSize')?.value === '23');
 
     // Capture Apple Porcelain Light theme snapshot on Study Back!
     await app.switchTab('study');
@@ -358,7 +422,12 @@
     $('[data-drill="word"]').click();
     assert('english_blind_queue_letters_and_phrase', $('#queue-list').innerText.includes('9 字母') &&
       $('#queue-list').innerText.includes('2 词 · 8 字母') && !/ephemeral|take part|拍/.test($('#queue-list').innerText));
-    key('h',{metaKey:true});
+    const meaningToggle = $('#dict-always-meaning');
+    meaningToggle.click();
+    await eventually('english_immediate_meaning_persisted', async () => (await callNative('bootstrap')).settings.dictationAlwaysMeaning === 'true' &&
+      !!$('#pane-dictation .hint-meaning') && app.views.dictation.hintLevel === 0);
+    meaningToggle.click();
+    key('h',{altKey:true});
     assert('english_skeleton_hint', $('.hint-skeleton')?.innerText.includes('e _') && $('.hint-skeleton').innerText.endsWith('l'));
     await snapshot('english-dictation.png');
     $('#dict-input').value = ' EpHeMeRaL ';

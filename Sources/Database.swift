@@ -8,6 +8,7 @@ final class Database {
     static let settings = [
         "activeDeckId": "starter-ja", "dailyNewLimit": "25", "dailyReviewLimit": "200", "theme": "dark",
         "autoPlayWord": "true", "autoPlaySentence": "false", "reviewMode": "meaning", "dictationSyncFsrs": "false",
+        "dictationAlwaysMeaning": "false", "readerFontSize": "18", "readerSerif": "true",
     ]
     let calendar = Calendar.current
     var today: Int64 { Int64(calendar.startOfDay(for: Date()).timeIntervalSince1970) }
@@ -89,7 +90,7 @@ final class Database {
                 let string: String
                 if let s = value as? String {
                     string = s
-                } else if (key.hasPrefix("autoPlay") || key == "dictationSyncFsrs"), let b = value as? Bool {
+                } else if (key.hasPrefix("autoPlay") || key == "dictationSyncFsrs" || key == "dictationAlwaysMeaning" || key == "readerSerif"), let b = value as? Bool {
                     string = b ? "true" : "false"
                 } else if let n = value as? NSNumber {
                     string = n.stringValue
@@ -98,6 +99,9 @@ final class Database {
                 }
                 if ["dailyNewLimit", "dailyReviewLimit"].contains(key), !(0...100000).contains(Int(string) ?? -1) {
                     throw fail("每日限额无效")
+                }
+                if key == "readerFontSize", !(14...26).contains(Int(string) ?? -1) {
+                    throw fail("阅读字号范围应为 14 至 26")
                 }
                 try sql.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", [key, string])
             }

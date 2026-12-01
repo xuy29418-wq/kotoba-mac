@@ -35,7 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let configuration = WKWebViewConfiguration()
         if qaDirectory != nil { configuration.websiteDataStore = .nonPersistent() }
         configuration.setURLSchemeHandler(
-            Assets(resources.appendingPathComponent("Web"), cache: store.cacheDir, media: qaDirectory.map { _ in staging.appendingPathComponent("media") }), forURLScheme: "kotoba")
+            Assets(resources.appendingPathComponent("Web"), cache: store.cacheDir,
+                   media: qaDirectory.map { _ in staging.appendingPathComponent("media") },
+                   originals: store.directory.appendingPathComponent("originals")), forURLScheme: "kotoba")
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "native")
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         web = WKWebView(frame: .zero, configuration: configuration)
@@ -77,19 +79,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         menu.addItem(appItem)
         appMenu.addItem(withTitle: "关于 Kotoba", action: #selector(about), keyEquivalent: "")
         appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "隐藏 Kotoba", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出 Kotoba", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let fileMenu = NSMenu(title: "文件")
+        let fileItem = NSMenuItem(title: "文件", action: nil, keyEquivalent: "")
+        fileItem.submenu = fileMenu
+        menu.addItem(fileItem)
+        fileMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+
         let edit = NSMenu(title: "编辑")
         let item = NSMenuItem(title: "编辑", action: nil, keyEquivalent: "")
         item.submenu = edit
         menu.addItem(item)
+        edit.addItem(withTitle: "撤销", action: NSSelectorFromString("undo:"), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "重做", action: NSSelectorFromString("redo:"), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
         for (title, selector, key) in [
-            ("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"),
-            ("全选", "selectAll:", "a"),
+            ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a"),
         ] { edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key) }
+
+        let windowMenu = NSMenu(title: "窗口")
+        let windowItem = NSMenuItem(title: "窗口", action: nil, keyEquivalent: "")
+        windowItem.submenu = windowMenu
+        menu.addItem(windowItem)
+        windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "前置全部窗口", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+
         NSApp.mainMenu = menu
+        NSApp.windowsMenu = windowMenu
         web.load(URLRequest(url: URL(string: "kotoba://app/index.html")!))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+    @objc func openSettings() {
+        window.makeKeyAndOrderFront(nil)
+        web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('kotoba-open-settings'))")
     }
     @objc func about() {
         let a = NSAlert()

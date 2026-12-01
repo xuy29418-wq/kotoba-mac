@@ -37,7 +37,7 @@ final class Providers {
     private func completion(_ config: ProviderConfig, key: String, messages: [Row], tokens: Int,
                             testing: Bool = false, extracting: Bool = false) async throws -> String {
         if !http.isolated, key.isEmpty, !ProviderEndpoint.local(URL(string: config.baseURL)?.host) {
-            throw fail("请先在「统计与设置」中填写 AI 密钥。")
+            throw fail("请先在「偏好设置」中填写 AI 密钥。")
         }
         let body: Row = ["model": config.model, "messages": messages, "stream": false, "max_tokens": tokens]
         let response = try await http.post(config.baseURL, route: "chat/completions", key: key, body: body,
@@ -98,8 +98,10 @@ final class Providers {
         case "providerStatus": return status
         case "providerVoices": return ["voices": ProviderPlayback.voices.map { ["id": $0.identifier, "name": $0.name, "locale": $0.language] }]
         case "providerSave", "providerSkip":
-            try settings.save(args, skip: method == "providerSkip")
-            return status
+            let warning = try settings.save(args, skip: method == "providerSkip")
+            var out = status
+            if let warning { out["warning"] = warning }
+            return out
         case "providerTest":
             let (config, key) = try settings.credentials(.chat, args: args)
             let start = DispatchTime.now().uptimeNanoseconds
@@ -119,7 +121,8 @@ final class Providers {
         guard !text.isEmpty, text.count <= 3000 else { throw fail("一次朗读请提供 1 至 3000 字。") }
         let lang = cardLanguage(args.str("lang"), text)
         let cacheOnly = !preview && args.flag("cacheOnly")
-        if !cacheOnly { playback.stop() }
+        let queue = !preview && args.flag("queue")
+        if !cacheOnly && !queue { playback.stop() }
         let token = playback.generation
         let draft = preview ? args : [:]
         let config = try settings.current.editing(draft, chat: false)
