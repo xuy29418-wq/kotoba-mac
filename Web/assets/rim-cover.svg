@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <clipPath id="hood-clip">
+      <path d="M128 14 C64 14 26 62 24 134 C23 164 34 190 54 204 L74 176 L182 176 L202 204 C222 190 233 164 232 134 C230 62 192 14 128 14 Z"/>
+    </clipPath>
+    <linearGradient id="hair-blue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#19239E"/>
+      <stop offset="55%" stop-color="#2534D4"/>
+      <stop offset="100%" stop-color="#161F8A"/>
+    </linearGradient>
+    <linearGradient id="hair-red" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FF2424"/>
+      <stop offset="100%" stop-color="#C81020"/>
+    </linearGradient>
+    <linearGradient id="hood-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#23262B"/>
+      <stop offset="100%" stop-color="#111316"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Back red & blue long side hair streams flowing behind shoulders -->
+  <path d="M58 146 C36 178 24 208 22 232 C34 226 48 208 66 176 Z" fill="url(#hair-red)" stroke="#111318" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M198 146 C220 178 232 208 234 232 C222 226 208 208 190 176 Z" fill="url(#hair-red)" stroke="#111318" stroke-width="4.5" stroke-linejoin="round"/>
+
+  <!-- Iconic oversized black pointed hood -->
+  <path d="M128 14 C64 14 26 62 24 134 C23 164 34 190 54 204 L74 176 L182 176 L202 204 C222 190 233 164 232 134 C230 62 192 14 128 14 Z"
+        fill="url(#hood-grad)" stroke="#0D0E12" stroke-width="5.5" stroke-linejoin="round"/>
+
+  <!-- PALOW. neon-green geometric hood motif + crimson red square on right fold -->
+  <g clip-path="url(#hood-clip)">
+    <path d="M138 14 L182 40 L160 66 L198 118 L234 90" fill="none" stroke="#00CC4B" stroke-width="7" stroke-linecap="square" stroke-linejoin="miter"/>
+    <path d="M108 14 L152 38" fill="none" stroke="#00CC4B" stroke-width="5.5"/>
+    <rect x="184" y="64" width="16" height="16" transform="rotate(24 192 72)" fill="#F01E20"/>
+    <!-- Inner hood shadow arch -->
+    <path d="M128 34 C78 34 48 76 48 134 C48 160 58 182 72 192 L184 192 C198 182 208 160 208 134 C208 76 178 34 128 34 Z" fill="#0B0C10"/>
+  </g>
+  <!-- Crisp outer hood outline on top of clipped motif -->
+  <path d="M128 14 C64 14 26 62 24 134 C23 164 34 190 54 204 L74 176 L182 176 L202 204 C222 190 233 164 232 134 C230 62 192 14 128 14 Z"
+        fill="none" stroke="#0D0E12" stroke-width="5.5" stroke-linejoin="round"/>
+
+  <!-- Inner crimson hair under-layer framing the neck -->
+  <path d="M62 128 C58 168 62 196 84 214 L106 184 L150 184 L172 214 C194 196 198 168 194 128 Z" fill="url(#hair-red)" stroke="#111318" stroke-width="4"/>
+
+  <!-- White & Black techwear jacket shoulders + red/blue diamond accents -->
+  <path d="M64 226 C72 200 94 192 128 192 C162 192 184 200 192 226 C174 238 152 243 128 243 C104 243 82 238 64 226 Z"
+        fill="#ECECE8" stroke="#111318" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M98 195 L128 206 L158 195 L154 240 C145 242 136 243 128 243 C120 243 111 242 102 240 Z"
+        fill="#191B20" stroke="#111318" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Red & blue diamond sleeve accents -->
+  <polygon points="78,208 88,216 78,224 68,216" fill="#2230CC" stroke="#E81E24" stroke-width="2.5"/>
+  <polygon points="178,208 188,216 178,224 168,216" fill="#2230CC" stroke="#E81E24" stroke-width="2.5"/>
+  <!-- Tiny silver X clasp on black top -->
+  <path d="M123 219 L133 227 M133 219 L123 227" stroke="#D8DCE2" stroke-width="2.6" stroke-linecap="round"/>
+
+  <!-- Neck & Black Choker with Neon Green Diamond Pendant -->
+  <rect x="115" y="176" width="26" height="24" rx="8" fill="#FDF7F3" stroke="#111318" stroke-width="4"/>
+  <path d="M113 184 Q128 191 143 184 L143 192 Q128 199 113 192 Z" fill="#16181C" stroke="#0D0E12" stroke-width="2.5"/>
+  <polygon points="128,187 134,195 128,203 122,195" fill="#00E056" stroke="#111318" stroke-width="2.6"/>
+
+  <!-- Porcelain Chibi Face -->
+  <path d="M72 114 C72 74 96 56 128 56 C160 56 184 74 184 114 C184 154 162 182 128 184 C94 182 72 154 72 114 Z"
+        fill="#FDF9F6" stroke="#121426" stroke-width="5"/>
+
+  <!-- Royal Cobalt Blue Hair Crown + Sleek PALOW. Hime-Cut Blunt Bangs -->
+  <path d="M58 134 C56 76 84 44 128 44 C172 44 200 76 198 134 L184 152 L177 110 L170 112 L166 106 L160 112 L152 102 L149 113 L137 113 L133 100 L130 113 L116 113 L112 101 L109 113 L96 112 L91 105 L86 112 L79 110 L72 152 Z"
+        fill="url(#hair-blue)" stroke="#0F1336" stroke-width="4.6" stroke-linejoin="round"/>
+  <!-- Sleek PALOW. glossy horizontal + vertical cobalt hair highlight -->
+  <path d="M84 82 Q128 70 172 82" fill="none" stroke="#566BFF" stroke-width="4.5" stroke-linecap="round" opacity="0.65"/>
+  <path d="M98 92 L100 103 M122 89 L123 102 M144 89 L143 102 M161 93 L159 103" stroke="#8597FF" stroke-width="2.8" stroke-linecap="round" opacity="0.8"/>
+  <!-- Long royal-blue side hair wisps over shoulders -->
+  <path d="M68 136 C60 166 52 192 44 214 C56 206 66 184 74 152 Z" fill="url(#hair-blue)" stroke="#0F1336" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M188 136 C196 166 204 192 212 214 C200 206 190 184 182 152 Z" fill="url(#hair-blue)" stroke="#0F1336" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- Neon Green Diamond Earrings on both sides -->
+  <polygon points="69,144 75,153 69,162 63,153" fill="#00E056" stroke="#111318" stroke-width="2.6"/>
+  <polygon points="187,144 193,153 187,162 181,153" fill="#00E056" stroke="#111318" stroke-width="2.6"/>
+
+  <!-- Subtle cool playful smile visible clearly below her hands -->
+  <path d="M122 165 Q128 169 135 164" fill="none" stroke="#36283A" stroke-width="2.8" stroke-linecap="round"/>
+
+  <!-- Left Chibi Hand covering left eye -->
+  <g transform="translate(100, 130) scale(0.84) rotate(-14)">
+    <path d="M-16 32 C-24 14 -28 -6 -24 -20 C-22 -28 -14 -30 -10 -24 C-8 -33 2 -35 6 -27 C10 -34 20 -31 20 -20 C25 -22 30 -14 27 -2 C25 12 20 24 14 32 Z"
+          fill="#FDF7F3" stroke="#121426" stroke-width="4.6" stroke-linejoin="round"/>
+    <path d="M-10 -23 L-9 -4 M6 -26 L5 -5 M18 -20 L16 -4" stroke="#6E5A68" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M-22 4 Q0 -3 24 4 L18 32 Q0 36 -18 32 Z" fill="#1D1F24" stroke="#121426" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M-20 12 Q0 6 22 12" fill="none" stroke="#00CC4B" stroke-width="3.6"/>
+  </g>
+
+  <!-- Right Chibi Hand covering right eye -->
+  <g transform="translate(156, 130) scale(-0.84, 0.84) rotate(-14)">
+    <path d="M-16 32 C-24 14 -28 -6 -24 -20 C-22 -28 -14 -30 -10 -24 C-8 -33 2 -35 6 -27 C10 -34 20 -31 20 -20 C25 -22 30 -14 27 -2 C25 12 20 24 14 32 Z"
+          fill="#FDF7F3" stroke="#121426" stroke-width="4.6" stroke-linejoin="round"/>
+    <path d="M-10 -23 L-9 -4 M6 -26 L5 -5 M18 -20 L16 -4" stroke="#6E5A68" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M-22 4 Q0 -3 24 4 L18 32 Q0 36 -18 32 Z" fill="#1D1F24" stroke="#121426" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M-20 12 Q0 6 22 12" fill="none" stroke="#00CC4B" stroke-width="3.6"/>
+  </g>
+</svg>
