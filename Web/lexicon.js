@@ -281,8 +281,8 @@ export class LexiconView {
           <div class="lex-list" id="lex-list"></div>
           <div class="lex-listen-dock">
             <button type="button" class="lex-listen-fab" id="lex-listen-btn" title="进入听学连播">
-              <span class="lex-listen-tri" aria-hidden="true">▷</span>
-              <span>听学</span>
+              <img class="rim-fab-avatar" src="assets/rim-listen.png" alt="" />
+              <span class="lex-listen-label"><span class="lex-listen-tri" aria-hidden="true">▷</span> 听学</span>
             </button>
           </div>
         </div>
@@ -363,8 +363,12 @@ export class LexiconView {
       metaStrip.innerHTML = `
         <span class="lex-count-tag">词汇数：<b>${this.total}</b></span>
         <div class="lex-mask-pills" role="group" aria-label="遮眼自测">
-          <button type="button" id="lex-mask-reading" aria-pressed="${this.hideReading}">遮假名</button>
-          <button type="button" id="lex-mask-meaning" aria-pressed="${this.hideMeaning}">遮释义</button>
+          <button type="button" id="lex-mask-reading" aria-pressed="${this.hideReading}">
+            <img class="rim-chibi-mini" src="assets/${this.hideReading ? 'rim-cover.png' : 'rim-open.png'}" alt="" />遮假名
+          </button>
+          <button type="button" id="lex-mask-meaning" aria-pressed="${this.hideMeaning}">
+            <img class="rim-chibi-mini" src="assets/${this.hideMeaning ? 'rim-cover.png' : 'rim-open.png'}" alt="" />遮释义
+          </button>
         </div>
       `;
     }

@@ -202,8 +202,9 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
             <span class="listen-index-pill">${state.pos + 1} / ${state.order.length}</span>
           </div>
           <div class="listen-card-tools">
-            <button type="button" class="btn btn-ghost btn-xs ${state.masked ? 'is-on' : ''}" id="listen-eye-btn" title="遮眼自测 (H)">
-              ${state.masked ? '👁 遮罩中' : '👁 遮眼自测'}
+            <button type="button" class="btn btn-ghost btn-xs rim-mask-btn ${state.masked ? 'is-on' : ''}" id="listen-eye-btn" title="遮眼自测 (H)">
+              <img class="rim-chibi-ico" src="assets/${state.masked ? 'rim-cover.png' : 'rim-open.png'}" alt="" />
+              <span>${state.masked ? '遮罩中' : '遮眼自测'}</span>
             </button>
             <button type="button" class="btn btn-ghost btn-xs" id="listen-star-btn" title="收藏星标">
               ${card.starred ? '★ 已星标' : '☆ 星标'}
@@ -235,7 +236,7 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
               ${ex.meaning ? `<div class="listen-example-zh">${escapeHtml(ex.meaning)}</div>` : ''}
             </div>
           ` : ''}
-          ${hideAnswer ? '<span class="listen-peek-hint">点击此处或按 H 显露释义</span>' : ''}
+          ${hideAnswer ? '<span class="listen-peek-hint"><img class="rim-peek-sticker" src="assets/rim-cover.png" alt="" /><span>点击此处或按 H 显露释义</span></span>' : ''}
         </div>
       </article>
     `;
@@ -305,6 +306,7 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     dialog.innerHTML = `
       <header class="listen-head">
         <div class="listen-head-title">
+          <img class="rim-head-avatar ${state.playing ? 'is-playing' : ''}" src="assets/rim-listen.png" alt="" />
           <h3>${escapeHtml(title)}</h3>
           ${remain > 0 ? `<span class="listen-timer-badge" id="listen-timer-badge">${formatClock(remain)}</span>` : ''}
         </div>

@@ -2041,8 +2041,9 @@ ruby rt {
 .lex-count-tag b { color: var(--fg-primary); font-weight: 600; }
 .lex-mask-pills { display: flex; gap: 4px; }
 .lex-mask-pills button {
+  display: inline-flex; align-items: center; gap: 4px;
   border: .5px solid var(--hairline); background: transparent; color: var(--fg-secondary);
-  font: inherit; font-size: 11px; padding: 3px 8px; border-radius: 99px; cursor: pointer;
+  font: inherit; font-size: 11px; padding: 2px 8px 2px 4px; border-radius: 99px; cursor: pointer;
   transition: background .12s ease, color .12s ease, border-color .12s ease;
 }
 .lex-mask-pills button:hover { background: var(--bg-subtle); color: var(--fg-primary); }
@@ -2084,12 +2085,12 @@ ruby rt {
   pointer-events: none; margin-top: -54px; padding-bottom: 14px; z-index: 4;
 }
 .lex-listen-fab {
-  pointer-events: auto; display: inline-flex; flex-direction: column; align-items: center;
-  justify-content: center; gap: 1px; min-width: 68px; height: 48px; padding: 0 18px;
+  pointer-events: auto; display: inline-flex; align-items: center;
+  justify-content: center; gap: 7px; min-width: 96px; height: 44px; padding: 0 16px 0 10px;
   border-radius: 99px; border: .5px solid var(--glass-rim);
-  background: color-mix(in srgb, var(--bg-card) 82%, transparent);
+  background: color-mix(in srgb, var(--bg-card) 84%, transparent);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-  color: var(--fg-primary); font: inherit; font-size: 11.5px; font-weight: 580;
+  color: var(--fg-primary); font: inherit; font-size: 12.5px; font-weight: 580;
   cursor: pointer; box-shadow: 0 8px 24px #00000038, var(--rim-top);
   transition: transform .14s ease, border-color .14s ease, background .14s ease;
 }
@@ -2098,7 +2099,8 @@ ruby rt {
   background: color-mix(in srgb, var(--accent-soft) 50%, var(--bg-card));
 }
 .lex-listen-fab:disabled { opacity: .35; cursor: default; }
-.lex-listen-tri { font-size: 14px; line-height: 1; color: #f26457; }
+.lex-listen-label { display: inline-flex; align-items: center; gap: 4px; }
+.lex-listen-tri { font-size: 13px; line-height: 1; color: #f26457; }
 [data-theme=paper] .lex-listen-tri { color: #d94b3d; }
 
 .book-word { cursor: default; padding: 8px 1px; }
@@ -2119,8 +2121,9 @@ ruby rt {
   margin: auto; padding: 0; border-radius: 20px; border: .5px solid var(--glass-rim);
   background: var(--bg-card); color: var(--fg-primary);
   box-shadow: 0 24px 64px #00000066, var(--rim-top);
-  overflow: hidden;
+  overflow: hidden; outline: none;
 }
+.listen-sheet:focus, .listen-sheet:focus-visible { outline: none; }
 .listen-sheet[open] { display: flex; flex-direction: column; }
 .listen-sheet::backdrop { background: #00000072; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .listen-head {
@@ -2172,8 +2175,46 @@ ruby rt {
 .listen-answer-zone.is-masked .listen-meaning,
 .listen-answer-zone.is-masked .listen-example { filter: blur(7px); opacity: .22; }
 .listen-peek-hint {
-  position: absolute; inset: 0; display: grid; place-items: center;
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
   font-size: 12.5px; color: var(--fg-secondary); pointer-events: none;
+}
+
+/* Chibi RIM Sticker Touches */
+.rim-mask-btn { display: inline-flex; align-items: center; gap: 5px; padding-left: 5px; }
+.rim-chibi-ico {
+  width: 22px; height: 22px; object-fit: contain; flex: none;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+}
+.rim-mask-btn:hover .rim-chibi-ico { transform: scale(1.14) rotate(-3deg); }
+.rim-chibi-mini {
+  width: 17px; height: 17px; object-fit: contain; flex: none;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+}
+.lex-mask-pills button:hover .rim-chibi-mini { transform: scale(1.16); }
+.rim-peek-sticker {
+  width: 34px; height: 34px; object-fit: contain; flex: none;
+  filter: drop-shadow(0 2px 6px #1c1b3b24);
+}
+.rim-head-avatar {
+  width: 28px; height: 28px; object-fit: contain; flex: none; border-radius: 99px;
+  transition: transform .2s ease, filter .2s ease;
+}
+.rim-head-avatar.is-playing {
+  animation: rimBob 1.8s ease-in-out infinite;
+  filter: drop-shadow(0 0 6px #f2c23066);
+}
+.rim-fab-avatar {
+  width: 26px; height: 26px; object-fit: contain; flex: none;
+  transition: transform .18s cubic-bezier(.34, 1.56, .64, 1);
+}
+.lex-listen-fab:hover:not(:disabled) .rim-fab-avatar { transform: scale(1.12) rotate(-5deg); }
+.rim-done-sticker {
+  width: 78px; height: 78px; object-fit: contain; margin: 0 auto 4px;
+  filter: drop-shadow(0 8px 18px #49517f38);
+}
+@keyframes rimBob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-2px) rotate(-4deg); }
 }
 .listen-meaning { font-size: 17px; font-weight: 540; line-height: 1.5; text-align: center; }
 .listen-example {
