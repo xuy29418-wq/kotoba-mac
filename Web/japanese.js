@@ -180,7 +180,7 @@ export function renderPitchDiagram(reading, pitchStr) {
     <span class="pitch-wrap" title="声调：${escapeHtml(pitchStr)}（${typeLabel}型，末尾虚点表示助词が/を高低）">
       <span class="mora-track pitch-svg-track">
         <svg class="pitch-svg" width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" aria-hidden="true">
-          ${n > 1 ? `<polyline points="${solidPts}" class="pitch-svg-line" />` : ''}
+          ${n > 1 ? `<polyline points="${solidPts}" pathLength="1" class="pitch-svg-line" />` : ''}
           ${tailLine}
           ${dots}
         </svg>

@@ -82,6 +82,12 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
             web.scrollView.contentInsetAdjustmentBehavior = .never
             web.scrollView.bounces = false
             web.isOpaque = false
+            library.providers.onSpeechStart = { [weak self] id, request in
+                self?.web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('kotoba-speech-started', { detail: { speechID: \(id), request: \(request) } }))", completionHandler: nil)
+            }
+            library.providers.onSpeechEnd = { [weak self] id in
+                self?.web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('kotoba-speech-ended', { detail: \(id) }))", completionHandler: nil)
+            }
             web.navigationDelegate = self
             web.uiDelegate = self
             view.addSubview(web)

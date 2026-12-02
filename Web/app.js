@@ -7,7 +7,7 @@ import { lengthHint } from './language.js';
 
 import { modifierLabel, dictationKeys, windowsShell, iosShell, commandKey, rpc, stopAudio, isImeComposing, showToast } from './bridge.js';
 import { ICON_SEARCH, escapeHtml } from './japanese.js';
-import { icon } from './chrome.js';
+import { icon, snapshotSegThumb, animateSegThumb, bindGlassSheen } from './chrome.js';
 import { AiDrawer } from './ai.js';
 import { CommandPalette } from './palette.js';
 import { StudyView } from './study.js';
@@ -32,7 +32,17 @@ const PHONE_TABS = [
   {id:'reader',label:'阅读',icon:'reader'}, {id:'analytics',label:'我的',icon:'profile'}
 ];
 const PANES = [...TABS,{id:'home',label:'学习'},{id:'bookshelf',label:'词书'}];
+const DECK_GRADIENTS = [
+  'linear-gradient(135deg, #2c8cff 0%, #5856d6 100%)',
+  'linear-gradient(135deg, #ff375f 0%, #ff9f0a 100%)',
+  'linear-gradient(135deg, #30d158 0%, #0a84ff 100%)',
+  'linear-gradient(135deg, #bf5af2 0%, #ff375f 100%)',
+  'linear-gradient(135deg, #64d2ff 0%, #5e5ce6 100%)',
+  'linear-gradient(135deg, #ff9f0a 0%, #ff453a 100%)',
+];
+
 const COLLECTIONS = { all:'全部词书', starred:'重点星标', 'mistakes-today':'今日错词' };
+const COLLECTION_ICONS = { all:'deck', starred:'star', 'mistakes-today':'mistakes' };
 const $ = (id) => document.getElementById(id);
 
 class KotobaApp {
@@ -59,7 +69,7 @@ class KotobaApp {
     this.preferenceWrites = new Map();
     this.activeTab = iosShell ? 'home' : 'study';
     this.sidebarOpen = !iosShell;
-    this.queueOpen = !iosShell;
+    this.queueOpen = false;
   }
 
   async init() {
@@ -70,26 +80,46 @@ class KotobaApp {
       }
     }
     const root = document.getElementById('app');
+    const queueToggle = `<button class="glass round" id="queue-toggle" aria-label="折叠队列 ${modifierLabel}." aria-controls="app-queue">${icon('queue')}</button>`;
     root.innerHTML = `
       <aside id="app-sidebar" aria-label="侧边栏">
         <div class="sidebar-bar" data-drag-region>
           ${iosShell ? '<h2>我的词书</h2>' : ''}
-          <button class="glass round" id="sidebar-close" aria-controls="app-sidebar" aria-label="折叠侧边栏 ${modifierLabel}\\">${icon('sidebar')}</button>
-          <button class="glass round" id="quick-add" title="新建词条 ${modifierLabel}N">${icon('add')}</button>
+          <button class="${iosShell ? 'glass round' : 'sidebar-subtle-btn'}" id="sidebar-close" aria-controls="app-sidebar" aria-label="折叠侧边栏 ${modifierLabel}\\">${icon('sidebar')}</button>
+          <button class="${iosShell ? 'glass round' : 'sidebar-subtle-btn'}" id="quick-add" title="新建词条 ${modifierLabel}N">${icon('add')}</button>
         </div>
         <nav class="sidebar-scroll" aria-label="学习空间与词书">
+          ${iosShell ? `
           <h2 class="group-label">学习空间</h2>
           ${TABS.map(t => `<button class="nav-tab side-row" data-tab="${t.id}" title="${t.label} ${modifierLabel}${t.key}">
             ${icon(t.id)}<span>${t.label}</span><small>${modifierLabel}${t.key}</small></button>`).join('')}
           <div class="deck-actions"><button id="open-importer" class="btn btn-primary">导入词书</button><button id="manage-decks" class="btn btn-ghost">管理</button></div>
-          ${!iosShell ? '<button class="nav-tab side-row" id="open-bookshelf" data-tab="bookshelf">词书架与学习存档 ›</button>' : ''}
+          ` : `
+          <button class="side-row" id="sidebar-search-btn" title="搜索词库与命令 ${modifierLabel}K">
+            ${icon('search')}<span>搜索</span>
+          </button>
+          ${TABS.slice(0, 3).map(t => `<button class="nav-tab side-row" data-tab="${t.id}" title="${t.label} ${modifierLabel}${t.key}">
+            ${icon(t.id)}<span>${t.label}</span></button>`).join('')}
+          <div class="group-label"><span>资料库</span></div>
+          ${TABS.slice(3).map(t => `<button class="nav-tab side-row" data-tab="${t.id}" title="${t.label} ${modifierLabel}${t.key}">
+            ${icon(t.id)}<span>${t.label}</span></button>`).join('')}
+          <button class="nav-tab side-row" id="open-bookshelf" data-tab="bookshelf">${icon('lexicon')}<span>词书架与学习存档</span></button>
+          <div id="dynamic-scopes"></div>
+          <div class="group-label">
+            <span>词书列表</span>
+            <span class="group-label-actions">
+              <button id="open-importer" title="导入词书">导入</button>
+              <button id="manage-decks" title="管理词书">管理</button>
+            </span>
+          </div>
+          `}
           <div id="dynamic-decks"></div>
         </nav>
         <footer class="sidebar-footer">
           <button id="header-today-pill" title="查看学习进度 ${modifierLabel}5">
-            <svg width="17" height="17" viewBox="0 0 20 20" class="goal-ring-svg" aria-hidden="true">
+            <span class="today-avatar"><svg width="17" height="17" viewBox="0 0 20 20" class="goal-ring-svg" aria-hidden="true">
               <circle class="ring-bg" cx="10" cy="10" r="7.5"/><circle class="ring-fg" id="header-ring-fg" cx="10" cy="10" r="7.5" stroke-dasharray="47.12"/>
-            </svg>今日 <span id="header-today-num">0</span>
+            </svg></span><span>今日 <span id="header-today-num">0</span></span>
           </button>
           <button id="btn-theme-toggle" title="切换外观 ${modifierLabel}⇧L">${icon('theme')}</button>
           <button id="btn-shortcuts" title="键盘快捷键 ?">${icon('help')}</button>
@@ -103,7 +133,7 @@ class KotobaApp {
           <div class="topbar-left">
             <button class="glass round" id="sidebar-expand" aria-label="展开侧边栏 ${modifierLabel}\\"
               aria-controls="app-sidebar" hidden>${icon('sidebar')}</button>
-            <button class="glass round" id="queue-toggle" aria-label="折叠队列 ${modifierLabel}." aria-controls="app-queue">${icon('queue')}</button>
+            ${iosShell ? queueToggle : ''}
             ${iosShell ? '<button class="glass round" id="focus-back" aria-label="返回">‹</button>' : ''}
             <div class="window-title"><strong id="window-title"${iosShell ? ' role="heading" aria-level="1"' : ''}></strong><span id="window-subtitle"></span></div>
           </div>
@@ -113,14 +143,15 @@ class KotobaApp {
             ${iosShell ? `<button class="glass book-pill" id="phone-deck-picker">切换词书 ${icon('chevron')}</button>
               <button class="glass round" id="phone-theme" aria-label="切换外观">${icon('theme')}</button>
               <button class="glass book-pill" id="finish-round" disabled>结束</button>` : ''}
+            ${iosShell ? '' : queueToggle}
             <button class="glass omni" id="btn-cmd-palette" title="搜索词库 ${modifierLabel}K">${ICON_SEARCH}<span>搜索词库</span><kbd>${modifierLabel}K</kbd></button>
           </div>
           ${iosShell ? `<div class="focus-progress"><div role="progressbar" aria-label="本轮进度"><i></i></div>
             <button id="focus-count" aria-controls="app-queue"></button></div>` : ''}
         </header>
         <div class="workspace-body">
-          <aside id="app-queue" aria-label="今日队列">
-            <div class="queue-head"><h2>今日队列</h2><span id="queue-count"></span>${iosShell ? '<button class="glass round" id="queue-dismiss" aria-label="关闭队列">×</button>' : ''}</div>
+          <aside id="app-queue" class="collapsed" aria-label="今日队列">
+            <div class="queue-head"><h2>今日队列</h2><span id="queue-count"></span>${iosShell ? '<button class="glass round" id="queue-dismiss" aria-label="关闭队列">×</button>' : `<button id="queue-close" class="queue-close" aria-label="关闭队列">${icon('close')}</button>`}</div>
             <div class="queue-scroll" id="queue-list"></div>
           </aside>
           <main id="view-stage" class="view-stage" tabindex="-1">
@@ -163,6 +194,7 @@ class KotobaApp {
         onStatsUpdated: onStatsAndDecks,
         onCardsChanged: () => this.refreshSummary(),
         onArchive: session => showSession(this,session,true),
+        onSelectDeck: id => this.selectDeck(id),
         onGoDictation: () => this.switchTab('dictation'),
         aiDrawer: this.aiDrawer,
       }),
@@ -206,6 +238,7 @@ class KotobaApp {
       this.state.providers = e.detail;
       this.views.settings.syncProviderStatus(e.detail, true);
     });
+    if (!iosShell) bindGlassSheen(root);
     this.bindShellEvents();
     await this.bootstrapData();
     window.__kotobaApp = this;
@@ -268,7 +301,13 @@ class KotobaApp {
 
   applyTheme() {
     const { theme } = this.state.settings;
-    document.documentElement.setAttribute('data-theme', theme);
+    const root = document.documentElement;
+    if (!iosShell && root.dataset.theme !== theme) {
+      root.classList.add('theme-transitioning');
+      clearTimeout(this.themeTimer);
+      this.themeTimer = setTimeout(() => root.classList.remove('theme-transitioning'), 280);
+    }
+    root.dataset.theme = theme;
     rpc('setAppearance', { theme }).catch(() => {});
   }
 
@@ -323,16 +362,28 @@ class KotobaApp {
     totals['mistakes-today'] = todayStats.mistakesCount;
     totals.all = decks.filter(d => !d.archived).reduce((sum, d) => sum + d.total, 0);
     this.deckTotals = totals;
+    const active = settings.activeDeckId;
+    $('workspace').dataset.ambient = COLLECTIONS[active] ? active : decks.find(d => d.id === active)?.lang || 'ja';
+    const scopesEl = $('dynamic-scopes');
+    if (scopesEl) {
+      scopesEl.innerHTML = Object.entries(COLLECTIONS).map(([id, title]) => `
+        <button class="side-row scope-row ${id === settings.activeDeckId ? 'selected' : ''}" data-deck="${escapeHtml(id)}" aria-pressed="${id === settings.activeDeckId}">
+          ${icon(COLLECTION_ICONS[id] || 'deck')}<span>${escapeHtml(title)}</span><small>${totals[id] || 0}</small>
+        </button>`).join('');
+    }
+
+
     const groups = new Map();
     for (const d of decks.filter(d => !d.archived)) {
       if (!groups.has(d.groupName)) groups.set(d.groupName, []);
       groups.get(d.groupName).push(d);
     }
-    const sections = [...groups, ['学习范围', Object.entries(COLLECTIONS).map(([id,title]) => ({id,title}))]];
+    let coverIndex = 0;
+    const sections = iosShell ? [...groups, ['学习范围', Object.entries(COLLECTIONS).map(([id,title]) => ({id,title}))]] : [...groups];
     $('dynamic-decks').innerHTML = sections.map(([group, items]) => `<details open class="deck-group">
       <summary class="group-label">${escapeHtml(group)}${icon('chevron')}</summary>${items.map(d => `
       <button class="side-row deck-row ${d.id === settings.activeDeckId ? 'selected' : ''}" data-deck="${escapeHtml(d.id)}" aria-pressed="${d.id === settings.activeDeckId}">
-        ${d.lang ? `<b class="lang-badge">${d.lang === 'en' ? 'EN' : 'JP'}</b>` : icon('deck')}
+        ${!iosShell ? `<b class="deck-cover" style="background:${DECK_GRADIENTS[coverIndex++ % DECK_GRADIENTS.length]}">${d.lang === 'en' ? 'EN' : 'JP'}</b>` : d.lang ? `<b class="lang-badge">${d.lang === 'en' ? 'EN' : 'JP'}</b>` : icon('deck')}
         <span>${escapeHtml(d.title)}${d.lang && !iosShell ? `<i class="side-mastery" aria-label="已掌握 ${d.masteredCount}，学习中 ${d.learningCount}">
         <i style="width:${100*d.masteredCount/Math.max(1,d.total)}%"></i><i style="width:${100*d.learningCount/Math.max(1,d.total)}%"></i></i>` : ''}</span><small>${totals[d.id] || 0}</small></button>`).join('')}</details>`).join('');
   }
@@ -369,6 +420,17 @@ class KotobaApp {
     $('queue-toggle').setAttribute('aria-expanded', String(queueVisible));
     $('queue-toggle').title = (queueVisible ? '折叠' : '展开') + '队列 ' + modifierLabel + '.';
     $('queue-toggle').setAttribute('aria-label', $('queue-toggle').title);
+    this.syncDockQueue(queueVisible);
+  }
+
+  syncDockQueue(visible) {
+    const button = this.views[this.activeTab].container.querySelector('[data-dock-queue]');
+    const previous = $('dock-queue-btn');
+    if (previous && previous !== button) previous.removeAttribute('id');
+    if (!button) return;
+    button.id = 'dock-queue-btn';
+    button.classList.toggle('is-active', visible);
+    button.setAttribute('aria-expanded', String(visible));
   }
 
   renderQueue() {
@@ -438,6 +500,7 @@ class KotobaApp {
 
   async selectDeck(id) {
     if (this.practiceBusy) return;
+    stopAudio();
     this.closePhonePanels();
     this.state.settings.activeDeckId = id;
     this.views.study.extraNew = 0;
@@ -447,7 +510,10 @@ class KotobaApp {
     this.views.lexicon.editing = this.views.lexicon.creatingNew = false;
     this.renderDeckSelector();
     const saving = rpc('saveSettings', { settings: { activeDeckId: id } });
-    await Promise.all([saving, this.switchTab(iosShell ? 'home' : this.hasQueue || this.activeTab === 'lexicon' ? this.activeTab : 'study')]);
+    let target = this.hasQueue || this.activeTab === 'lexicon' ? this.activeTab : 'study';
+    // The phone's end-of-round shortcut starts its mistakes round inside the focus view.
+    if (iosShell && !(this.activeTab === 'study' && id === 'mistakes-today')) target = 'home';
+    await Promise.all([saving, this.switchTab(target)]);
   }
 
   async newWord() {
@@ -525,6 +591,9 @@ class KotobaApp {
       if (navigation !== this.navigation) return;
     }
     this.closePhonePanels();
+    const changed = this.activeTab !== tabId;
+    if (changed && !leavingFocus) stopAudio();
+    if (changed && !iosShell) this.queueOpen = false;
     this.activeTab = tabId;
     const phoneTab = ({ lexicon: 'bookshelf', settings: 'analytics' })[tabId] || tabId;
     if (iosShell) {
@@ -547,7 +616,9 @@ class KotobaApp {
       else b.removeAttribute('aria-current');
     });
     PANES.forEach((t) => {
-      document.getElementById(`pane-${t.id}`)?.classList.toggle('hidden-pane', t.id !== tabId);
+      const pane = $('pane-' + t.id);
+      pane.classList.toggle('hidden-pane', t.id !== tabId);
+      pane.classList.toggle('pane-enter', !iosShell && changed && t.id === tabId);
     });
     this.updateLayout();
     this.renderHeaderMeta();
@@ -619,6 +690,7 @@ class KotobaApp {
     });
     $('app').addEventListener('workspace-render', e => {
       if (e.target !== this.views[this.activeTab].container) return;
+      const previousThumb = !iosShell && snapshotSegThumb($('toolbar-modes'));
       for (const name of ['modes', 'actions']) {
         const controls = e.target.querySelector(`[data-toolbar="${name}"]`);
         const slot = $('toolbar-' + name);
@@ -633,7 +705,9 @@ class KotobaApp {
         }
       }
       this.renderHeaderMeta();
+      animateSegThumb($('toolbar-modes'), previousThumb);
       this.renderQueue();
+      this.syncDockQueue(this.queueOpen && this.hasQueue);
       if (iosShell && this.hasQueue) this.updateFocusProgress();
     });
     if (iosShell) {
@@ -664,13 +738,34 @@ class KotobaApp {
     const toggleSidebar = () => {
       this.sidebarOpen = !this.sidebarOpen;
       this.updateLayout();
-      $(this.sidebarOpen ? 'sidebar-close' : 'sidebar-expand').focus({ preventScroll: true });
+      $(this.sidebarOpen ? (iosShell ? 'sidebar-close' : 'view-stage') : 'sidebar-expand').focus({ preventScroll: true });
     };
     $('sidebar-close').onclick = $('sidebar-expand').onclick = toggleSidebar;
     $('queue-toggle').onclick = () => {
       this.queueOpen = !this.queueOpen;
       this.updateLayout();
     };
+    if (!iosShell) {
+      $('sidebar-search-btn').onclick = () => this.palette.open();
+      $('queue-close').onclick = () => {
+        this.queueOpen = false;
+        this.updateLayout();
+        $('view-stage').focus({preventScroll: true});
+      };
+      document.addEventListener('click', event => {
+        const reader = this.views.reader;
+        if (this.activeTab === 'reader' && !reader.shelfCollapsed && !reader.pasteModalOpen &&
+            !event.target.closest('.reader-shelf, #btn-toggle-shelf, dialog, .modal-backdrop')) {
+          reader.setShelfCollapsed(true);
+        }
+        if (event.target.closest('#dock-queue-btn')) {
+          $('queue-toggle').click();
+        } else if (this.queueOpen && !event.target.closest('#app-queue, #queue-toggle')) {
+          this.queueOpen = false;
+          this.updateLayout();
+        }
+      }, true);
+    }
     $('queue-list').addEventListener('click', e => {
       const button = e.target.closest('button[data-study-index]');
       if (!button) return;
@@ -702,6 +797,14 @@ class KotobaApp {
     window.addEventListener('keydown', (e) => {
       if (isImeComposing(e) || document.querySelector('dialog[open]')) return;
 
+      if (this.aiDrawer.isExtractModalOpen) {
+        if (e.key === 'Escape') { e.preventDefault(); this.aiDrawer.closeExtractModal(); }
+        return;
+      }
+      if (this.activeTab === 'reader' && this.views.reader.pasteModalOpen) {
+        this.views.reader.handleKeydown(e);
+        return;
+      }
       if (commandKey(e) && !e.shiftKey && !e.altKey && e.key === ',') {
         e.preventDefault();
         this.openSettings();
@@ -763,6 +866,11 @@ class KotobaApp {
         return;
       }
 
+      if (!iosShell && e.key === 'Escape' && this.hasQueue && this.queueOpen) {
+        e.preventDefault();
+        $('queue-close').click();
+        return;
+      }
       if ([' ', 'Enter'].includes(e.key) && e.target.closest?.('#queue-list button')) return;
       if (this.aiDrawer.isOpen || e.target.closest?.('header button, nav button, footer button, summary, select')) return;
       const activeView = this.views[this.activeTab];

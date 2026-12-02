@@ -7,7 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var window: NSWindow!, web: WKWebView!
     let resources = Bundle.main.resourceURL!
     var store: Database!, library: LibraryRPC!
-    let staging = FileManager.default.temporaryDirectory.appendingPathComponent("Kotoba-import-" + UUID().uuidString)
+    private lazy var staging = (qaDirectory ?? FileManager.default.temporaryDirectory)
+        .appendingPathComponent("Kotoba-import-" + UUID().uuidString, isDirectory: true)
     private var flushing = false
     private var flushed = false
     private var terminationPending = false
@@ -43,6 +44,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "native")
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         web = WKWebView(frame: .zero, configuration: configuration)
+        library.providers.onSpeechStart = { [weak self] id, request in
+            self?.web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('kotoba-speech-started', { detail: { speechID: \(id), request: \(request) } }))", completionHandler: nil)
+        }
+        library.providers.onSpeechEnd = { [weak self] id in
+            self?.web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('kotoba-speech-ended', { detail: \(id) }))", completionHandler: nil)
+        }
         web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")
         if #available(macOS 13.3, *) { web.isInspectable = true }
@@ -129,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('kotoba-open-settings'))")
     }
     @objc func about() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
         let a = NSAlert()
         a.messageText = "Kotoba \(version)"
         a.informativeText = "本地书库、划词收藏、日英伴读与听写。学习数据保存在 Application Support/Kotoba。"

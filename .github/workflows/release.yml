@@ -75,8 +75,8 @@ jobs:
           cd installers
           for checksum in *.sha256; do sha256sum --check "$checksum"; done
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            if [ -f ../dist/RELEASE_NOTES.md ]; then
-              gh release create "$TAG" --verify-tag --title "Kotoba $TAG" --notes-file ../dist/RELEASE_NOTES.md
+            if [ -f ../docs/RELEASE_NOTES.md ]; then
+              gh release create "$TAG" --verify-tag --title "Kotoba $TAG" --notes-file ../docs/RELEASE_NOTES.md
             else
               gh release create "$TAG" --verify-tag --title "Kotoba $TAG" --generate-notes
             fi

@@ -1,7 +1,7 @@
 import { phonetics, exampleText } from './language.js';
 // ⌘4 Lexicon & Deck Workbench — MOJiTest-inspired three-state list, masking, audio playback & inspector.
 
-import { icon, publishToolbar } from './chrome.js';
+import { icon, publishToolbar, prefersReducedMotion } from './chrome.js';
 import { iosShell, modifierLabel, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import { ICON_SPEAKER, ICON_SEARCH, escapeHtml, renderFurigana } from './japanese.js';
 import { openListenPlayer, fetchListenCards } from './listen.js';
@@ -105,19 +105,13 @@ export class LexiconView {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       const next = this.cards[Math.min(this.cards.length - 1, idx + 1)] || this.cards[0];
-      this.selectedCard = next;
-      this.editing = false;
-      this.creatingNew = false;
-      this.render();
+      this.selectCard(next, {scroll: true});
       return true;
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
       const prev = this.cards[Math.max(0, idx - 1)] || this.cards[0];
-      this.selectedCard = prev;
-      this.editing = false;
-      this.creatingNew = false;
-      this.render();
+      this.selectCard(prev, {scroll: true});
       return true;
     }
     if (e.key === ' ' && this.selectedCard) {
@@ -129,7 +123,31 @@ export class LexiconView {
     return false;
   }
 
-  renderInspector() {
+  selectCard(card, {scroll = false} = {}) {
+    if (!card) return;
+    const previous = this.peekId;
+    this.selectedCard = card;
+    this.peekId = this.hideReading || this.hideMeaning ? card.id : null;
+    this.editing = this.creatingNew = false;
+    const rowFor = id => this.container.querySelector(`.lex-row[data-cid="${CSS.escape(id)}"]`);
+    this.container.querySelector('.lex-row.active')?.classList.remove('active');
+    const row = rowFor(card.id);
+    row?.classList.add('active');
+    for (const id of new Set([previous, this.peekId].filter(Boolean))) {
+      const target = rowFor(id);
+      for (const [selector, mask] of [['.lex-reading', this.hideReading], ['.lex-row-meaning', this.hideMeaning]]) {
+        const field = target?.querySelector(selector);
+        const hidden = mask && id !== this.peekId;
+        field?.classList.toggle('is-masked', hidden);
+        if (hidden) field?.setAttribute('aria-hidden', 'true');
+        else field?.removeAttribute('aria-hidden');
+      }
+    }
+    if (scroll) row?.scrollIntoView({block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth'});
+    this.updateInspector(true);
+  }
+
+  renderInspector(animate = false) {
     if (this.editing && !this.selectedCard) this.editing = false;
     if (this.creatingNew || this.editing) {
       const c = this.creatingNew
@@ -137,7 +155,7 @@ export class LexiconView {
         : this.selectedCard;
       const ex0 = c.examples?.find(e => !['変','関'].includes(e.type)) || { kanji: '', meaning: '' };
       return `
-        <div class="inspector-panel">
+        <div class="inspector-panel${animate ? ' anim-inspector' : ''}">
           <div class="row-between">
             <h3>${this.creatingNew ? '新建自定义词条' : '编辑词条'}</h3>
             <button class="btn btn-ghost btn-xs" id="lex-cancel-edit">取消</button>
@@ -201,7 +219,7 @@ export class LexiconView {
     const conjugations = exList.filter((e) => e.type === '変');
 
     return `
-      <div class="inspector-panel">
+      <div class="inspector-panel${animate ? ' anim-inspector' : ''}">
         <div class="row-between">
           <span class="tag-deck">${escapeHtml(this.getState().decks.find(d => d.id === c.deckId)?.title || c.deckId)}</span>
           <div class="row-gap-xs">
@@ -423,20 +441,25 @@ export class LexiconView {
       }
     }
 
+    if (!preserveDraft) this.updateInspector();
+    this.bindEvents();
+    publishToolbar(this.container);
+  }
+
+  updateInspector(animate = false) {
     const inspectorEl = this.container.querySelector('#lex-inspector');
-    if (inspectorEl && !preserveDraft) {
-      inspectorEl.innerHTML = (iosShell ? '<button class="phone-back" id="lex-back">‹ 词条列表</button>' : '') + this.renderInspector();
+    if (inspectorEl) {
+      inspectorEl.innerHTML = (iosShell ? '<button class="phone-back" id="lex-back">‹ 词条列表</button>' : '') + this.renderInspector(animate);
       inspectorEl.querySelector('#lex-back')?.addEventListener('click', () => {
         const app = window.__kotobaApp;
         app.switchTab('bookshelf',{id:this.selectedCard?.deckId || this.deckFilter,preserve:true});
       });
+      this.bindInspectorEvents();
     }
 
-    this.bindEvents(preserveDraft);
-    publishToolbar(this.container);
   }
 
-  bindEvents(preserveDraft) {
+  bindEvents() {
     this.container.querySelector('#lex-new-btn').onclick = () => this.newWord();
     this.container.querySelectorAll('.seg-btn[data-st]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -509,11 +532,7 @@ export class LexiconView {
         const found = this.cards.find((c) => c.id === row.dataset.cid);
         if (found) {
           if (iosShell) this.container.classList.add('phone-detail');
-          this.peekId = (this.hideMeaning || this.hideReading) ? found.id : null;
-          this.selectedCard = found;
-          this.creatingNew = false;
-          this.editing = false;
-          this.render();
+          this.selectCard(found);
         }
       });
       row.addEventListener('dblclick', () => {
@@ -530,9 +549,9 @@ export class LexiconView {
         showToast(`导出失败：${err.message || err}`, 'error');
       }
     });
+  }
 
-    if (preserveDraft) return;
-    // Inspector actions
+  bindInspectorEvents() {
     const c = this.selectedCard;
     this.container.querySelector('#lex-play-word')?.addEventListener('click', () => playCardAudio(c));
     this.container.querySelector('#lex-ai-btn')?.addEventListener('click', () => this.aiDrawer.openForCard(c));
@@ -542,25 +561,40 @@ export class LexiconView {
     });
     this.container.querySelector('#lex-star-btn')?.addEventListener('click', async () => {
       if (!c) return;
-      c.starred = c.starred ? 0 : 1;
-      await rpc('updateCardMeta', { cardId: c.id, starred: Boolean(c.starred) });
-      this.onCardsChanged?.();
-      this.render();
+      const next = c.starred ? 0 : 1;
+      try {
+        await rpc('updateCardMeta', { cardId: c.id, starred: Boolean(next) });
+        c.starred = next;
+        this.onCardsChanged?.();
+        if (this.stateFilter === 'starred' && !next) await this.search();
+        else this.render();
+      } catch (err) {
+        showToast(`星标更新失败：${err.message || err}`, 'error');
+      }
     });
     this.container.querySelector('#lex-suspend-btn')?.addEventListener('click', async () => {
       if (!c) return;
-      c.suspended = c.suspended ? 0 : 1;
-      await rpc('updateCardMeta', { cardId: c.id, suspended: Boolean(c.suspended) });
-      showToast(c.suspended ? '已挂起该词' : '已恢复学习', 'info');
-      this.onCardsChanged?.();
-      this.render();
+      const next = c.suspended ? 0 : 1;
+      try {
+        await rpc('updateCardMeta', { cardId: c.id, suspended: Boolean(next) });
+        c.suspended = next;
+        showToast(c.suspended ? '已挂起该词' : '已恢复学习', 'info');
+        this.onCardsChanged?.();
+        this.render();
+      } catch (err) {
+        showToast(`状态更新失败：${err.message || err}`, 'error');
+      }
     });
     this.container.querySelector('#lex-reset-fsrs')?.addEventListener('click', async () => {
       if (!c) return;
-      await rpc('updateCardMeta', { cardId: c.id, resetFsrs: true });
-      showToast('已重置为新词状态', 'success');
-      this.onCardsChanged?.();
-      await this.search();
+      try {
+        await rpc('updateCardMeta', { cardId: c.id, resetFsrs: true });
+        showToast('已重置为新词状态', 'success');
+        this.onCardsChanged?.();
+        await this.search();
+      } catch (err) {
+        showToast(`重置失败：${err.message || err}`, 'error');
+      }
     });
 
     const regularEx = (c?.examples || []).filter((e) => e.type !== '変');
@@ -579,7 +613,9 @@ export class LexiconView {
       this.render();
     });
 
-    this.container.querySelector('#ed-save-btn')?.addEventListener('click', async () => {
+    this.container.querySelector('#ed-save-btn')?.addEventListener('click', async event => {
+      const button = event.currentTarget;
+      if (button.disabled) return;
       const deckId = this.container.querySelector('#ed-deck').value;
       const word = this.container.querySelector('#ed-word').value.trim();
       const reading = this.container.querySelector('#ed-reading').value.trim();
@@ -616,6 +652,7 @@ export class LexiconView {
         existingExamples.push(old || { type:'変', label:label.trim(), kanji, meaning:label.trim() });
       }
 
+      button.disabled = true;
       try {
         const res = await rpc('saveCard', {
           card: {
@@ -640,6 +677,7 @@ export class LexiconView {
         this.onCardsChanged?.();
         await this.search({targetId:res.card?.id});
       } catch (err) {
+        button.disabled = false;
         showToast(`保存失败：${err.message || err}`, 'error');
       }
     });

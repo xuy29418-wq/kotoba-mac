@@ -120,18 +120,21 @@ enum ProviderAudio {
 final class ProviderPlayback: NSObject, AVSpeechSynthesizerDelegate {
     private var synthesizer: AVSpeechSynthesizer?
     private(set) var generation: UInt64 = 0
+    var onSpeechEnd: (@MainActor (UInt64) -> Void)?
+    var onSpeechStart: (@MainActor (UInt64, Int) -> Void)?
+    private var nextSpeechID: UInt64 = 0
+    private var speechIDs: [ObjectIdentifier: (id: UInt64, request: Int)] = [:]
     private var waiters: [ObjectIdentifier: CheckedContinuation<Void, Never>] = [:]
 
     func stop() {
         generation &+= 1
         synthesizer?.stopSpeaking(at: .immediate)
-        resumeAllWaiters()
+        for key in Array(speechIDs.keys) { finish(key) }
     }
 
-    private func resumeAllWaiters() {
-        let pending = Array(waiters.values)
-        waiters.removeAll()
-        for cont in pending { cont.resume() }
+    private func finish(_ key: ObjectIdentifier) {
+        if let speech = speechIDs.removeValue(forKey: key) { onSpeechEnd?(speech.id) }
+        waiters.removeValue(forKey: key)?.resume()
     }
 
     static var voices: [AVSpeechSynthesisVoice] {
@@ -149,8 +152,8 @@ final class ProviderPlayback: NSObject, AVSpeechSynthesizerDelegate {
         return utterance
     }
 
-    func speak(_ text: String, config: ProviderConfig, isolated: Bool, lang: String = "ja", waitEnded: Bool = false) async throws {
-        guard !isolated else { return }
+    func speak(_ text: String, config: ProviderConfig, isolated: Bool, lang: String = "ja", waitEnded: Bool = false, request: Int = 0) async throws -> UInt64? {
+        guard !isolated else { return nil }
         let utterance = try Self.utterance(text, config: config, lang: lang)
         #if os(iOS)
         try configurePlaybackSession()
@@ -160,8 +163,11 @@ final class ProviderPlayback: NSObject, AVSpeechSynthesizerDelegate {
             synth.delegate = self
             synthesizer = synth
         }
+        nextSpeechID += 1
+        let id = nextSpeechID
+        let key = ObjectIdentifier(utterance)
+        speechIDs[key] = (id, request)
         if waitEnded {
-            let key = ObjectIdentifier(utterance)
             await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                 waiters[key] = cont
                 synthesizer?.speak(utterance)
@@ -169,16 +175,21 @@ final class ProviderPlayback: NSObject, AVSpeechSynthesizerDelegate {
         } else {
             synthesizer?.speak(utterance)
         }
+        return id
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            if let speech = speechIDs[ObjectIdentifier(utterance)] { onSpeechStart?(speech.id, speech.request) }
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let key = ObjectIdentifier(utterance)
-        Task { @MainActor in self.waiters.removeValue(forKey: key)?.resume() }
+        Task { @MainActor in self.finish(ObjectIdentifier(utterance)) }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        let key = ObjectIdentifier(utterance)
-        Task { @MainActor in self.waiters.removeValue(forKey: key)?.resume() }
+        Task { @MainActor in self.finish(ObjectIdentifier(utterance)) }
     }
 }
 

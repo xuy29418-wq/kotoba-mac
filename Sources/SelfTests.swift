@@ -19,6 +19,9 @@ private func testScheduler() throws {
     let capped = FSRS.outcomes(
         ["state": 2, "stability": 0.4, "difficulty": 5.0, "last_review_at": now - 864000], now: now)
     try check(abs(capped[0].double("stability") - 0.28413707839208396) < 1e-8, "Delayed lapse ceiling")
+    let tenMinutes: Row = ["scheduled_days": 0, "due_at": now + 600]
+    let shortLabels = FSRS.intervalLabels([tenMinutes, tenMinutes], now: now)
+    try check(shortLabels == ["1": "10m", "2": "10m"], "Duplicate sub-day previews retain minutes")
     let new = FSRS.outcomes([:], now: now)
     try check(new.map { $0.int("state") } == [1, 1, 2, 2], "New state transitions")
     try check(new.map { $0.int("due_at") - Int(now) } == [60, 360, 3 * 86400, 16 * 86400], "New intervals")
@@ -94,6 +97,17 @@ private func testStore(_ store: Database) throws {
     try check(try store.getChat("book:" + book.str("id")).count == 1, "Chat round trip")
     _ = try store.deleteBook(book.str("id"))
     try check(try store.lookupLocal(term: "雨だった", lemmas: ["雨"]).count == 1, "Lemma lookup")
+    try check(try store.lookupLocal(term: "ｶﾞﾗｽ", lemmas: []).first?.str("id") == id, "NFKC local lookup")
+    _ = try store.rateCard(["cardId": id, "rating": 2])
+    let hard = try store.rawCard(id)
+    try check(hard.int("state") == 2 && hard.int("due_at") >= store.tomorrow, "Hard review scheduled after today")
+    let mistakesSRS = try store.getStudyQueue(deckId: "mistakes-today", mode: "srs", extraNew: 0)
+    try check((mistakesSRS["cards"] as? [Row])?.map { $0.str("id") } == [id], "Hard review appears once in today's mistakes")
+
+    let file = store.directory.appendingPathComponent("Vocabulary.json")
+    try jsonData(["deck": ["title": "  "], "cards": []]).write(to: file)
+    try check(try DeckFiles.read(file, vision: false, staging: store.directory).str("name") == "Vocabulary",
+              "Blank deck title falls back to filename")
     let reopen = try Database(directory: store.directory)
     try check(try reopen.rawCard(id).str("note") == "自分のメモ", "Durable metadata")
 }

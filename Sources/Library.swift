@@ -120,10 +120,13 @@ extension Database {
     func lookupLocal(term: String, lemmas: [String]) throws -> [Row] {
         let terms = Array(Set(([term] + lemmas).filter { !$0.isEmpty }))
         if terms.isEmpty { return [] }
+        let nfkcTerms = terms.map {
+            $0.precomposedStringWithCompatibilityMapping.precomposedStringWithCanonicalMapping
+        }
         let marks = terms.map { _ in "?" }.joined(separator: ",")
         return try sql.rows(
-            "SELECT * FROM cards WHERE word COLLATE NOCASE IN (\(marks)) OR reading COLLATE NOCASE IN (\(marks)) ORDER BY (word=? OR reading=?) DESC,freq_order LIMIT 30",
-            terms + terms + [term, term]
+            "SELECT * FROM cards WHERE word COLLATE NOCASE IN (\(marks)) OR reading COLLATE NOCASE IN (\(marks)) OR nfkc(word) COLLATE NOCASE IN (\(marks)) OR nfkc(reading) COLLATE NOCASE IN (\(marks)) ORDER BY (word=? OR reading=? OR nfkc(word)=nfkc(?)) DESC,freq_order LIMIT 30",
+            terms + terms + nfkcTerms + nfkcTerms + [term, term, term]
         ).map { try cardObject($0, now: epoch()) }
     }
 

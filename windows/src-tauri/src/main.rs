@@ -343,7 +343,7 @@ impl App {
             _ => self.transaction(|db| store::rpc(db, method, a))?,
         })
     }
-    async fn speak(&self, method: &str, a: &J) -> Result<J> {
+    async fn speak(&self, window: &WebviewWindow, method: &str, a: &J) -> Result<J> {
         let preview = method == "providerPreview";
         let force = method == "voiceStart" || flag(a, "systemOnly");
         let cache_only = !preview && flag(a, "cacheOnly");
@@ -408,6 +408,11 @@ impl App {
         };
         let result = match stderr {
             Ok(mut stderr) => {
+                if let Some(request) = a["playbackRequest"].as_u64() {
+                    let _ = window.eval(format!(
+                        "window.dispatchEvent(new CustomEvent('kotoba-speech-started', {{detail: {{request: {request}}}}}))"
+                    ));
+                }
                 // Drain diagnostics without holding the playback lock, bounded by a deadline so
                 // a stalled OneCore/SAPI call never locks onboarding or settings indefinitely.
                 let timeout_secs = (15 + (text.chars().count() / 12) as u64).clamp(20, 90);
@@ -477,7 +482,7 @@ async fn dispatch(app: AppHandle, window: WebviewWindow, method: String, a: J) -
             set_appearance(&window, s(&a, "theme"))?;
             json!({"ok":true})
         }
-        "tts" | "voiceStart" | "providerPreview" => state.speak(&method, &a).await?,
+        "tts" | "voiceStart" | "providerPreview" => state.speak(&window, &method, &a).await?,
         "voiceStop" | "providerStop" => {
             lock(&state.playback)?.stop();
             json!({"stopped":true})

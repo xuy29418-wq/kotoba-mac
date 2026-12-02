@@ -158,7 +158,11 @@ enum DeckFiles {
                      "cards":try (grouped[deck.str("id")] ?? []).map(vocabulary)]
                 }
             } else { result["cards"] = try rows.map(vocabulary) }
-            if let deck = pack["deck"] as? Row { result["deck"] = deck; result["name"] = deck.str("title") }
+            if let deck = pack["deck"] as? Row {
+                result["deck"] = deck
+                let title = deck.str("title").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty { result["name"] = title }
+            }
         default:
             guard materials.contains(ext) else { throw fail("不支持此文件格式") }
             if vision && ["png","jpg","jpeg","heic","webp"].contains(ext) {

@@ -89,7 +89,8 @@ export class AiDrawer {
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        this.close();
+        if (this.isExtractModalOpen) this.closeExtractModal();
+        else this.close();
         return;
       }
       if (e.key === 'Enter' && !e.shiftKey) {
@@ -216,7 +217,7 @@ export class AiDrawer {
     const reqContext = this.contextText;
     const historySnapshot = this.messages.slice(-8).map((m) => ({ role: m.role, content: m.content }));
     this.messages.push({ role: 'user', content: question, at: Date.now() });
-    this.renderMessages();
+    this.renderMessages({ animateLast: true });
     this.setBusyUi(true);
     try {
       const res = await rpc('chat', {
@@ -229,7 +230,7 @@ export class AiDrawer {
       const reply = res?.text || '（无返回内容）';
       if (this.chatId === reqChatId) {
         this.messages.push({ role: 'assistant', content: reply, at: Date.now() });
-        this.renderMessages();
+        this.renderMessages({ animateLast: true });
       }
     } catch (err) {
       if (this.chatId === reqChatId) {
@@ -239,7 +240,7 @@ export class AiDrawer {
           isError: true,
           at: Date.now(),
         });
-        this.renderMessages();
+        this.renderMessages({ animateLast: true });
       }
     } finally {
       this.busy = false;
@@ -256,16 +257,18 @@ export class AiDrawer {
     hint.textContent = busy ? '正在请求本地配置的 AI 模型…' : 'Enter 发送 · Esc 收起';
   }
 
-  renderMessages() {
+  renderMessages({ animateLast = false } = {}) {
     const box = this.el.querySelector('#ai-messages');
     if (!this.messages.length) {
       box.innerHTML = `<div class="empty-inline">点上方快捷标签或直接输入问题，随时拆解词义、句法与易混词。</div>`;
       return;
     }
+    const lastIdx = this.messages.length - 1;
     box.innerHTML = this.messages.map((m, idx) => {
       const isAi = m.role === 'assistant';
+      const anim = animateLast && idx === lastIdx ? ' anim-msg' : '';
       return `
-        <div class="ai-msg ${isAi ? 'ai-msg-bot' : 'ai-msg-user'} ${m.isError ? 'ai-msg-err' : ''}">
+        <div class="ai-msg ${isAi ? 'ai-msg-bot' : 'ai-msg-user'} ${m.isError ? 'ai-msg-err' : ''}${anim}">
           <div class="ai-msg-body"><p>${formatAiText(m.content)}</p></div>
           ${isAi && !m.isError ? `
             <div class="ai-msg-foot">
@@ -281,7 +284,12 @@ export class AiDrawer {
         if (msg) this.openExtractModal(msg.content);
       });
     });
-    box.scrollTop = box.scrollHeight;
+    if (animateLast) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+    else box.scrollTop = box.scrollHeight;
+  }
+
+  get isExtractModalOpen() {
+    return Boolean(this.extractModal && !this.extractModal.classList.contains('hidden'));
   }
 
   async openExtractModal(sourceText) {
@@ -291,6 +299,7 @@ export class AiDrawer {
     const summary = this.extractModal.querySelector('#extract-summary');
     const saveBtn = this.extractModal.querySelector('#extract-save-btn');
     saveBtn.disabled = true;
+    saveBtn.textContent = '保存入库';
     summary.textContent = '正在用 AI 提取候选词条…';
     body.innerHTML = `<div class="loading-block">正在分析文本并提取原形、假名读音与释义…</div>`;
 
@@ -327,6 +336,7 @@ export class AiDrawer {
     const body = this.extractModal.querySelector('#extract-body');
     const summary = this.extractModal.querySelector('#extract-summary');
     const saveBtn = this.extractModal.querySelector('#extract-save-btn');
+    saveBtn.textContent = '保存入库';
 
     body.innerHTML = `
       <div class="extract-table">

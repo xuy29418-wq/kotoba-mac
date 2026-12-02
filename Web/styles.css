@@ -329,6 +329,7 @@ details:not([open]) summary .symbol { transform: rotate(-90deg); }
 .omni { height: 31px; min-width: 124px; gap: 7px; padding: 0 11px; color: var(--fg-secondary); font-size: 12px; }
 .omni kbd { margin-left: auto; background: transparent; border: none; }
 .mode-seg, .action-group { display: inline-flex; align-items: center; padding: 2px; gap: 1px; }
+.action-group:empty { display: none; }
 .seg-btn, .action-group button {
   height: 26px;
   display: inline-flex;
@@ -1832,6 +1833,610 @@ ruby rt {
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+
+/* Desktop window materials. The phone shell keeps its native-sized controls and sheets. */
+@property --deck-wash {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+html:not(.platform-ios) {
+  --ease-fluid: cubic-bezier(.32,.72,0,1);
+  --ease-spring: cubic-bezier(.22,1,.36,1);
+  --ease-overshoot: cubic-bezier(.34,1.38,.64,1);
+  --dur-fast: 150ms;
+  --dur-normal: 240ms;
+  --dur-panel: 300ms;
+  --dur-slow: 360ms;
+  --glass-shadow: inset 0 1px 0 #ffffff38, inset 0 0 0 .5px #ffffff0e, 0 1px 2px #00000022;
+  --dock-shadow: var(--glass-shadow), 0 3px 8px #00000020;
+  --shadow-modal: var(--glass-shadow), 0 5px 16px #00000030;
+  --sheet-material: linear-gradient(130deg, #ffffff0a, transparent 32%), var(--sheet);
+  --font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans", sans-serif;
+}
+html:not(.platform-ios)[data-theme="dark"] {
+  --bg-canvas: #1f1f1f;
+  --bg-sidebar: rgba(28,28,30,.30);
+  --bg-card: #272729;
+  --sheet: rgba(43,44,48,.78);
+  --accent: #2c8cff;
+  --icon-tint: var(--accent);
+  --glass-material: linear-gradient(180deg, #fafcff26, #dee8f713 56%, #f0f5ff1a);
+  --active-row: #0a84ff;
+  --active-ink: #ffffff;
+  --cta: #ffffff;
+  --cta-ink: #111111;
+}
+html:not(.platform-ios)[data-theme="paper"] {
+  --bg-sidebar: rgba(244,244,248,.42);
+  --sheet: rgba(250,251,253,.82);
+  --accent: #007aff;
+  --icon-tint: var(--accent);
+  --glass-material: linear-gradient(180deg, #ffffffdb, #ffffffa8);
+  --glass-shadow: inset 0 1px 0 #fffffff5, inset 0 0 0 .5px #ffffff75, 0 1px 2px #18243312;
+  --active-row: #007aff;
+  --active-ink: #ffffff;
+  --cta: #1d1d1f;
+  --cta-ink: #ffffff;
+}
+html:not(.platform-ios)[data-theme="rim"] {
+  --active-row: var(--primary);
+  --active-ink: var(--on-primary);
+  --cta: var(--primary);
+  --cta-ink: var(--on-primary);
+  --glass-shadow: inset 0 1px 0 #becbff42, inset 0 0 0 .5px #c1ceff0e, 0 1px 2px #00000022;
+}
+
+html:not(.platform-ios) body { font-family: var(--font-text); }
+html:not(.platform-ios) .btn-primary { color: var(--cta-ink); background: var(--cta); }
+html:not(.platform-ios) .view-pane .btn-primary kbd { color: inherit; background: transparent; }
+html:not(.platform-ios) .sidebar-closed .topbar { padding-left: 80px; }
+html.platform-windows .sidebar-closed .topbar { padding-left: 12px; }
+html:not(.platform-ios) .omni { border-radius: 99px; }
+html:not(.platform-ios) .btn-primary:hover { filter: brightness(.96); }
+html:not(.platform-ios) .window-title strong,
+html:not(.platform-ios) .document-title,
+html:not(.platform-ios) .word-hero,
+html:not(.platform-ios) .chapter-heading,
+html:not(.platform-ios) .book-heading h1 {
+  font-family: var(--font-display);
+}
+html:not(.platform-ios) #app-sidebar {
+  width: 220px; margin: 0; border: 0; border-right: .5px solid var(--hairline);
+  border-radius: 0; box-shadow: none;
+  transition: width var(--dur-panel) var(--ease-fluid), opacity var(--dur-fast) ease;
+}
+html:not(.platform-ios) .sidebar-closed #app-sidebar { width: 0; border: 0; }
+html:not(.platform-ios) .sidebar-scroll { min-width: 220px; padding-inline: 10px; }
+html:not(.platform-ios) .sidebar-bar { min-height: 46px; min-width: 220px; gap: 4px; }
+html:not(.platform-ios) .sidebar-footer { min-width: 220px; min-height: 48px; margin: 0; padding: 6px 10px 8px; }
+html:not(.platform-ios) .sidebar-footer button { gap: 8px; }
+html:not(.platform-ios) .sidebar-bar .sidebar-subtle-btn {
+  display: grid; place-items: center; width: 28px; height: 28px; cursor: pointer;
+  border: 0; border-radius: 50%; background: transparent; color: var(--fg-secondary);
+}
+html:not(.platform-ios) .sidebar-subtle-btn:hover { background: var(--bg-hover); }
+html:not(.platform-ios) .group-label { margin: 16px 8px 5px; font-size: 11px; }
+html:not(.platform-ios) .deck-group .group-label { margin: 7px 6px 2px; }
+html:not(.platform-ios) .group-label-actions button {
+  border: 0; border-radius: 5px; padding: 2px 5px; background: transparent;
+  color: var(--fg-secondary); cursor: pointer; font-size: 11px;
+}
+html:not(.platform-ios) .group-label-actions button:hover { background: var(--bg-hover); }
+html:not(.platform-ios) .side-row { height: 32px; gap: 9px; font-size: 13px; font-weight: 500; }
+html:not(.platform-ios) .deck-row { position: relative; padding-left: 15px; font-size: 12.5px; }
+html:not(.platform-ios) .deck-row.selected,
+html:not(.platform-ios) .scope-row.selected { position: relative; background: transparent; }
+html:not(.platform-ios) .deck-row.selected::before,
+html:not(.platform-ios) .scope-row.selected::before {
+  content: ""; position: absolute; left: 4px; width: 4px; height: 4px;
+  background: var(--icon-tint); border-radius: 50%;
+}
+html:not(.platform-ios) .deck-cover {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  background: linear-gradient(135deg, #2c8cff 0%, #5856d6 100%);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 0.5px 0 rgba(255, 255, 255, 0.35);
+}
+html:not(.platform-ios) .today-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+html:not(.platform-ios) .goal-ring-svg { transform: rotate(-90deg); }
+html:not(.platform-ios) .ring-bg,
+html:not(.platform-ios) .ring-fg { fill: none; stroke-width: 2.2; }
+html:not(.platform-ios) .ring-bg { stroke: var(--border-strong); }
+html:not(.platform-ios) .ring-fg { stroke: var(--icon-tint); stroke-linecap: round; transition: stroke-dashoffset 0.55s var(--ease-fluid); }
+html:not(.platform-ios) #workspace {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  --ambient-rgb: 44, 140, 255;
+  --ambient-alpha: .08;
+  --deck-wash: rgba(var(--ambient-rgb), var(--ambient-alpha));
+  background: radial-gradient(ellipse 80% 45% at 50% -10%, var(--deck-wash), transparent 72%), var(--bg-canvas);
+  transition: --deck-wash .36s var(--ease-fluid);
+  position: relative;
+}
+html:not(.platform-ios) #workspace[data-ambient="en"] { --ambient-rgb: 48, 209, 130; --ambient-alpha: .07; }
+html:not(.platform-ios) #workspace[data-ambient="starred"] { --ambient-rgb: 255, 179, 64; --ambient-alpha: .07; }
+html:not(.platform-ios) #workspace[data-ambient="mistakes-today"] { --ambient-rgb: 255, 105, 97; --ambient-alpha: .07; }
+html:not(.platform-ios) #workspace[data-ambient="all"] { --ambient-rgb: 145, 160, 185; --ambient-alpha: .05; }
+html:not(.platform-ios)[data-theme="paper"] #workspace[data-ambient] { --ambient-alpha: .04; }
+html:not(.platform-ios) #view-stage:focus { outline: none; }
+html:not(.platform-ios) .topbar { background: transparent; }
+html:not(.platform-ios) .topbar::after { content: none; }
+html:not(.platform-ios) .view-stage { background: transparent; }
+html:not(.platform-ios) .workspace-body { position: relative; }
+html:not(.platform-ios) .window-title strong { font-size: 15px; }
+html:not(.platform-ios) .action-group:empty { display: none; }
+html:not(.platform-ios) .glass,
+html:not(.platform-ios) .topbar .mode-seg,
+html:not(.platform-ios) .action-group,
+html:not(.platform-ios) .liquid-dock {
+  position: relative;
+  background: var(--glass-material, var(--glass));
+  border: 0.5px solid var(--glass-rim);
+  border-radius: 999px;
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+}
+@media (prefers-reduced-motion: no-preference) {
+html:not(.platform-ios) :is(.liquid-dock, .topbar .mode-seg, .action-group, .omni, .glass.round)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(ellipse 78px 35px at var(--gx, 50%) var(--gy, 0px), #ffffff18, transparent);
+    opacity: 0;
+    transition: opacity .14s ease;
+  }
+html:not(.platform-ios) :is(.liquid-dock, .topbar .mode-seg, .action-group, .omni, .glass.round).has-sheen::after { opacity: 1; }
+}
+html:not(.platform-ios) .mode-seg.is-sliding .seg-btn.active { background: transparent; box-shadow: none; }
+html:not(.platform-ios) .seg-thumb {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  border-radius: 999px;
+  background: var(--segment);
+  box-shadow: var(--shadow-thumb);
+  pointer-events: none;
+  z-index: 0;
+  transform-origin: left center;
+}
+html:not(.platform-ios) .seg-btn { z-index: 1; position: relative; }
+html:not(.platform-ios) #app-queue {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  bottom: 84px;
+  width: 292px;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--sheet-material);
+  border: 0.5px solid var(--glass-rim);
+  box-shadow: var(--shadow-modal);
+  -webkit-backdrop-filter: blur(40px) saturate(1.85);
+  backdrop-filter: blur(40px) saturate(1.85);
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0) scale(1);
+  transition: transform 0.32s var(--ease-fluid), opacity 0.22s var(--ease-fluid), visibility 0s linear 0s;
+  will-change: transform, opacity;
+}
+html:not(.platform-ios) #app-queue.collapsed {
+  width: 292px; border: .5px solid var(--glass-rim);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(24px) scale(0.97);
+  pointer-events: none;
+  transition: transform 0.26s var(--ease-fluid), opacity 0.18s var(--ease-fluid), visibility 0s linear 0.26s;
+}
+html:not(.platform-ios) .queue-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 12px; border-bottom: 0.5px solid var(--hairline); white-space: nowrap; }
+html:not(.platform-ios) .queue-head h2 { margin-right: auto; font-size: 15px; font-weight: 650; letter-spacing: -0.015em; }
+html:not(.platform-ios) .list-heading { font-size: 15px; font-weight: 650; letter-spacing: -0.015em; }
+html:not(.platform-ios) #queue-count { color: var(--fg-secondary); border-radius: 999px; padding: 2px 9px; background: var(--bg-subtle); font-size: 11px; font-weight: 500; }
+html:not(.platform-ios) .queue-close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+html:not(.platform-ios) .queue-close:hover { color: var(--fg-primary); background: var(--bg-hover); }
+html:not(.platform-ios) .view-pane.pane-enter { animation: paneEnter 0.24s var(--ease-fluid) both; }
+html:not(.platform-ios) .study-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(690px, calc(100% - 32px));
+  z-index: 25;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+html:not(.platform-ios) .liquid-dock {
+  pointer-events: auto;
+  width: 100%;
+  height: 54px;
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-shadow: var(--dock-shadow);
+}
+html:not(.platform-ios) .dock-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+html:not(.platform-ios) .dock-icon-btn {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-spring), color var(--dur-fast) var(--ease-spring), transform 0.14s var(--ease-spring);
+}
+html:not(.platform-ios) .dock-icon-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg-primary); }
+html:not(.platform-ios) .dock-icon-btn:active:not(:disabled) { transform: scale(0.92); }
+html:not(.platform-ios) .dock-icon-btn:disabled { opacity: 0.34; cursor: default; }
+html:not(.platform-ios) .dock-icon-btn[aria-pressed="true"] .symbol { fill: var(--c-hard); stroke: var(--c-hard); }
+html:not(.platform-ios) .dock-icon-btn.is-active { background: var(--accent-soft); color: var(--accent); }
+html:not(.platform-ios) .dock-center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+html:not(.platform-ios) .dock-divider {
+  width: 0.5px;
+  height: 22px;
+  background: var(--hairline);
+  flex-shrink: 0;
+}
+html:not(.platform-ios) .dock-text-btn,
+html:not(.platform-ios) .dock-cta,
+html:not(.platform-ios) #dock-dict-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+html:not(.platform-ios) .dock-text-btn,
+html:not(.platform-ios) .dock-cta {
+  height: 34px;
+  padding-inline: 9px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s ease, transform .15s var(--ease-fluid);
+}
+html:not(.platform-ios) .dock-text-btn:hover:enabled { background: var(--bg-hover); color: var(--fg-primary); }
+html:not(.platform-ios) .dock-text-btn:disabled { opacity: .38; cursor: default; }
+html:not(.platform-ios) .dock-text-btn:active:enabled,
+html:not(.platform-ios) .dock-cta:active { transform: scale(.96); }
+html:not(.platform-ios) .dictation-shell .dock-center { gap: 5px; }
+html:not(.platform-ios) .study-dock .rating-grid { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+html:not(.platform-ios) .liquid-dock :is(.dock-cta, .btn-reveal-wide) {
+  height: 36px; padding: 0 17px; border: 0; border-radius: 99px;
+  background: var(--cta); color: var(--cta-ink); box-shadow: none; font-weight: 600;
+}
+html:not(.platform-ios) .liquid-dock .btn-reveal-wide { min-width: 190px; }
+html:not(.platform-ios) .liquid-dock .dock-cta kbd { color: inherit; background: transparent; border: 0; }
+html:not(.platform-ios) .dock-center .retype-inline-input { flex: 1; max-width: 225px; }
+html:not(.platform-ios) .study-stage-center :is(.flashcard,.dictation-stage-card,.mock-quiz-card) { padding-bottom: 104px; }
+html:not(.platform-ios) .rate-again.is-primary-choice { background: var(--c-again-bg); }
+html:not(.platform-ios) .example-item {
+  position: relative;
+  padding: 11px 12px;
+  margin: 0 -12px;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-spring), color var(--dur-fast) var(--ease-spring), transform 0.14s var(--ease-spring);
+}
+html:not(.platform-ios) .example-item + .example-item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  border-top: 0.5px solid var(--hairline);
+  pointer-events: none;
+}
+html:not(.platform-ios) .example-item:hover::before,
+html:not(.platform-ios) .example-item:hover + .example-item::before,
+html:not(.platform-ios) .example-item.is-playing-ex::before,
+html:not(.platform-ios) .example-item.is-playing-ex + .example-item::before { opacity: 0; }
+html:not(.platform-ios) .example-item:hover {
+  background: var(--bg-subtle);
+}
+html:not(.platform-ios) .example-item:active {
+  transform: scale(0.992);
+}
+html:not(.platform-ios) .ex-indicator { position: relative; display: inline-grid; place-items: center; width: 12px; height: 12px; }
+html:not(.platform-ios) .ex-indicator > * { grid-area: 1 / 1; transition: opacity .12s ease; }
+html:not(.platform-ios) .ex-eq { display: flex; align-items: end; gap: 1.5px; height: 10px; opacity: 0; color: white; }
+html:not(.platform-ios) .ex-eq i { width: 2px; height: 100%; background: currentColor; border-radius: 1px; transform-origin: bottom; }
+html:not(.platform-ios) .is-playing-ex .ex-eq { opacity: 1; }
+html:not(.platform-ios) .is-playing-ex .ex-indicator .ex-play-dot { opacity: 0; }
+html:not(.platform-ios) .is-playing-ex .ex-eq i { animation: eqMeter .48s ease-in-out infinite alternate; }
+html:not(.platform-ios) .is-playing-ex .ex-eq i:nth-child(2) { animation-duration: .36s; animation-delay: -.22s; }
+html:not(.platform-ios) .is-playing-ex .ex-eq i:nth-child(3) { animation-duration: .53s; animation-delay: -.15s; }
+@keyframes eqMeter { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
+html:not(.platform-ios) .example-item,
+html:not(.platform-ios) .example-item + .example-item,
+html:not(.platform-ios) .lex-row,
+html:not(.platform-ios) .mock-sheet-row,
+html:not(.platform-ios) .mock-res-row { border: 0; position: relative; }
+html:not(.platform-ios) .lex-row + .lex-row::before,
+html:not(.platform-ios) .mock-sheet-row + .mock-sheet-row::before,
+html:not(.platform-ios) .mock-res-row + .mock-res-row::before {
+  content: ""; position: absolute; inset: 0 12px auto; border-top: .5px solid var(--hairline); pointer-events: none;
+}
+html:not(.platform-ios) .example-item.is-playing-ex,
+html:not(.platform-ios) .palette-item.active,
+html:not(.platform-ios) .lex-row.active {
+  background: var(--active-row); color: var(--active-ink);
+}
+html:not(.platform-ios) .example-item.is-playing-ex :is(.example-jp,.example-zh,.kw-hl,rt,.ex-eq),
+html:not(.platform-ios) .palette-item.active :is(span,kbd,rt),
+html:not(.platform-ios) .lex-row.active :is(.lex-word,.lex-reading,.lex-row-meaning,.lex-pos,.lex-row-audio,.pitch-mini,.lex-pipe,.star-mark) {
+  color: var(--active-ink);
+}
+html:not(.platform-ios) .lex-row.active .lex-pipe { opacity: .72; }
+html:not(.platform-ios) .lex-row.active .lex-row-audio:hover { background: rgba(255, 255, 255, .18); }
+html:not(.platform-ios) .example-item.is-playing-ex .kw-hl { background: transparent; }
+html:not(.platform-ios) .reader-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  position: relative;
+}
+html:not(.platform-ios) .reader-layout.shelf-collapsed { grid-template-columns: minmax(0, 1fr) auto; }
+html:not(.platform-ios) .reader-shelf {
+  position: absolute;
+  top: 8px;
+  left: 14px;
+  bottom: 16px;
+  width: 268px;
+  z-index: 25;
+  border-radius: 20px;
+  background: var(--sheet-material);
+  border: 0.5px solid var(--glass-rim);
+  box-shadow: var(--shadow-modal);
+  -webkit-backdrop-filter: blur(40px) saturate(1.85);
+  backdrop-filter: blur(40px) saturate(1.85);
+  overflow: hidden;
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0) scale(1);
+  transition: transform 0.3s var(--ease-fluid), opacity 0.22s var(--ease-fluid), visibility 0s linear 0s;
+}
+html:not(.platform-ios) .reader-layout.shelf-collapsed .reader-shelf {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-20px) scale(0.97);
+  pointer-events: none;
+  transition: transform 0.24s var(--ease-fluid), opacity 0.18s var(--ease-fluid), visibility 0s linear 0.24s;
+}
+html:not(.platform-ios) .palette-box,
+html:not(.platform-ios) .modal-card,
+html:not(.platform-ios) .ai-drawer {
+  background: var(--sheet-material);
+  border: 0.5px solid var(--glass-rim);
+  -webkit-backdrop-filter: blur(40px) saturate(1.9);
+  backdrop-filter: blur(40px) saturate(1.9);
+  box-shadow: var(--shadow-modal);
+  border-radius: 20px;
+}
+html:not(.platform-ios) .ai-drawer {
+  top: 58px;
+  right: 10px;
+  bottom: 10px;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(calc(100% + 22px));
+  transition: transform 0.3s var(--ease-fluid), opacity 0.22s var(--ease-fluid), visibility 0s linear 0.3s;
+  will-change: transform, opacity;
+}
+html:not(.platform-ios) .ai-drawer.open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0);
+  transition: transform 0.34s var(--ease-fluid), opacity 0.22s var(--ease-fluid), visibility 0s linear 0s;
+}
+html:not(.platform-ios).theme-transitioning,
+html:not(.platform-ios).theme-transitioning #app-sidebar,
+html:not(.platform-ios).theme-transitioning #app-queue,
+html:not(.platform-ios).theme-transitioning .topbar,
+html:not(.platform-ios).theme-transitioning .view-stage,
+html:not(.platform-ios).theme-transitioning .bento,
+html:not(.platform-ios).theme-transitioning .kpi-card,
+html:not(.platform-ios).theme-transitioning .chart-well,
+html:not(.platform-ios).theme-transitioning .settings-form,
+html:not(.platform-ios).theme-transitioning .glass,
+html:not(.platform-ios).theme-transitioning .mode-seg,
+html:not(.platform-ios).theme-transitioning .action-group,
+html:not(.platform-ios).theme-transitioning #workspace,
+html:not(.platform-ios).theme-transitioning .liquid-dock,
+html:not(.platform-ios).theme-transitioning .reader-shelf,
+html:not(.platform-ios).theme-transitioning .reader-lookup-col,
+html:not(.platform-ios).theme-transitioning .lexicon-left {
+  transition: background-color 0.26s var(--ease-fluid), color 0.22s var(--ease-fluid), border-color 0.26s var(--ease-fluid) !important;
+}
+@keyframes paneEnter {
+  from { opacity: 0; transform: translateY(6px) scale(0.996); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes desktopFadeUpIn {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes desktopCardEnter {
+  from { opacity: 0; transform: translateY(9px) scale(0.992); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes cardSlideNext {
+  from { opacity: 0; transform: translateX(22px) scale(0.992); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes cardSlidePrev {
+  from { opacity: 0; transform: translateX(-22px) scale(0.992); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes cardModeSwap {
+  from { opacity: 0; transform: scale(0.988); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes dockCenterSwap {
+  from { opacity: 0; transform: translateY(2px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pitchDraw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes verdictPop {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes checkPop {
+  0% { opacity: 0; transform: scale(0.72); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes starPop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.32); }
+  100% { transform: scale(1); }
+}
+@keyframes backdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes modalSpringIn {
+  from { opacity: 0; transform: translateY(-10px) scale(0.968); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes lookupSlideIn {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes barGrowY {
+  from { transform: scaleY(0.08); opacity: 0.35; }
+  to { transform: scaleY(1); opacity: 0.85; }
+}
+@keyframes barGrowX {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes desktopWavePulse {
+  0%, 100% { transform: scaleY(0.35); opacity: 0.5; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+@keyframes desktopSubtleShake {
+  0%, 100% { transform: translateX(0); }
+  22% { transform: translateX(-5px); }
+  52% { transform: translateX(4px); }
+  78% { transform: translateX(-2px); }
+}
+html:not(.platform-ios) .anim-fade-up { animation: desktopFadeUpIn 0.22s var(--ease-spring) both; }
+html:not(.platform-ios) .anim-card-enter { animation: desktopCardEnter 0.26s var(--ease-fluid) both; }
+html:not(.platform-ios) .anim-card-next { animation: cardSlideNext 0.28s var(--ease-fluid) both; }
+html:not(.platform-ios) .anim-card-undo { animation: cardSlidePrev 0.28s var(--ease-fluid) both; }
+html:not(.platform-ios) .anim-card-mode { animation: cardModeSwap 0.22s var(--ease-spring) both; }
+html:not(.platform-ios) .dock-swap { animation: dockCenterSwap .18s var(--ease-fluid); }
+html:not(.platform-ios) .shake { animation: desktopSubtleShake 0.32s var(--ease-spring); }
+html:not(.platform-ios) .is-kbd-pressed { transform: scale(0.93) !important; }
+html:not(.platform-ios) .star-pop .symbol,
+html:not(.platform-ios) .star-pop { animation: starPop 0.34s var(--ease-overshoot); }
+html:not(.platform-ios) .done-check { animation: checkPop 0.36s var(--ease-overshoot) both; }
+html:not(.platform-ios) .note-editor { animation: desktopFadeUpIn 0.2s var(--ease-spring) both; }
+html:not(.platform-ios) .ai-msg.anim-msg { animation: desktopFadeUpIn 0.22s var(--ease-spring) both; }
+html:not(.platform-ios) .inspector-panel.anim-inspector { animation: desktopFadeUpIn 0.2s var(--ease-spring) both; }
+html:not(.platform-ios) .lookup-panel.anim-lookup { animation: lookupSlideIn 0.24s var(--ease-fluid) both; }
+/* Staggered editorial back-of-card reveal + SVG pitch contour draw */
+html:not(.platform-ios) .card-back-stage.anim-reveal > * { animation: desktopFadeUpIn 0.26s var(--ease-spring) both; }
+html:not(.platform-ios) .card-back-stage.anim-reveal > :nth-child(2) { animation-delay: 26ms; }
+html:not(.platform-ios) .card-back-stage.anim-reveal > :nth-child(3) { animation-delay: 52ms; }
+html:not(.platform-ios) .card-back-stage.anim-reveal > :nth-child(4) { animation-delay: 78ms; }
+html:not(.platform-ios) .card-back-stage.anim-reveal > :nth-child(5) { animation-delay: 104ms; }
+html:not(.platform-ios) .card-back-stage.anim-reveal > :nth-child(n+6) { animation-delay: 126ms; }
+html:not(.platform-ios) .card-back-stage.anim-reveal .pitch-svg-line {
+  stroke-dasharray: 1;
+  animation: pitchDraw 0.36s var(--ease-fluid) 60ms both;
+}
+html:not(.platform-ios) .card-back-stage.anim-reveal .pitch-node-drop {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: checkPop 0.28s var(--ease-overshoot) 150ms both;
+}
+html:not(.platform-ios) .modal-backdrop:not(.hidden) { animation: backdropIn 0.18s ease both; }
+html:not(.platform-ios) .modal-backdrop:not(.hidden) .palette-box,
+html:not(.platform-ios) .modal-backdrop:not(.hidden) .modal-card { animation: modalSpringIn 0.24s var(--ease-spring) both; }
+html:not(.platform-ios) .palette-item,
+html:not(.platform-ios) .chip-btn,
+html:not(.platform-ios) .note-display,
+html:not(.platform-ios) .mock-play-btn {
+  transition: background-color var(--dur-fast) var(--ease-spring), border-color var(--dur-fast) var(--ease-spring), color var(--dur-fast) var(--ease-spring), transform 0.14s var(--ease-spring);
+}
+html:not(.platform-ios) .chip-btn:active,
+html:not(.platform-ios) .mock-play-btn:active { transform: scale(0.94); }
+html:not(.platform-ios) .lex-row,
+html:not(.platform-ios) .shelf-item,
+html:not(.platform-ios) .deck-prog-row {
+  transition: background-color var(--dur-fast) var(--ease-spring), box-shadow var(--dur-fast) var(--ease-spring), transform 0.14s var(--ease-spring);
+}
+html:not(.platform-ios) .shelf-item:active,
+html:not(.platform-ios) .deck-prog-row:active { transform: scale(0.988); }
+html:not(.platform-ios) dialog[open] { animation: modalSpringIn .24s var(--ease-fluid); }
+@media (prefers-reduced-motion: reduce) {
+html:not(.platform-ios) *,
+html:not(.platform-ios) *::before,
+html:not(.platform-ios) *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
 
 /* Shared bookshelf, archive timeline and round controls. */

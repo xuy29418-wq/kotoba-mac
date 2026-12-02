@@ -2,7 +2,7 @@ import { practiceItem, roundId } from './sessions.js';
 import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js';
 // ⌘1 High-Speed FSRS-5 Study Stage — Editorial clarity, guided flow, and inline IME dictation mode.
 
-import { icon, publishToolbar } from './chrome.js';
+import { icon, publishToolbar, floatingDock, exampleIndicator, queueControl } from './chrome.js';
 import { modifierLabel, dictationKeys, isReplayKey, rpc, iosShell, haptic, isImeComposing, stopAudio, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
@@ -72,13 +72,15 @@ function bindCardSwipe(stage, rate) {
 }
 
 export class StudyView {
-  constructor({ container, getState, savePreference, onStatsUpdated, onCardsChanged, onGoDictation, onArchive, aiDrawer }) {
+  constructor({ container, getState, savePreference, onStatsUpdated, onCardsChanged, onGoDictation, onSelectDeck, onArchive, aiDrawer }) {
     this.container = container;
     this.getState = getState;
     this.savePreference = savePreference;
     this.onStatsUpdated = onStatsUpdated;
     this.roundItems = [];
     this.onArchive = onArchive;
+    this.onSelectDeck = onSelectDeck;
+    window.addEventListener('kotoba-playback-change', () => this.syncPlayback());
     this.onGoDictation = onGoDictation;
     this.aiDrawer = aiDrawer;
 
@@ -129,6 +131,7 @@ export class StudyView {
   selectQueueCard(index) {
     if (!Number.isInteger(index) || !this.queue[index] || index === this.queueIndex || this.busyRating || this.archiving) return;
     stopAudio();
+    this.cardMotion = index < this.queueIndex ? 'undo' : 'next';
     this.queueIndex = index;
     this.revealed = false;
     this.recallResult = null;
@@ -233,6 +236,7 @@ export class StudyView {
       this.completed = res.completed || [];
       this.queue = cards || res.cards || [];
       if (!cards) this.queue = this.queue.slice(0,20);
+      this.cardMotion = 'enter';
       this.queueIndex = Math.max(0, this.queue.findIndex(c => c.id === resumeId));
       this.roundTotal = this.queue.length;
       this.roundDeck = deckId;
@@ -261,7 +265,7 @@ export class StudyView {
 
   onCardPresented() {
     const card = this.currentCard;
-    if (!card) return;
+    if (!card || this.container?.classList?.contains('hidden-pane')) return;
     this.cardShownAt = performance.now();
     if (this.mode === 'choice' || (this.mode === 'cloze' && this.clozeStyle === 'select')) {
       void this.ensureDistractorPool();
@@ -281,6 +285,7 @@ export class StudyView {
   }
 
   modeChanged() {
+    this.cardMotion = 'mode';
     stopAudio();
     this.revealed = false;
     this.recallResult = null;
@@ -303,16 +308,18 @@ export class StudyView {
     haptic();
     const scrollTop = this.container.querySelector('.study-stage-center')?.scrollTop || 0;
     this.revealed = true;
+    this.animateReveal = true;
     this.render();
+    this.animateReveal = false;
     if (scrollTop) this.container.querySelector('.study-stage-center').scrollTop = scrollTop;
     const settings = this.getState().settings;
     const items = [];
     if (settings.autoPlayWord !== 'false') items.push(card);
     if (settings.autoPlaySentence === 'true') {
       const example = card.examples?.find(ex => ex.type !== '変' && ex.type !== '関');
-      if (example) items.push({ ...example, lang: card.lang });
+      if (example) items.push(example);
     }
-    if (items.length) void window.KotobaSetup.playSequence(items);
+    if (items.length && !this.container.classList.contains('hidden-pane')) void window.KotobaSetup.playSequence(items, {lang: card.lang});
   }
 
   submitRecallInput() {
@@ -359,6 +366,7 @@ export class StudyView {
   async rate(rating, feedback = 'light') {
     const card = this.currentCard;
     if (!card || !this.revealed || this.busyRating || this.archiving) return;
+    stopAudio();
     this.busyRating = this.commitRating(card, rating, feedback);
     try { await this.busyRating; } finally { this.busyRating = false; }
   }
@@ -375,9 +383,9 @@ export class StudyView {
       const last = this.queue.length === 1 && (rating >= 3 || (rating === 2 && card.state === 2));
       const res = last ? await rpc('saveStudySession',{...this.sessionPayload(items,this.durationMs+durationMs),finalRating:grade})
         : await rpc('rateCard',grade);
-      stopAudio();
       haptic(feedback);
       this.completed.unshift({id:res.reviewId, cardId:card.id, word:card.word, rating});
+      this.cardMotion = 'next';
       this.queue.splice(this.queueIndex, 1);
       if (this.queueIndex >= this.queue.length) this.queueIndex = 0;
       if (res.requeueIntraday && res.card && !res.session) {
@@ -439,6 +447,7 @@ export class StudyView {
 
   async undo() {
     if (this.busyRating || this.archiving) return;
+    stopAudio();
     this.busyRating = this.undoLatest();
     try { await this.busyRating; } finally { this.busyRating = false; }
   }
@@ -469,6 +478,7 @@ export class StudyView {
       const logIndex = this.completed.findIndex(c => c.id === res.reviewId);
       if (logIndex >= 0) this.completed.splice(logIndex, 1);
       this.queue = this.queue.filter((c) => c.id !== restored.id);
+      this.cardMotion = 'undo';
       this.queue.unshift(restored);
       this.queueIndex = 0;
       this.roundTotal = new Set([...this.queue.map(c => c.id), ...this.roundItems.map(i => i.cardId)]).size;
@@ -520,8 +530,9 @@ export class StudyView {
     if (tag === 'INPUT' || tag === 'TEXTAREA') {
       if (this.mode === 'recall' && isReplayKey(e) && this.currentCard) {
         e.preventDefault();
-        if (e.shiftKey && this.currentCard.examples?.[0]) {
-          playExampleAudio(this.currentCard.examples[0], { fallbackTts: true });
+        const example = this.currentCard.examples?.find(ex => !['変','関'].includes(ex.type));
+        if (e.shiftKey && example) {
+          playExampleAudio(example);
         } else {
           playCardAudio(this.currentCard);
         }
@@ -559,7 +570,8 @@ export class StudyView {
     }
     if (e.key === 's' || e.key === 'S') {
       e.preventDefault();
-      if (card.examples?.[0]) playExampleAudio(card.examples[0], { fallbackTts: true });
+      const example = card.examples?.find(ex => !['変','関'].includes(ex.type));
+      if (example) playExampleAudio(example);
       return true;
     }
     if (e.key === 'f' || e.key === 'F') {
@@ -777,7 +789,7 @@ export class StudyView {
     const originList = Array.isArray(card.origins) ? card.origins : [];
 
     return `
-      <div class="card-back-stage anim-fade-up">
+      <div class="card-back-stage ${iosShell ? 'anim-fade-up' : this.animateReveal ? 'anim-reveal' : ''}">
         <div class="back-top-row">
           <div class="back-word-block">
             <div class="word-hero-back">
@@ -842,7 +854,7 @@ export class StudyView {
             ${regularExamples.map((ex, idx) => `
               <div class="example-item" data-ex-idx="${idx}" title="点击朗读此例句${idx === 0 ? ' (S)' : ''}">
                 <div class="example-jp">
-                  <span class="ex-play-dot">▶</span>
+                  ${iosShell ? '<span class="ex-play-dot">▶</span>' : exampleIndicator}
                   <span>${exampleText(card, ex)}</span>
                 </div>
                 ${ex.meaning ? `<div class="example-zh">${escapeHtml(ex.meaning)}</div>` : ''}
@@ -915,22 +927,23 @@ export class StudyView {
     const stateLabels = ['新词', '巩固中', '复习', '重学'];
     const stateClasses = ['st-new', 'st-learn', 'st-rev', 'st-relearn'];
 
-    this.container.innerHTML = `
-      <div class="study-shell">
+    const motion = iosShell ? 'anim-card-enter' : this.cardMotion ? 'anim-card-' + this.cardMotion : '';
+    this.cardMotion = null;
+    const content = `
         <div class="mode-seg" data-toolbar="modes" aria-label="刷词模式">
           ${MODES.map(m => `<button class="seg-btn ${this.mode === m.id ? 'active' : ''}" aria-pressed="${this.mode === m.id}" data-mode="${m.id}">${m.label}</button>`).join('')}
         </div>
         ${card ? `<div class="action-group" data-toolbar="actions">
-          <button id="btn-play-word" title="朗读单词 R">${ICON_SPEAKER}</button>
+          ${iosShell ? `<button id="btn-play-word" title="朗读单词 R">${ICON_SPEAKER}</button>` : ''}
           <button id="btn-star-card" aria-pressed="${!!card.starred}" title="重点星标 F">${icon('star')}</button>
-          <button id="btn-ai-card" title="AI 助教 A">${icon('tutor')}<span>AI 助教</span></button>
+          ${iosShell ? `<button id="btn-ai-card" title="AI 助教 A">${icon('tutor')}<span>AI 助教</span></button>` : ''}
         </div>` : ''}
         ${!iosShell && (card || this.roundItems.length) ? `<div class="round-head"><span>第 ${this.roundPosition} / ${this.roundTotal} 词</span>
           <progress max="${this.roundTotal}" value="${this.roundPosition}"></progress>
           <button id="finish-round" ${this.roundItems.length ? '' : 'disabled'}>结束本轮</button></div>` : ''}
         <div class="study-stage-center">
           ${!card ? this.renderEmptyStage() : `
-            <article lang="${card.lang}" class="flashcard ${this.revealed ? 'is-revealed' : 'is-front anim-card-enter'}">
+            <article lang="${card.lang}" class="flashcard ${this.revealed ? 'is-revealed' : 'is-front ' + motion}">
               <div class="card-top-quiet">
                 <span class="card-state-dot ${stateClasses[card.state] || 'st-new'}">${stateLabels[card.state] || '新词'}</span>
 
@@ -942,41 +955,80 @@ export class StudyView {
         </div>
 
         ${iosShell && this.revealed ? '<div class="swipe-hints" aria-hidden="true"><span class="swipe-good">良好 · 记住</span><span class="swipe-again">重来 · 再记</span></div>' : ''}
-        ${card ? `
-          <div class="study-dock">
-            ${!this.revealed ? `
-              <button class="btn-reveal-wide" id="btn-reveal-main">
-                <span>${this.mode === 'recall' || (this.mode === 'cloze' && this.clozeStyle === 'type') ? '跳过输入，查看答案' : '显示答案'}</span>
-                <span class="key-whisper">Space</span>
-              </button>
-            ` : `
-              <div class="rating-grid">
-                <button class="rate-btn rate-again ${this.choiceResult && !this.choiceResult.correct ? 'is-primary-choice' : ''}" data-rate="1">
-                  <span class="rate-top"><span class="sem-dot dot-again"></span>重来</span>
-                  <span class="rate-ivl">${escapeHtml(card.intervals?.['1'] || '1m')}<small class="rate-key"> · 1</small></span>
-                </button>
-                <button class="rate-btn rate-hard" data-rate="2">
-                  <span class="rate-top"><span class="sem-dot dot-hard"></span>困难</span>
-                  <span class="rate-ivl">${escapeHtml(card.intervals?.['2'] || '6m')}<small class="rate-key"> · 2</small></span>
-                </button>
-                <button class="rate-btn rate-good ${!this.choiceResult || this.choiceResult.correct ? 'is-primary-choice' : ''}" data-rate="3">
-                  <span class="rate-top"><span class="sem-dot dot-good"></span>良好</span>
-                  <span class="rate-ivl">${escapeHtml(card.intervals?.['3'] || '1d')}<small class="rate-key"> · 3</small></span>
-                </button>
-                <button class="rate-btn rate-easy" data-rate="4">
-                  <span class="rate-top"><span class="sem-dot dot-easy"></span>简单</span>
-                  <span class="rate-ivl">${escapeHtml(card.intervals?.['4'] || '4d')}<small class="rate-key"> · 4</small></span>
-                </button>
-                <button class="dock-undo" id="study-undo-btn" ${canUndo ? '' : 'disabled'} title="撤销上一张评分 Z">撤销<small>Z</small></button>
-              </div>
-            `}
-          </div>
-        ` : ''}
-      </div>
     `;
-
+    let shell = this.container.querySelector('.study-shell');
+    if (!shell) {
+      shell = document.createElement('div');
+      shell.className = 'study-shell';
+      this.container.replaceChildren(shell);
+    }
+    // Leave the desktop capsule mounted while replacing card content and the center controls.
+    for (const child of [...shell.children]) {
+      if (iosShell || !card || !child.matches('.study-dock')) child.remove();
+    }
+    shell.insertAdjacentHTML('afterbegin', content);
+    if (card) this.renderDock(shell, canUndo);
+    this.syncPlayback();
     this.bindEvents();
     publishToolbar(this.container);
+  }
+
+  renderDock(shell, canUndo) {
+    const card = this.currentCard;
+    const content = !this.revealed ? `
+      <button class="btn-reveal-wide" id="btn-reveal-main">
+        <span>${this.mode === 'recall' || (this.mode === 'cloze' && this.clozeStyle === 'type') ? '跳过输入，查看答案' : '显示答案'}</span>
+        <span class="key-whisper">Space</span>
+      </button>
+    ` : `
+      <div class="rating-grid">
+        <button class="rate-btn rate-again ${this.choiceResult && !this.choiceResult.correct ? 'is-primary-choice' : ''}" data-rate="1">
+          <span class="rate-top"><span class="sem-dot dot-again"></span>重来</span>
+          <span class="rate-ivl">${escapeHtml(card.intervals?.['1'] || '1m')}<small class="rate-key"> · 1</small></span>
+        </button>
+        <button class="rate-btn rate-hard" data-rate="2">
+          <span class="rate-top"><span class="sem-dot dot-hard"></span>困难</span>
+          <span class="rate-ivl">${escapeHtml(card.intervals?.['2'] || '6m')}<small class="rate-key"> · 2</small></span>
+        </button>
+        <button class="rate-btn rate-good ${!this.choiceResult || this.choiceResult.correct ? 'is-primary-choice' : ''}" data-rate="3">
+          <span class="rate-top"><span class="sem-dot dot-good"></span>良好</span>
+          <span class="rate-ivl">${escapeHtml(card.intervals?.['3'] || '1d')}<small class="rate-key"> · 3</small></span>
+        </button>
+        <button class="rate-btn rate-easy" data-rate="4">
+          <span class="rate-top"><span class="sem-dot dot-easy"></span>简单</span>
+          <span class="rate-ivl">${escapeHtml(card.intervals?.['4'] || '4d')}<small class="rate-key"> · 4</small></span>
+        </button>
+        ${iosShell ? `<button class="dock-undo" id="study-undo-btn" ${canUndo ? '' : 'disabled'} title="撤销上一张评分 Z">撤销<small>Z</small></button>` : ''}
+      </div>
+    `;
+    if (iosShell) {
+      shell.insertAdjacentHTML('beforeend', `<div class="study-dock">${content}</div>`);
+      return;
+    }
+    if (!shell.querySelector('.liquid-dock')) {
+      shell.insertAdjacentHTML('beforeend', floatingDock(
+        `<button class="dock-icon-btn" id="dock-play-btn" title="朗读单词 R">${icon('play')}</button>
+         <button class="dock-icon-btn" id="study-undo-btn" title="撤销上一张评分 Z">${icon('undo')}</button>`,
+        '',
+        `<button class="dock-icon-btn" id="dock-ai-btn" title="AI 助教 A">${icon('tutor')}</button>${queueControl(modifierLabel)}`
+      ));
+      shell.querySelector('#dock-play-btn').onclick = () => playCardAudio(this.currentCard);
+      shell.querySelector('#dock-ai-btn').onclick = () => this.aiDrawer.openForCard(this.currentCard);
+    }
+    const center = shell.querySelector('.dock-center');
+    center.innerHTML = content;
+    if (this.animateReveal || this.dockRevealed !== this.revealed) center.firstElementChild.classList.add('dock-swap');
+    this.dockRevealed = this.revealed;
+    shell.querySelector('#study-undo-btn').disabled = !canUndo;
+  }
+
+  syncPlayback() {
+    const playing = window.KotobaSetup?.getPlayingItem?.();
+    this.container.querySelector('#front-replay-btn')?.classList.toggle('is-playing', !!playing && playing === this.currentCard);
+    const examples = this.currentCard?.examples?.filter(ex => !['関', '変'].includes(ex.type)) || [];
+    this.container.querySelectorAll('.example-item[data-ex-idx]').forEach(row => {
+      row.classList.toggle('is-playing-ex', !!playing && examples[Number(row.dataset.exIdx)] === playing);
+    });
   }
 
   bindEvents() {
@@ -985,7 +1037,8 @@ export class StudyView {
     this.container.querySelectorAll('.seg-btn[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => this.setMode(btn.dataset.mode));
     });
-    this.container.querySelector('#study-undo-btn')?.addEventListener('click', () => this.undo());
+    const undo = this.container.querySelector('#study-undo-btn');
+    if (undo) undo.onclick = () => this.undo();
 
     const card = this.currentCard;
     if (!card) {
@@ -995,7 +1048,7 @@ export class StudyView {
         this.loadQueue({ cram: false });
       });
       this.container.querySelector('#btn-mistakes-today')?.addEventListener('click', () => {
-        this.loadQueue({ cram: false, overrideDeckId: 'mistakes-today' });
+        this.onSelectDeck?.('mistakes-today');
       });
       return;
     }
@@ -1071,13 +1124,9 @@ export class StudyView {
     const relatedExamples = exList.filter((e) => e.type === '関');
 
     this.container.querySelectorAll('.example-item[data-ex-idx]').forEach((el) => {
-      el.addEventListener('click', async () => {
+      el.addEventListener('click', () => {
         const ex = regularExamples[Number(el.dataset.exIdx)];
-        if (!ex) return;
-        this.container.querySelectorAll('.example-item.is-playing-ex').forEach((x) => x.classList.remove('is-playing-ex'));
-        el.classList.add('is-playing-ex');
-        await playExampleAudio(ex, { fallbackTts: true });
-        setTimeout(() => el.classList.remove('is-playing-ex'), 1200);
+        if (ex) playExampleAudio(ex);
       });
     });
 

@@ -124,20 +124,33 @@
     // Measure the visible split and use its controls, including when the sidebar is gone.
     const guide = $('#onboarding-strip');
     const sidebarToggle = buttonFor(/侧[边栏]|側[邊欄]|⌘\\/);
-    const sidebar = controlled(sidebarToggle) || closestColumn($('[data-tab="study"]'), 228);
-    const queueToggle = buttonFor(/队列|⌘\./);
+    const sidebar = controlled(sidebarToggle) || closestColumn($('[data-tab="study"]'), 220);
+    const queueToggle = $('#queue-toggle');
     const queue = controlled(queueToggle) || closestColumn(
-      [...document.querySelectorAll('h2, h3, header, span, strong')].find(el => el.textContent.startsWith('今日队列')), 256,
+      [...document.querySelectorAll('h2, h3, header, span, strong')].find(el => el.textContent.startsWith('今日队列')), 292,
     );
     const card = $('.flashcard');
     assert('onboarding_overlay_removed', !guide || !rect(guide).width || sidebar?.contains(guide));
     assert('study_queue_loaded', app.views.study.queue.length === 2);
     assert('front_word_visible', $('.word-hero')?.textContent.includes('近づく'));
-    const sr = rect(sidebar), qr = rect(queue), cr = rect(card);
-    assert('three_visible_columns', sr && qr && cr && Math.abs(sr.width - 228) <= 1 &&
-      Math.abs(qr.width - 256) <= 1 && sr.right <= qr.left + 1 && qr.right <= cr.left + 1);
-    assert('inset_glass_sidebar', sidebar && sr.left >= 7 && sr.top >= 7 &&
-      parseFloat(getComputedStyle(sidebar).borderTopLeftRadius) >= 15);
+    const sr = rect(sidebar), cr = rect(card);
+    assert('single_sidebar_with_collapsed_queue', sr.width === 220 && getComputedStyle(queue).width === '292px' && queue.inert &&
+      getComputedStyle(queue).visibility === 'hidden' && sr.right <= cr.left + 1);
+    assert('flush_glass_sidebar', sr.left === 0 && sr.top === 0 && sr.bottom === innerHeight &&
+      parseFloat(getComputedStyle(sidebar).borderTopLeftRadius) === 0);
+    const studyDock = () => $('#pane-study .liquid-dock');
+    const surface = studyDock();
+    const bounds = rect(surface);
+    surface.dispatchEvent(new PointerEvent('pointerover', {bubbles:true, pointerType:'mouse',
+      clientX:bounds.left + 32, clientY:bounds.top + 12}));
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      await eventually('glass_sheen_tracks_pointer', () => surface.classList.contains('has-sheen') &&
+        Math.abs(parseFloat(surface.style.getPropertyValue('--gx')) - 32) < 2);
+    }
+    surface.dispatchEvent(new PointerEvent('pointerleave'));
+    assert('glass_sheen_clears_on_exit', !surface.classList.contains('has-sheen'));
+    assert('study_dock_controls', ['dock-play-btn','study-undo-btn','btn-reveal-main','dock-ai-btn','dock-queue-btn']
+      .every(id => studyDock()?.contains(document.getElementById(id))));
     assert('front_is_editorial_canvas', card && cr.top < innerHeight * 0.28 &&
       getComputedStyle(card).boxShadow === 'none');
     await snapshot('study-front.png');
@@ -151,15 +164,25 @@
         expand.contains(document.elementFromPoint(er.x + er.width / 2, er.y + er.height / 2)));
       if (rect(sidebar).width <= 1) await snapshot('study-collapsed.png');
       key('\\', { metaKey: true });
-      await eventually('sidebar_shortcut_restores_width', () => Math.abs(rect(sidebar).width - 228) <= 1);
+      await eventually('sidebar_shortcut_restores_width', () => Math.abs(rect(sidebar).width - 220) <= 1);
+      assert('expanded_sidebar_focuses_stage', document.activeElement === $('#view-stage'));
     } else {
       assert('sidebar_toggle_available', false);
     }
     if (queue && queueToggle) {
       key('.', { metaKey: true });
-      await eventually('queue_shortcut_collapses', () => rect(queue).width <= 1);
+      await eventually('queue_shortcut_opens', () => !queue.inert && getComputedStyle(queue).visibility === 'visible');
+      key('Escape');
+      assert('escape_dismisses_queue', queue.inert);
+      $('#dock-queue-btn').click();
+      assert('dock_toggles_queue', !queue.inert && $('#dock-queue-btn').getAttribute('aria-expanded') === 'true');
+      $('#view-stage').click();
+      assert('outside_click_dismisses_queue', queue.inert);
       queueToggle.click();
-      await eventually('queue_button_restores_width', () => Math.abs(rect(queue).width - 256) <= 1);
+      $('#queue-close').click();
+      assert('close_button_collapses_queue', queue.inert);
+      queueToggle.click();
+      await eventually('queue_button_restores_drawer', () => !queue.inert && rect(queue).width === 292);
       $('#queue-list [data-study-index="1"]').click();
       assert('queue_click_selects_second_card', app.views.study.currentCard.id === 'qa-2' &&
         $('#queue-list [aria-current=step]').dataset.studyIndex === '1');
@@ -172,8 +195,8 @@
         await eventually(`study_mode_${mode}`, () => app.views.study.mode === mode);
         if (mode !== 'meaning') {
           const visibleQueue = controlled(buttonFor(/队列|⌘\./)) || queue;
-          assert(`${mode}_queue_hides_answers`, visibleQueue.innerText.includes('拍') &&
-            !/近づく|手掛かり|ちかづく|てがかり/.test(visibleQueue.innerText));
+          assert(`${mode}_queue_hides_answers`, visibleQueue.textContent.includes('拍') &&
+            !/近づく|手掛かり|ちかづく|てがかり/.test(visibleQueue.textContent));
         }
         if (mode === 'choice') {
           await eventually('choice_mode_renders_options', () => document.querySelectorAll('.choice-opt').length >= 2);
@@ -194,30 +217,52 @@
 
     assert('study_ignores_system_shortcuts', ['m', 'f', 'r'].every(k =>
       !app.views.study.handleKeydown(new KeyboardEvent('keydown', { key: k, metaKey: true }))));
+    const frontDock = studyDock(), dockBounds = rect(frontDock);
     // 2. Space Reveal + Pitch Contour + Ruby Furigana
     window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
     await sleep(140);
     assert('card_revealed_by_space', app.views.study.revealed === true);
+    assert('flip_preserves_outer_dock', frontDock === studyDock() && Math.abs(rect(frontDock).y - dockBounds.y) < 1 &&
+      rect(frontDock).height === dockBounds.height && frontDock.querySelectorAll('[data-rate]').length === 4);
     assert('pitch_diagram_rendered', Boolean(document.querySelector('.mora-track')) && Boolean(document.querySelector('.mora-drop')));
     assert('ruby_furigana_rendered', Boolean(document.querySelector('ruby rt')));
     await snapshot('study-back.png');
+
+    // Real HTML audio completion drives the equalizer even with providers isolated.
+    const header = Uint8Array.from(atob('UklGRiR9AABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQB9AAA='), ch => ch.charCodeAt(0));
+    const clip = URL.createObjectURL(new Blob([header, new Uint8Array(32000)], {type:'audio/wav'}));
+    async function checkPlayback(name, row, example) {
+      const audio = example.audioUrl;
+      try {
+        example.audioUrl = clip;
+        row.click();
+        await eventually(name + '_active', () => window.KotobaSetup.isPlaying(example) && row.matches('.is-playing-ex') &&
+          row.querySelectorAll('.ex-eq i').length === 3 && getComputedStyle(row).backgroundColor === 'rgb(10, 132, 255)');
+        await eventually(name + '_ended', () => !window.KotobaSetup.isPlaying(example) && !row.matches('.is-playing-ex'));
+      } finally { example.audioUrl = audio; }
+    }
+    await checkPlayback('study_example', $('.example-item[data-ex-idx="0"]'),
+      app.views.study.currentCard.examples.find(ex => !['変','関'].includes(ex.type)));
 
     // 3. FSRS Rating (Good = 3) & Undo (Z)
     window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', bubbles: true }));
     await sleep(150);
     assert('next_card_advanced', app.views.study.currentCard?.id === 'qa-2');
-    assert('rated_card_in_completed_queue', queue.innerText.includes('今日已完成') && queue.innerText.includes('近づく'));
+    assert('rated_card_in_completed_queue', queue.textContent.includes('今日已完成') && queue.textContent.includes('近づく'));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true }));
     await sleep(150);
     assert('undo_restored_card', app.views.study.currentCard?.id === 'qa-1');
 
-    assert('undo_removes_completed_row', !queue.innerText.includes('今日已完成'));
+    assert('undo_removes_completed_row', !queue.textContent.includes('今日已完成'));
 
     // 4. Japanese IME dictation (⌘2)
     await app.switchTab('dictation');
     await sleep(150);
-    const blindQueue = () => queue.innerText.includes('拍') && !/近づく|手掛かり|ちかづく|てがかり/.test(queue.innerText);
+    const blindQueue = () => queue.textContent.includes('拍') && !/近づく|手掛かり|ちかづく|てがかり/.test(queue.textContent);
     assert('word_dictation_queue_is_blind', blindQueue());
+    const dictDock = () => $('#pane-dictation .liquid-dock');
+    assert('dictation_dock_controls', ['dock-dict-play','dock-dict-sent','dict-hint-btn','dict-submit-btn','dict-giveup-btn','dock-queue-btn']
+      .every(id => dictDock()?.contains(document.getElementById(id))));
     const dictInput = document.getElementById('dict-input');
     assert('dictation_ime_input_mounted', Boolean(dictInput));
     assert('mora_rhythm_dots_rendered', document.querySelectorAll('.mora-dot').length === 4, 'ち・か・づ・く = 4 morae');
@@ -243,6 +288,9 @@
     await sleep(120);
     assert('kana_only_tier_graded', app.views.dictation.checked?.status === 'kana_only');
     assert('retype_box_visible', Boolean(document.getElementById('dict-retype-input')));
+    assert('dictation_review_actions_in_dock', dictDock().contains($('#dict-retype-input')) && dictDock().contains($('#dict-next-btn')));
+    await checkPlayback('dictation_example', $('#dict-res-ex'), app.views.dictation.getCardRegularExamples(app.views.dictation.currentCard)[0]);
+    URL.revokeObjectURL(clip);
     await snapshot('dictation-checked.png');
 
     // Retype full Kanji word '近づく' -> should advance to qa-2!
@@ -314,6 +362,11 @@
     // 5. Reader & Command Palette smoke check
     await app.switchTab('reader');
     await sleep(100);
+    assert('reader_shelf_initially_closed', $('.reader-shelf').inert && $('#btn-toggle-shelf').getAttribute('aria-expanded') === 'false');
+    $('#btn-toggle-shelf').click();
+    assert('reader_shelf_floats', !$('.reader-shelf').inert && getComputedStyle($('.reader-shelf')).position === 'absolute');
+    $('#reader-paper').click();
+    assert('reader_shelf_dismisses_outside', $('.reader-shelf').inert);
     await app.views.reader.lookupSelection('近づく', '駅に近づく。');
     await sleep(120);
     assert('reader_local_hit', (app.views.reader.lookupState?.localMatches?.length || 0) >= 1);
@@ -332,7 +385,13 @@
     $('#lex-mask-meaning').click();
     assert('lexicon_mask_meaning_toggles', $('#lex-mask-meaning').getAttribute('aria-pressed') === 'true' &&
       document.querySelectorAll('.lex-row-meaning.is-masked').length >= 1);
-    $('#lex-mask-meaning').click();
+    const lexList = $('#lex-list'), lexRows = [...lexList.querySelectorAll('.lex-row')];
+    const mask = $('#lex-mask-meaning');
+    lexRows[1].click(); lexRows[0].click();
+    assert('lexicon_selection_updates_in_place', lexList.firstElementChild === lexRows[0] &&
+      mask === $('#lex-mask-meaning') && lexRows[0].classList.contains('active') &&
+      !lexRows[0].querySelector('.lex-row-meaning.is-masked') && !!lexRows[1].querySelector('.lex-row-meaning.is-masked'));
+    mask.click();
     await snapshot('lexicon-list.png');
     $('#lex-listen-btn').click();
     await eventually('listen_player_opens_card_view', () => !!$('#kotoba-listen-dialog[open]') && !!$('#listen-card-surface'));
@@ -355,7 +414,7 @@
     await eventually('lexicon_search_selects_match', () => document.querySelectorAll('.lex-row').length === 1 &&
       $('.lex-row.active .lex-word')?.textContent === '近づく');
     assert('lexicon_list_and_inspector', $('#lex-inspector')?.innerText.includes('靠近') && !!$('#lex-edit-btn'));
-    assert('lexicon_preserves_search_input', lexSearch === $('#lex-search-input') && !rect(queue).width);
+    assert('lexicon_preserves_search_input', lexSearch === $('#lex-search-input') && queue.inert);
     await snapshot('lexicon.png');
     $('#lex-edit-btn').click();
     assert('lexicon_editor_opens_selected_word', $('#ed-word')?.value === '近づく');
@@ -502,12 +561,17 @@
       app.activeTab === 'settings' && $('#pref-readerFontSize')?.value === '23');
 
     const themeSelect = $('#pref-theme');
+    key('l', {metaKey: true, shiftKey: true});
+    await eventually('keyboard_theme_syncs_preferences', () => themeSelect.value === 'paper' && document.documentElement.dataset.theme === 'paper');
+    key('l', {metaKey: true, shiftKey: true});
+    await eventually('keyboard_theme_syncs_back', () => themeSelect.value === 'dark');
     assert('settings_offers_all_three_themes', [...themeSelect.options].map(option => option.value).join(',') === 'dark,paper,rim');
     await eventually('rim_badge_art_loaded', () => $('#pref-plan img[src="assets/rim-listen.png"]')?.naturalWidth > 0);
     const rimBadge = $('.pref-rim-badge');
     assert('rim_is_opt_in', themeSelect.value === 'dark' && rimBadge.getAttribute('aria-pressed') === 'false');
     rimBadge.click();
     await eventually('badge_selects_rim', () => themeSelect.value === 'rim' && rimBadge.getAttribute('aria-pressed') === 'true');
+    assert('rim_theme_crossfades', document.documentElement.classList.contains('theme-transitioning'));
     editSetting(themeSelect, 'paper');
     await eventually('settings_can_leave_rim', async () => document.documentElement.dataset.theme === 'paper' &&
       rimBadge.getAttribute('aria-pressed') === 'false' && (await callNative('bootstrap')).settings.theme === 'paper');
@@ -536,6 +600,11 @@
     $('#palette-input').dispatchEvent(new Event('input', { bubbles: true }));
     await sleep(160);
     assert('palette_found_card', app.palette.items.some((it) => it.type === 'card' && it.card.word === '手掛かり'));
+    const resultRow = $('.palette-item.active');
+    key('ArrowDown', {}, $('#palette-input'));
+    assert('spotlight_preserves_result_nodes', resultRow.isConnected);
+    key('ArrowUp', {}, $('#palette-input'));
+    assert('spotlight_active_and_inert', $('#app').inert && getComputedStyle($('.palette-item.active')).backgroundColor === 'rgb(10, 132, 255)');
     await snapshot('palette.png');
     app.palette.close();
 
@@ -574,8 +643,8 @@
     await snapshot('english-study.png');
     await app.switchTab('dictation');
     $('[data-drill="word"]').click();
-    assert('english_blind_queue_letters_and_phrase', $('#queue-list').innerText.includes('9 字母') &&
-      $('#queue-list').innerText.includes('2 词 · 8 字母') && !/ephemeral|take part|拍/.test($('#queue-list').innerText));
+    assert('english_blind_queue_letters_and_phrase', $('#queue-list').textContent.includes('9 字母') &&
+      $('#queue-list').textContent.includes('2 词 · 8 字母') && !/ephemeral|take part|拍/.test($('#queue-list').textContent));
     const meaningToggle = $('#dict-always-meaning');
     meaningToggle.click();
     await eventually('english_immediate_meaning_persisted', async () => (await callNative('bootstrap')).settings.dictationAlwaysMeaning === 'true' &&
@@ -810,6 +879,7 @@
     const oldBook = (await callNative('getBook',{bookId:tempBook.id})).book;
     assert('scroll_saved_to_original_book', oldBook.readingChapter === 1 && oldBook.readingScroll === 120 &&
       (await callNative('getBook',{bookId:nextBook.id})).book.readingScroll === nextBook.readingScroll);
+    if ($('.reader-shelf').inert) $('#btn-toggle-shelf').click();
     $('#btn-paste-text').click();
     key('Escape',{},$('#paste-body-input'));
     assert('escape_closes_paste_from_textarea', !$('#paste-text-modal'));

@@ -17,7 +17,8 @@ export class ReaderView {
     this.books = [];
     this.activeBook = null;
     this.chapterIdx = 0;
-    this.shelfCollapsed = iosShell;
+    this.shelfCollapsed = true;
+    this.bookRequestId = 0;
     this.lookupState = null; // { text, sentence, localMatches, systemDefinition, lemmas }
     this.pasteModalOpen = false;
   }
@@ -52,11 +53,11 @@ export class ReaderView {
   }
 
   async openBook(bookId, doRender = true) {
-    const request = this.bookRequest = (this.bookRequest || 0) + 1;
+    const request = ++this.bookRequestId;
     try {
       await this.flushScroll();
       const res = await rpc('getBook', { bookId });
-      if (request !== this.bookRequest) return;
+      if (request !== this.bookRequestId) return;
       if (res?.book) {
         this.activeBook = res.book;
         this.chapterIdx = Math.min(
@@ -68,6 +69,7 @@ export class ReaderView {
         if (doRender) this.render();
       }
     } catch (err) {
+      if (request !== this.bookRequestId) return;
       showToast(`打开文档失败：${err.message || err}`, 'error');
     }
   }
@@ -167,6 +169,14 @@ export class ReaderView {
       return true;
     }
     return false;
+  }
+
+  setShelfCollapsed(collapsed) {
+    this.shelfCollapsed = collapsed;
+    this.container.querySelector('.reader-layout')?.classList.toggle('shelf-collapsed', collapsed);
+    const shelf = this.container.querySelector('.reader-shelf');
+    if (shelf) shelf.inert = collapsed;
+    this.shelfToggle?.setAttribute('aria-expanded', String(!collapsed));
   }
 
   closePaste() {
@@ -317,7 +327,7 @@ export class ReaderView {
 
     this.container.innerHTML = `
       <div class="reader-layout ${this.shelfCollapsed ? 'shelf-collapsed' : ''}">
-        <aside class="reader-shelf">
+        <aside class="reader-shelf" ${this.shelfCollapsed ? 'inert' : ''}>
           <div class="shelf-head">
             <span class="sec-title">书架 (${this.books.length})</span>
             <div class="row-gap-xs">
@@ -411,10 +421,8 @@ export class ReaderView {
       this.render();
       setTimeout(() => this.container.querySelector('#paste-title-input')?.focus(), 20);
     });
-    this.container.querySelector('#btn-toggle-shelf')?.addEventListener('click', () => {
-      this.shelfCollapsed = !this.shelfCollapsed;
-      this.render();
-    });
+    this.shelfToggle = this.container.querySelector('#btn-toggle-shelf');
+    this.shelfToggle?.addEventListener('click', () => this.setShelfCollapsed(!this.shelfCollapsed));
     this.container.querySelector('#btn-font-dec')?.addEventListener('click', () => {
       this.savePreference('readerFontSize', Math.max(14, this.fontSize - 2));
     });
@@ -442,7 +450,7 @@ export class ReaderView {
     this.container.querySelectorAll('.shelf-item[data-book-id]').forEach((el) => {
       el.addEventListener('click', (e) => {
         if (e.target.closest('.shelf-del-btn')) return;
-        if (iosShell) this.shelfCollapsed = true;
+        this.shelfCollapsed = true;
         this.openBook(el.dataset.bookId);
       });
     });

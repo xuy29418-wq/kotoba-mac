@@ -10,6 +10,14 @@ final class Providers {
     private let http: ProviderHTTP
     private let cache = ProviderAudioCache()
     @MainActor private lazy var playback = ProviderPlayback()
+    @MainActor var onSpeechStart: (@MainActor (UInt64, Int) -> Void)? {
+        get { playback.onSpeechStart }
+        set { playback.onSpeechStart = newValue }
+    }
+    @MainActor var onSpeechEnd: (@MainActor (UInt64) -> Void)? {
+        get { playback.onSpeechEnd }
+        set { playback.onSpeechEnd = newValue }
+    }
     private static var runningQA: Bool {
         CommandLine.arguments.contains("--qa") || CommandLine.arguments.contains("--self-test")
     }
@@ -176,9 +184,9 @@ final class Providers {
         }
         if cacheOnly { throw fail("请先选择 AI 语音再预缓存。") }
         let waitEnded = args.flag("waitEnded")
-        try await playback.speak(text, config: config, isolated: http.isolated, lang: lang, waitEnded: waitEnded)
+        let speechID = try await playback.speak(text, config: config, isolated: http.isolated, lang: lang, waitEnded: waitEnded, request: args.int("playbackRequest"))
         if !cacheOnly, token != playback.generation { return ["cancelled": true] }
-        return [
+        var result: Row = [
             "spoken": true,
             "waited": waitEnded,
             "rate": config.rate,
@@ -187,6 +195,8 @@ final class Providers {
             "notice": notice,
             "mocked": http.isolated,
         ]
+        if let speechID { result["speechID"] = speechID }
+        return result
     }
     static func dictionary(_ term: String) -> [String: Any] {
         let text = String(term.prefix(150))

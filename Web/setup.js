@@ -37,6 +37,29 @@ export const speechDefaults = {
 const player = new Audio();
 if (iosShell && navigator.audioSession) navigator.audioSession.type = 'playback';
 let sequence = 0;
+let playingItem = null;
+let playbackRequest = 0;
+let activeSpeech = null;
+const pendingSpeech = new Map();
+
+function setPlaying(item) {
+  if (playingItem === item) return;
+  playingItem = item;
+  window.dispatchEvent?.(new Event('kotoba-playback-change'));
+}
+
+window.addEventListener('kotoba-speech-started', ({detail}) => {
+  const item = pendingSpeech.get(detail.request);
+  if (!item) return;
+  activeSpeech = detail;
+  setPlaying(item);
+});
+window.addEventListener('kotoba-speech-ended', ({detail}) => {
+  if (activeSpeech?.speechID !== detail) return;
+  pendingSpeech.delete(activeSpeech.request);
+  activeSpeech = null;
+  setPlaying(null);
+});
 let sheet;
 let opening;
 const sample = 'こんにちは、今日も一緒に日本語を勉強しましょう';
@@ -47,6 +70,9 @@ let cancelSpeech;
 
 function stop() {
   sequence += 1;
+  activeSpeech = null;
+  pendingSpeech.clear();
+  setPlaying(null);
   cancelFile?.();
   cancelSpeech?.();
   if (windowsShell) window.speechSynthesis?.cancel();
@@ -56,12 +82,15 @@ function stop() {
   return rpc('providerStop').catch(() => {});
 }
 
-function playFile(result, waitEnded, preview = false) {
+function playFile(result, item, waitEnded, preview = false) {
   const url = result.audioDataUrl || result.audioUrl;
   if (!url) return Promise.resolve(false);
   return new Promise(resolve => {
     const timeout = preview ? setTimeout(() => { player.pause(); finish(false); }, 30000) : undefined;
+    let finished = false;
     function finish(ok) {
+      finished = true;
+      if (playingItem === item) setPlaying(null);
       clearTimeout(timeout);
       player.removeEventListener('ended', ended);
       player.removeEventListener('error', failed);
@@ -72,7 +101,7 @@ function playFile(result, waitEnded, preview = false) {
     const failed = () => finish(false);
     cancelFile = failed;
     player.addEventListener('error', failed, { once: true });
-    if (waitEnded) player.addEventListener('ended', ended, { once: true });
+    player.addEventListener('ended', ended, { once: true });
     let src = url.startsWith('data:') ? url : audioURL(url);
     if (preview && /^https?:\/\/kotoba\.localhost\//.test(src)) {
       const fresh = new URL(src);
@@ -80,14 +109,17 @@ function playFile(result, waitEnded, preview = false) {
       src = fresh.href;
     }
     player.src = src;
-    player.play().then(() => { if (!waitEnded) finish(true); }, failed);
+    player.play().then(() => {
+      if (!finished) setPlaying(item);
+      if (!waitEnded) resolve(true);
+    }, failed);
   });
 }
 
 const speechText = item => (item.word || item.kanji || item.reading || '').replace(/<[^>]+>/g, '');
 
 // WebView2 can populate voices asynchronously, especially on first launch.
-async function browserSpeech(speech, diagnostic, token) {
+async function browserSpeech(speech, diagnostic, token, item) {
   const synth = window.speechSynthesis;
   const locales = speech.locale === 'ja-JP' ? ['ja-JP'] :
     [speech.locale, speech.locale === 'en-GB' ? 'en-US' : 'en-GB'];
@@ -125,6 +157,7 @@ async function browserSpeech(speech, diagnostic, token) {
     utterance.lang = voice.lang;
     utterance.rate = speech.rate;
     function finish(error) {
+      if (playingItem === item) setPlaying(null);
       clearTimeout(timer);
       cancelSpeech = undefined;
       utterance.onstart = utterance.onend = utterance.onerror = null;
@@ -135,6 +168,7 @@ async function browserSpeech(speech, diagnostic, token) {
     }
     let timer = setTimeout(() => finish('未开始播放'), 6000);
     utterance.onstart = () => {
+      if (token === sequence) setPlaying(item);
       clearTimeout(timer);
       timer = setTimeout(() => finish('播放超时'), 15000 + speech.text.length * 1500);
     };
@@ -145,30 +179,34 @@ async function browserSpeech(speech, diagnostic, token) {
   });
 }
 
-async function playItems(items, preview, waitAll = false, onQueuedSpeech = null) {
+async function playItems(items, preview, waitAll = false, onQueuedSpeech = null, defaultLang = 'auto') {
   if (!items.length) return false;
   const stopped = stop();
   const token = sequence;
   let queued = false;
   for (const [i, item] of items.entries()) {
     const waitEnded = Boolean(preview) || Boolean(waitAll) || i < items.length - 1;
+    const request = ++playbackRequest;
+    let queuedNative = false;
     try {
       await stopped;
       if (sequence !== token) return false;
-      if (!queued && await playFile(item, waitEnded, preview)) continue;
+      if (!queued && await playFile(item, item, waitEnded, preview)) continue;
       if (sequence !== token) return false;
       const method = preview ? 'providerPreview' : 'tts';
       const text = preview ? '' : speechText(item);
-      const lang = item.lang || 'auto';
+      const lang = item.lang || defaultLang;
       const args = preview ? { ...preview } : { text, lang };
       if (!preview && waitAll && !windowsShell) args.waitEnded = true;
+      args.playbackRequest = request;
+      pendingSpeech.set(request, item);
       if (queued) Object.assign(args, { queue: true, systemOnly: true });
       if (windowsShell) args.webSpeechFallback = true;
       let result = await rpc(method, args);
       if (sequence !== token || result.cancelled) return false;
       if (result.notice) showToast(result.notice, 'info', 3600);
       if (!result.spoken && !result.systemSpeechError) {
-        if (await playFile(result, waitEnded, preview)) continue;
+        if (await playFile(result, item, waitEnded, preview)) continue;
         if (sequence !== token) return false;
         if (preview) throw Error('试听音频无法播放，请检查音频格式和声音输出设备。');
         showToast('音频无法播放，已切换到系统语音。', 'info');
@@ -176,12 +214,13 @@ async function playItems(items, preview, waitAll = false, onQueuedSpeech = null)
         if (sequence !== token || result.cancelled) return false;
       }
       if (windowsShell && result.systemSpeechError) {
-        if (!await browserSpeech(result.speech, result.systemSpeechError, token)) return false;
+        if (!await browserSpeech(result.speech, result.systemSpeechError, token, item)) return false;
       } else if (!result.spoken) {
         throw Error('未能开始朗读，请检查语音设置。');
       }
       // Apple speech without waitEnded acknowledges enqueue; with waitEnded it resolves on didFinish.
       if (!windowsShell && result.spoken && !result.waited) {
+        queuedNative = Boolean(result.speechID);
         queued = true;
         onQueuedSpeech?.({ text, lang, rate: result.rate });
       }
@@ -190,6 +229,14 @@ async function playItems(items, preview, waitAll = false, onQueuedSpeech = null)
       if (preview) throw err;
       showToast(err.message || String(err), 'warn', 5500);
       return false;
+    } finally {
+      if (!queuedNative) {
+        pendingSpeech.delete(request);
+        if (activeSpeech?.request === request) {
+          activeSpeech = null;
+          setPlaying(null);
+        }
+      }
     }
   }
   return token === sequence;
@@ -200,7 +247,7 @@ function play(item, options = {}) {
 }
 
 export function playSequence(items, options = {}) {
-  return playItems(items.filter(Boolean), undefined, Boolean(options.waitEnded), options.onQueuedSpeech || null);
+  return playItems(items.filter(Boolean), undefined, Boolean(options.waitEnded), options.onQueuedSpeech || null, options.lang);
 }
 
 const domesticMiniMaxURLs = ['https://api.minimaxi.com/v1', 'https://api.minimax.cn/v1'];
@@ -617,6 +664,8 @@ async function open({ onboarding = false } = {}) {
 
 export const KotobaSetup = {
   open, play, playSequence, stop,
+  getPlayingItem: () => playingItem,
+  isPlaying: item => !!item && playingItem === item,
   maybeOpen(wasEmptyBeforeSeed, status) {
     if (wasEmptyBeforeSeed && !status?.setupComplete && !status?.chatReady) return open({ onboarding: true });
   },

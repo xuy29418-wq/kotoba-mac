@@ -1,7 +1,9 @@
 // Raycast-style Global Command Palette (⌘K): instant 7,800+ lexicon search + quick actions.
 
 import { iosShell, rpc, isImeComposing, playCardAudio } from './bridge.js';
-import { ICON_SEARCH, escapeHtml, renderPitchDiagram } from './japanese.js';
+import { ICON_SEARCH, escapeHtml } from './japanese.js';
+import { phonetics } from './language.js';
+import { prefersReducedMotion } from './chrome.js';
 
 export class CommandPalette {
   constructor({ getActions, onInspectCard }) {
@@ -59,13 +61,13 @@ export class CommandPalette {
         e.preventDefault();
         if (this.items.length) {
           this.selectedIndex = (this.selectedIndex + 1) % this.items.length;
-          this.renderList();
+          this.updateActiveRow();
         }
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         if (this.items.length) {
           this.selectedIndex = (this.selectedIndex - 1 + this.items.length) % this.items.length;
-          this.renderList();
+          this.updateActiveRow();
         }
       } else if (!iosShell && e.key === ' ' && this.items[this.selectedIndex]?.type === 'card') {
         e.preventDefault();
@@ -86,10 +88,13 @@ export class CommandPalette {
     this.previousFocus = document.activeElement;
     this.isOpen = true;
     this.el.classList.remove('hidden');
+    const appEl = document.getElementById('app');
+    if (appEl) appEl.inert = true;
     this.input.value = initialQuery;
     this.selectedIndex = 0;
     this.refreshResults();
     setTimeout(() => {
+      if (!this.isOpen) return;
       this.input.focus();
       this.input.select();
     }, 20);
@@ -98,6 +103,9 @@ export class CommandPalette {
   close() {
     this.isOpen = false;
     this.el.classList.add('hidden');
+    const appEl = document.getElementById('app');
+    const sm = document.getElementById('shortcuts-modal');
+    if (appEl && (!sm || sm.classList.contains('hidden'))) appEl.inert = false;
     this.previousFocus?.focus({ preventScroll: true });
   }
 
@@ -142,7 +150,7 @@ export class CommandPalette {
           <div class="palette-item ${active}" data-idx="${idx}">
             <div class="palette-item-main">
               <span class="palette-word">${escapeHtml(c.word)}</span>
-              ${renderPitchDiagram(c.reading, c.pitch)}
+              ${phonetics(c)}
               ${c.pos ? `<span class="tag-subtle">${escapeHtml(c.pos)}</span>` : ''}
             </div>
             <div class="palette-item-right">
@@ -176,6 +184,16 @@ export class CommandPalette {
 
     const activeRow = this.listEl.querySelector('.palette-item.active');
     activeRow?.scrollIntoView({ block: 'nearest' });
+  }
+
+  updateActiveRow() {
+    let activeRow = null;
+    this.listEl.querySelectorAll('.palette-item').forEach((r, i) => {
+      const isAct = i === this.selectedIndex;
+      r.classList.toggle('active', isAct);
+      if (isAct) activeRow = r;
+    });
+    activeRow?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }
 
   activate(idx) {

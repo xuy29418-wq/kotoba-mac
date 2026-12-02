@@ -53,7 +53,9 @@ export function manageDecks(app) {
     const {deckId} = await rpc('saveDeck',{ id:select.value, ...values(find) });
     d.close(); await app.refreshSummary(); await app.selectDeck(deckId);
   });
-  action('#deck-export', () => rpc('exportDeck', {id:select.value}));
+  action('#deck-export', async () => {
+    if ((await rpc('exportDeck', {id:select.value}))?.saved) showToast('词书已导出', 'success');
+  });
   action('#deck-delete', async () => {
     const b = find('#deck-delete');
     if (b.dataset.confirm !== select.value) {

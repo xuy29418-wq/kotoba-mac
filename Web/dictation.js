@@ -2,8 +2,8 @@ import { practiceCardsById, practiceItem, roundId, summaryMarkup } from './sessi
 import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js';
 // ⌘2 Japanese IME Dictation & Final-Exam Conjugation Drill — Crafted for macOS Japanese IME.
 
-import { icon, publishToolbar } from './chrome.js';
-import { modifierLabel, dictationKeys, isReplayKey, iosShell, haptic, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { icon, publishToolbar, floatingDock, exampleIndicator, queueControl } from './chrome.js';
+import { modifierLabel, dictationKeys, isReplayKey, iosShell, haptic, stopAudio, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -46,6 +46,7 @@ export class DictationView {
     this.mockOffset = 0;
     this.shownAt = 0;
     this.isPlaying = false;
+    window.addEventListener('kotoba-playback-change', () => this.syncPlayback());
     this.imeActive = false;
   }
 
@@ -247,33 +248,33 @@ export class DictationView {
   }
 
   async gradeMockQuiz() {
-    if (this.archiving || this.mockResults || !this.mockItems.length) return;
-    const prevDrill = this.drillType;
-    this.drillType = 'word'; // reuse exact word evaluator
-    const results = this.mockItems.map((card, i) => {
-      const typed = (this.mockAnswers[i] || '').trim();
-      if (!typed) return { card, typed: '', status: 'miss', expected: card.word, diffHtml: '<span class="diff-miss">未填</span>' };
-      const { status, expected } = this.evaluateInput(typed, card);
-      return {
-        card,
-        typed,
-        status,
-        expected,
-        diffHtml: this.buildCharDiff(typed.normalize('NFKC'), expected),
-      };
-    });
-    this.drillType = prevDrill;
-    this.mockResults = results;
-    this.entries = results.map(r=>practiceItem(r.card,r.status,r.typed));
-    await this.archive(this.persist());
+    if (this.savingGrade || this.archiving || this.mockResults || !this.mockItems.length) return;
+    try {
+      const results = this.mockItems.map((card, i) => {
+        const typed = (this.mockAnswers[i] || '').trim();
+        if (!typed) return { card, typed: '', status: 'miss', expected: card.word, diffHtml: '<span class="diff-miss">未填</span>' };
+        const { status, expected } = this.evaluateInput(typed, card);
+        return {
+          card,
+          typed,
+          status,
+          expected,
+          diffHtml: this.buildCharDiff(typed.normalize('NFKC'), expected),
+        };
+      });
+      this.entries = results.map(r=>practiceItem(r.card,r.status,r.typed));
+      this.mockResults = results;
+      this.savingGrade = this.archive(this.persist());
+      await this.savingGrade;
+    } finally {
+      this.savingGrade = null;
+    }
   }
 
   async triggerWordAudio() {
     const card = this.currentCard;
     if (!card) return;
-    this.setPlayingPulse(true);
     await playCardAudio(card);
-    setTimeout(() => this.setPlayingPulse(false), 680);
   }
 
   async triggerSentenceAudio(card = this.currentCard) {
@@ -282,20 +283,19 @@ export class DictationView {
       showToast('当前词条暂无例句音频', 'info', 1200);
       return;
     }
-    this.setPlayingPulse(true);
-    await playExampleAudio(ex0, { fallbackTts: true });
-    setTimeout(() => this.setPlayingPulse(false), 900);
+    await playExampleAudio(ex0);
   }
 
-  setPlayingPulse(active) {
-    this.isPlaying = active;
-    const btn = this.container.querySelector('#dict-wave-btn');
-    btn?.classList.toggle('is-playing', active);
+  syncPlayback() {
+    const example = this.getCardRegularExamples(this.currentCard)[0];
+    this.container.querySelector('#dict-res-ex')?.classList.toggle('is-playing-ex', !!window.KotobaSetup?.isPlaying(example));
+    this.isPlaying = !!window.KotobaSetup?.isPlaying(this.currentCard);
+    this.container.querySelector('#dict-wave-btn, #dock-dict-play')?.classList.toggle('is-playing', this.isPlaying);
   }
 
   presentCurrent() {
     const card = this.currentCard;
-    if (!card) return;
+    if (!card || this.container?.classList?.contains('hidden-pane')) return;
     this.shownAt = performance.now();
     this.imeActive = false;
     this.triggerWordAudio();
@@ -307,6 +307,10 @@ export class DictationView {
     const maxLevel = this.drillType === 'conjugation' && this.currentCard?.lang !== 'en' ? 2 : 3;
     if (this.hintLevel < maxLevel) {
       this.hintLevel += 1;
+      if (this.alwaysShowMeaning && this.drillType === 'word') {
+        if (this.currentCard.lang === 'en' && this.hintLevel === 2) this.hintLevel = 3;
+        if (this.currentCard.lang !== 'en' && this.hintLevel === 1) this.hintLevel = 2;
+      }
       this.persist();
       if (iosShell) {
         this.container.querySelector('.dict-live-hints').innerHTML = this.renderProgressiveHints(this.currentCard);
@@ -492,6 +496,7 @@ export class DictationView {
 
   nextCard() {
     if (this.savingGrade) return;
+    stopAudio();
     if (this.index + 1 < this.items.length) {
       this.index += 1;
       this.draft = '';
@@ -580,7 +585,7 @@ export class DictationView {
       const target = this.currentTargetConj?.kanji || card.word;
       const skeleton = target.split(/\s+/).map(w => Array.from(w).map((c,i) => i === 0 || i === w.length - 1 ? c : '_').join(' ')).join('　');
       return `<div class="hint-stack">${this.hintLevel >= 1 ? `<div class="hint-line hint-skeleton">${escapeHtml(skeleton)}</div>` : ''}
-        ${this.hintLevel >= 2 || this.alwaysShowMeaning ? `<div class="hint-line hint-meaning">${escapeHtml(card.pos)} · ${escapeHtml(card.meaning)}</div>` : ''}
+        ${this.drillType !== 'conjugation' && (this.hintLevel >= 2 || this.alwaysShowMeaning) ? `<div class="hint-line hint-meaning">${escapeHtml(card.pos)} · ${escapeHtml(card.meaning)}</div>` : ''}
         ${this.hintLevel >= 3 ? `<div class="hint-line">${escapeHtml(target[0])} … ${escapeHtml(target.at(-1))} ${phonetics(card)}</div>` : ''}</div>`;
     }
     if (this.drillType === 'conjugation') {
@@ -608,7 +613,7 @@ export class DictationView {
 
     const ex0 = this.getCardRegularExamples(card)[0];
     const blocks = [];
-    if (this.hintLevel === 1) blocks.push(`<div class="hint-line">${splitMorae(card.reading || card.word).map(()=>'●').join(' · ')}</div>`);
+    if (this.hintLevel === 1 && !this.alwaysShowMeaning) blocks.push(`<div class="hint-line">${splitMorae(card.reading || card.word).map(()=>'●').join(' · ')}</div>`);
     if (this.hintLevel >= 2 || this.alwaysShowMeaning) {
       blocks.push(`
         <div class="hint-line hint-meaning">
@@ -616,6 +621,10 @@ export class DictationView {
           <span>${escapeHtml(card.meaning)}</span>
         </div>
       `);
+    }
+    if (this.alwaysShowMeaning && this.hintLevel >= 2 && card.reading) {
+      const morae = splitMorae(card.reading);
+      blocks.push(`<div class="hint-line hint-skeleton">${escapeHtml(morae.map((m,i) => i ? '＿' : m).join(' '))}</div>`);
     }
     if (this.hintLevel >= 3 && ex0?.kanji) {
       blocks.push(`
@@ -625,7 +634,7 @@ export class DictationView {
         </div>
       `);
     }
-    if (this.hintLevel >= 3 && card.reading) {
+    if (this.hintLevel >= 3 && card.reading && !this.alwaysShowMeaning) {
       blocks.push(`
         <div class="hint-line hint-reading">
           <span class="tag-accent">假名提示</span>
@@ -738,8 +747,8 @@ export class DictationView {
         </div>
         ${this.saved ? `<div class="resume-line"><strong>✓ 本轮学习已存档</strong><button id="dict-record">查看存档</button><button id="dict-reset">重新开始</button></div>` :
           this.resume ? `<div class="resume-line"><span>已续接上次进度 · 第 ${this.drillType==='mock'?this.mockFocusIdx+1:this.index+1} / ${this.drillType==='mock'?this.mockItems.length:this.items.length} 题</span><button id="dict-reset">重新开始</button></div>` : ''}
-        ${card ? `<div class="action-group" data-toolbar="actions">
-          <button id="dict-toolbar-play" title="重听当前词">${ICON_SPEAKER}</button>
+        ${card && (iosShell || (this.drillType === 'mock' ? this.mockItems.length : this.checked)) ? `<div class="action-group" data-toolbar="actions">
+          ${iosShell ? `<button id="dict-toolbar-play" title="重听当前词">${ICON_SPEAKER}</button>` : ''}
           ${(this.drillType === 'mock' ? this.mockItems.length : this.checked) ? `<button id="dict-toolbar-ai" title="AI 助教">${icon('tutor')}<span>AI 助教</span></button>` : ''}
         </div>` : ''}
         ${!this.mockResults || this.drillType !== 'mock' ? `<div class="stage-meta-bar">
@@ -879,7 +888,7 @@ export class DictationView {
                   ${ex0 ? `
                     <div class="example-item" id="dict-res-ex">
                       <div class="example-jp">
-                        <span class="ex-play-dot">▶</span>
+                        ${iosShell ? '<span class="ex-play-dot">▶</span>' : exampleIndicator}
                         <span>${exampleText(card, ex0)}</span>
                       </div>
                       ${ex0.meaning ? `<div class="example-zh">${escapeHtml(ex0.meaning)}</div>` : ''}
@@ -903,8 +912,42 @@ export class DictationView {
     `;
 
     if (iosShell) this.mountPhoneDock();
+    else this.mountDesktopDock();
+    this.syncPlayback();
     this.bindEvents();
     publishToolbar(this.container);
+  }
+
+  mountDesktopDock() {
+    const shell = this.container.querySelector('.dictation-shell');
+    const mock = this.drillType === 'mock';
+    const card = mock ? this.mockItems[this.mockFocusIdx] : this.currentCard;
+    if (!card || (!mock && this.saved)) return;
+    const word = `<button class="dock-icon-btn" id="dock-dict-play" title="重听单词 ${dictationKeys.word}">${icon('play')}</button>`;
+    const sentence = `<button class="dock-icon-btn" id="dock-dict-sent" title="播放例句 ${dictationKeys.sentence}">${ICON_SPEAKER}</button>`;
+    shell.insertAdjacentHTML('beforeend', floatingDock(word + sentence, '', queueControl(modifierLabel)));
+    const dock = shell.querySelector('.liquid-dock');
+    const [left, right] = dock.querySelectorAll('.dock-side');
+    const center = dock.querySelector('.dock-center');
+    // Move the form's actual controls so grading, IME and archive retries share their bindings.
+    for (const [id, slot, cls] of [
+      ['dict-hint-btn', left, 'dock-text-btn'], ['dict-giveup-btn', right, 'dock-text-btn'],
+      ['dict-retype-input', center], ['dict-submit-btn', center, 'dock-cta'], ['dict-next-btn', center, 'dock-cta'],
+      ['mock-grade-btn', center, 'dock-cta'], ['mock-retry-miss', center, 'dock-text-btn'],
+      ['mock-next-set', center, 'dock-cta'], ['mock-save-retry', center, 'dock-text-btn'],
+    ]) {
+      const control = shell.querySelector('#' + id);
+      if (!control) continue;
+      if (cls) control.className = cls;
+      if (slot === right) slot.prepend(control);
+      else slot.append(control);
+    }
+    shell.querySelectorAll('.wave-row, .dict-bottom-guide, .dict-post-footer').forEach(el => el.remove());
+    const current = () => mock ? this.mockItems[this.mockFocusIdx] : this.currentCard;
+    dock.querySelector('#dock-dict-play').onclick = () => playCardAudio(current());
+    const playSentence = dock.querySelector('#dock-dict-sent');
+    playSentence.disabled = !this.getCardRegularExamples(card).length;
+    playSentence.onclick = () => this.triggerSentenceAudio(current());
   }
 
   mountPhoneDock() {
@@ -980,6 +1023,8 @@ export class DictationView {
         const idx = Number(inp.dataset.midx);
         inp.addEventListener('focus', () => {
           this.mockFocusIdx = idx;
+          const sentence = this.container.querySelector('#dock-dict-sent');
+          if (sentence) sentence.disabled = !this.getCardRegularExamples(this.mockItems[idx]).length;
           this.container.querySelectorAll('.mock-sheet-row').forEach((r, ri) => r.classList.toggle('is-active', ri === idx));
           this.persist();
           this.container.dispatchEvent(new Event('queue-focus', { bubbles: true }));
@@ -1019,10 +1064,11 @@ export class DictationView {
       });
       this.container.querySelector('#mock-save-retry')?.addEventListener('click', () => this.archive(this.persist()));
       this.container.querySelector('#mock-next-set')?.addEventListener('click', () => {
-        if (!this.saved || this.archiving) return;
+        if (!this.saved || this.archiving || !this.items.length) return;
         this.mockOffset = (this.mockOffset + 10) % Math.max(1, this.items.length);
-        const slice = this.items.slice(this.mockOffset, this.mockOffset + 10);
-        this.startMockQuiz(slice.length ? slice : this.items.slice(0, 10));
+        const batch = Array.from({length: Math.min(10, this.items.length)},
+          (_, i) => this.items[(this.mockOffset + i) % this.items.length]);
+        this.startMockQuiz(batch);
       });
       return;
     }

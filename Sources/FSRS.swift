@@ -70,7 +70,10 @@ struct FSRS {
         }
     }
     static func previewIntervals(_ card: Row, now: Int64) -> [String: String] {
-        let states = outcomes(card, now: now)
+        intervalLabels(outcomes(card, now: now), now: now)
+    }
+
+    static func intervalLabels(_ states: [Row], now: Int64) -> [String: String] {
         var labels = states.map { row -> String in
             let days = row.int("scheduled_days")
             if days == 0 { return "\(max(1,(row.int("due_at")-Int(now))/60))m" }
@@ -80,7 +83,7 @@ struct FSRS {
         }
         // Rounded month/year labels can hide distinct day intervals.
         let duplicates = Set(labels.filter { label in labels.filter { $0 == label }.count > 1 })
-        for i in labels.indices where duplicates.contains(labels[i]) {
+        for i in labels.indices where duplicates.contains(labels[i]) && states[i].int("scheduled_days") > 0 {
             labels[i] = "\(states[i].int("scheduled_days"))d"
         }
         return Dictionary(uniqueKeysWithValues: labels.enumerated().map { (String($0.offset + 1), $0.element) })

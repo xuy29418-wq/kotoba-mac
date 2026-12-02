@@ -11,7 +11,7 @@ final class Database {
         "autoPlayWord": "true", "autoPlaySentence": "false", "reviewMode": "meaning", "dictationSyncFsrs": "false",
         "dictationAlwaysMeaning": "false", "readerFontSize": "18", "readerSerif": "true",
     ]
-    let calendar = Calendar.current
+    var calendar: Calendar { Calendar.autoupdatingCurrent }
     var today: Int64 { Int64(calendar.startOfDay(for: Date()).timeIntervalSince1970) }
     var tomorrow: Int64 {
         Int64(calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: Date()))!.timeIntervalSince1970)
@@ -254,6 +254,9 @@ final class Database {
             for i in 0..<max(due.count, fresh.count) {
                 if i < due.count { rows.append(due[i]) }
                 if i < fresh.count { rows.append(fresh[i]) }
+            }
+            if mode == "srs" && deckId == "mistakes-today" {
+                rows += try sql.rows(base + " AND state=2 AND due_at>=? ORDER BY due_at,id", args + [tomorrow])
             }
         }
         return [
