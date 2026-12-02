@@ -1,7 +1,9 @@
 // MOJiTest-inspired Listen-Study (听学) audio loop player — card & list views, masking, and timer.
-import { rpc, stopAudio, playCardAudio, showToast } from './bridge.js';
+import { iosShell, rpc, stopAudio, playCardAudio, showToast } from './bridge.js';
+import { icon, prefersReducedMotion } from './chrome.js';
 import { ICON_SPEAKER, escapeHtml, renderFurigana } from './japanese.js';
 import { phonetics, exampleText } from './language.js';
+import { presentSheet } from './phone.js';
 
 const INTERVALS = [
   { ms: 800, label: '0.8s' },
@@ -215,7 +217,6 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
       void runLoop();
     } else {
       stopPlayback();
-      render({ scrollActive: true });
     }
   }
 
@@ -264,7 +265,7 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
             ${card.pos ? `<span class="tag-subtle">${escapeHtml(card.pos)}</span>` : ''}
             <span class="listen-index-pill">${state.pos + 1} / ${state.order.length}</span>
           </div>
-          <div class="listen-card-tools">
+          ${iosShell ? '' : `<div class="listen-card-tools">
             <button type="button" class="btn btn-ghost btn-xs rim-mask-btn ${state.masked ? 'is-on' : ''}" id="listen-eye-btn" title="切换遮眼自测 (H)">
               <img class="rim-chibi-ico" src="assets/${state.masked ? 'rim-cover.png' : 'rim-open.png'}" alt="" />
               <span>${state.masked ? '遮罩中' : '遮眼自测'}</span>
@@ -272,7 +273,7 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
             <button type="button" class="btn btn-ghost btn-xs" id="listen-star-btn" title="收藏星标">
               ${card.starred ? '★ 已星标' : '☆ 星标'}
             </button>
-          </div>
+          </div>`}
         </div>
 
         <div class="listen-hero-block">
@@ -301,7 +302,7 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
               ${ex.meaning ? `<div class="listen-example-zh">${escapeHtml(ex.meaning)}</div>` : ''}
             </div>
           ` : ''}
-          ${hideAnswer ? '<span class="listen-peek-hint"><img class="rim-peek-sticker" src="assets/rim-cover.png" alt="" /><span>点击此处或按 H 显露当前释义</span></span>' : ''}
+          ${hideAnswer ? '<span class="listen-peek-hint"><img class="rim-peek-sticker" src="assets/rim-cover.png" alt="" /><span>' + (iosShell ? '轻点显露当前释义' : '点击此处或按 H 显露当前释义') + '</span></span>' : ''}
         </div>
       </article>
     `;
@@ -338,9 +339,9 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
   }
 
   function renderSettingsBar() {
-    if (!state.showSettings) return '';
+    if (!iosShell && !state.showSettings) return '';
     return `
-      <div class="listen-settings-drawer">
+      <div class="listen-settings-drawer" ${state.showSettings ? '' : 'inert'}>
         <div class="listen-set-row">
           <span>词间停顿</span>
           <div class="listen-pills">
@@ -365,52 +366,61 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     `;
   }
 
-  function render({ preserveScroll = false, scrollActive = false } = {}) {
+  function render({ scrollActive = false, preserveScroll = !scrollActive } = {}) {
     const focusSel = captureFocusSelector(dialog);
     const prevBody = dialog.querySelector('.listen-body');
     const prevScroll = prevBody ? prevBody.scrollTop : 0;
 
     const card = current();
     const remain = state.timerEndsAt ? Math.max(0, state.timerEndsAt - Date.now()) : 0;
+    const orderControls = `<button type="button" class="btn btn-ghost btn-xs listen-ctl-pill ${state.shuffled ? 'is-on' : ''}" aria-pressed="${state.shuffled}" id="listen-order-btn" title="切换顺序/乱序">
+          ${state.shuffled ? '乱序' : '顺序'}
+        </button>
+        <button type="button" class="btn btn-ghost btn-xs listen-ctl-pill ${state.loop ? 'is-on' : ''}" aria-pressed="${state.loop}" id="listen-loop-btn" title="切换列表循环">
+          ${state.loop ? '循环' : '单轮'}
+        </button>`;
     dialog.innerHTML = `
+      ${iosShell ? '<button type="button" class="sheet-grabber" id="listen-close-btn" aria-label="关闭"><i></i></button>' : ''}
       <header class="listen-head">
         <div class="listen-head-title">
           <img class="rim-head-avatar ${state.playing ? 'is-playing' : ''}" src="assets/rim-listen.png" alt="" />
-          <h3>${escapeHtml(title)}</h3>
+          <h3 id="listen-heading"${iosShell ? ' tabindex="-1" autofocus' : ''}>${escapeHtml(title)}</h3>
           ${remain > 0 ? `<span class="listen-timer-badge" id="listen-timer-badge">${formatClock(remain)}</span>` : ''}
         </div>
-        <div class="listen-view-seg" role="group" aria-label="听学视图">
+        ${iosShell ? `<div class="listen-head-tools">
+          <button type="button" id="listen-eye-btn" aria-label="遮眼自测" aria-pressed="${state.masked}">${icon('eye')}</button>
+          <button type="button" id="listen-star-btn" aria-label="重点星标" aria-pressed="${Boolean(card.starred)}">${icon('star')}</button>
+        </div>` : `<div class="listen-view-seg" role="group" aria-label="听学视图">
           <button type="button" data-view="card" aria-pressed="${state.view === 'card'}">卡片</button>
           <button type="button" data-view="list" aria-pressed="${state.view === 'list'}">列表</button>
-        </div>
-        <button type="button" class="btn btn-ghost btn-xs" id="listen-close-btn" title="关闭 (Esc)" aria-label="关闭">✕</button>
+        </div>`}
+        ${iosShell ? '' : '<button type="button" class="btn btn-ghost btn-xs" id="listen-close-btn" title="关闭 (Esc)" aria-label="关闭">✕</button>'}
       </header>
 
-      <div class="listen-body">
+      ${iosShell ? '<div class="listen-content">' : ''}
+      <div class="listen-body" data-view-mode="${state.view}">
+        ${iosShell && state.view === 'list' ? `<div class="listen-queue-head"><h4>队列</h4>${orderControls}</div>` : ''}
         ${state.view === 'card' ? renderCardBody(card) : renderListBody()}
       </div>
 
       ${renderSettingsBar()}
+      ${iosShell ? '</div>' : ''}
 
       <footer class="listen-controls">
-        <button type="button" class="btn btn-ghost btn-xs listen-ctl-pill ${state.shuffled ? 'is-on' : ''}" id="listen-order-btn" title="切换顺序/乱序">
-          ${state.shuffled ? '乱序' : '顺序'}
-        </button>
-        <button type="button" class="btn btn-ghost btn-xs listen-ctl-pill ${state.loop ? 'is-on' : ''}" id="listen-loop-btn" title="切换列表循环">
-          ${state.loop ? '循环' : '单轮'}
-        </button>
+        ${iosShell ? '' : orderControls}
 
         <div class="listen-transport">
-          <button type="button" class="listen-icon-ctl" id="listen-prev-btn" title="上一个 (←)" aria-label="上一个">⏮</button>
-          <button type="button" class="listen-play-main ${state.playing ? 'is-playing' : ''}" id="listen-play-btn" title="播放 / 暂停 (Space)" aria-label="${state.playing ? '暂停' : '播放'}">
-            ${state.playing ? '⏸' : '▶'}
+          <button type="button" class="btn btn-xs listen-icon-ctl" id="listen-prev-btn" title="上一个 (←)" aria-label="上一个">${icon('previousTrack')}</button>
+          <button type="button" class="btn btn-xs listen-play-main ${state.playing ? 'is-playing' : ''}" id="listen-play-btn" title="播放 / 暂停 (Space)" aria-label="${state.playing ? '暂停' : '播放'}">
+            ${icon(state.playing ? 'pause' : 'play')}
           </button>
-          <button type="button" class="listen-icon-ctl" id="listen-next-btn" title="下一个 (→)" aria-label="下一个">⏭</button>
+          <button type="button" class="btn btn-xs listen-icon-ctl" id="listen-next-btn" title="下一个 (→)" aria-label="下一个">${icon('nextTrack')}</button>
         </div>
 
-        <button type="button" class="btn btn-ghost btn-xs listen-ctl-pill ${state.showSettings ? 'is-on' : ''}" id="listen-settings-btn" title="听学设置">
+        ${iosShell ? `<button type="button" class="listen-utility" id="listen-queue-btn" aria-pressed="${state.view === 'list'}">${icon('queue')}队列</button>
+          <button type="button" class="listen-utility" id="listen-settings-btn" aria-expanded="${state.showSettings}">${icon('settings')}选项</button>` : `<button type="button" class="btn btn-ghost btn-xs listen-ctl-pill ${state.showSettings ? 'is-on' : ''}" id="listen-settings-btn" title="听学设置">
           设置 · ${state.intervalMs / 1000}s
-        </button>
+        </button>`}
       </footer>
     `;
 
@@ -422,10 +432,14 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
         render({ scrollActive: switchingToList });
       };
     }
+    dialog.querySelector('#listen-queue-btn')?.addEventListener('click', () => {
+      state.view = state.view === 'card' ? 'list' : 'card';
+      render({scrollActive:state.view === 'list'});
+    });
     dialog.querySelector('#listen-play-btn').onclick = togglePlay;
     dialog.querySelector('#listen-prev-btn').onclick = () => jumpTo(state.pos - 1);
     dialog.querySelector('#listen-next-btn').onclick = () => jumpTo(state.pos + 1);
-    dialog.querySelector('#listen-order-btn').onclick = () => {
+    dialog.querySelector('#listen-order-btn')?.addEventListener('click', () => {
       const curIdx = state.order[state.pos];
       state.shuffled = !state.shuffled;
       if (state.shuffled) {
@@ -436,9 +450,14 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
         state.pos = curIdx;
       }
       render({ scrollActive: state.view === 'list' });
+    });
+    dialog.querySelector('#listen-loop-btn')?.addEventListener('click', () => { state.loop = !state.loop; render({ preserveScroll: true }); });
+    dialog.querySelector('#listen-settings-btn').onclick = event => {
+      state.showSettings = !state.showSettings;
+      if (!iosShell) return render({preserveScroll:true});
+      event.currentTarget.setAttribute('aria-expanded', String(state.showSettings));
+      dialog.querySelector('.listen-settings-drawer').inert = !state.showSettings;
     };
-    dialog.querySelector('#listen-loop-btn').onclick = () => { state.loop = !state.loop; render({ preserveScroll: true }); };
-    dialog.querySelector('#listen-settings-btn').onclick = () => { state.showSettings = !state.showSettings; render({ preserveScroll: true }); };
 
     const eyeBtn = dialog.querySelector('#listen-eye-btn');
     if (eyeBtn) eyeBtn.onclick = () => { state.masked = !state.masked; state.peekRevealed = false; render({ preserveScroll: true }); };
@@ -513,6 +532,19 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     } else if (state.view === 'list' && scrollActive) {
       dialog.querySelector('.listen-track.active')?.scrollIntoView({ block: 'nearest' });
     }
+    if (iosShell && prevBody && prevBody.dataset.viewMode !== state.view && !prefersReducedMotion()) {
+      prevBody.inert = true;
+      prevBody.setAttribute('aria-hidden', 'true');
+      prevBody.classList.add('listen-outgoing');
+      for (const node of prevBody.querySelectorAll('[id]')) node.removeAttribute('id');
+      nextBody.after(prevBody);
+      prevBody.scrollTop = prevScroll;
+      nextBody.classList.add('listen-incoming');
+      // Re-rendering also removes the outgoing copy immediately on another tap.
+      const remove = () => prevBody.remove();
+      prevBody.addEventListener('animationend', remove, {once:true});
+      prevBody.addEventListener('animationcancel', remove, {once:true});
+    }
     if (focusSel) {
       dialog.querySelector(focusSel)?.focus({ preventScroll: true });
     }
@@ -537,12 +569,15 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); replayCurrent(); }
   });
   dialog.addEventListener('click', (e) => {
-    if (e.target === dialog) dialog.close();
+    if (e.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
   });
   dialog.addEventListener('close', cleanup, { once: true });
 
   document.body.append(dialog);
   render({ scrollActive: true });
   dialog.showModal();
+  if (iosShell) presentSheet(dialog);
   return dialog;
 }

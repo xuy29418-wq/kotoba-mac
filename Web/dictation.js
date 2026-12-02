@@ -151,6 +151,7 @@ export class DictationView {
     this.restore = p?.restore || null;
     this.conjIndex = (sameQuestion ? p?.conjIndex : null) ?? this.forms[this.currentCard?.id] ?? this.pickNextConjIndex(this.currentCard);
     this.hintLevel = sameQuestion ? p?.hintLevel || 0 : 0;
+    this.leftFinalCheck = Boolean(p?.finished);
     this.checked = p?.checked && sameQuestion ? {...p.checked} : null;
     if (this.checked) this.checked.diffHtml = this.buildCharDiff(this.checked.typed || '',this.checked.expected || '');
     this.entries = p?.entries || [];
@@ -199,7 +200,7 @@ export class DictationView {
 
   isFinished() {
     return this.entries.length > 0 && (this.drillType === 'mock' ? this.entries.length === this.mockItems.length
-      : this.index === this.items.length-1 && Boolean(this.checked));
+      : this.leftFinalCheck);
   }
 
   archive(progressWrite = this.writes) {
@@ -413,7 +414,6 @@ export class DictationView {
         this.completed.unshift({cardId:card.id,word:card.word,rating});
         this.onStatsUpdated?.(res.todayStats,res.decks);
       }
-      if (this.isFinished()) await this.archive();
     }).catch(err => {
       this.entries.pop(); this.checked = null;
       showToast('保存作答失败 · ' + err.message,'error');
@@ -447,7 +447,6 @@ export class DictationView {
 
     playCardAudio(card);
     await this.recordGrade(card, status === 'perfect' ? 3 : status === 'kana_only' ? 2 : 1);
-    this.render();
     if (status !== 'perfect') {
       setTimeout(() => this.container.querySelector('#dict-retype-input')?.focus(), 30);
     }
@@ -469,7 +468,6 @@ export class DictationView {
     };
     playCardAudio(card);
     await this.recordGrade(card, 1);
-    this.render();
     setTimeout(() => this.container.querySelector('#dict-retype-input')?.focus(), 30);
   }
 
@@ -479,7 +477,7 @@ export class DictationView {
     if (!card || !input || !this.checked) return;
     const typed = input.value.trim();
     if (!typed) {
-      this.nextCard();
+      input.focus();
       return;
     }
     const { status } = this.evaluateInput(typed, card);
@@ -508,7 +506,10 @@ export class DictationView {
       this.presentCurrent();
     } else {
       if (this.saved) this.onArchive(this.saved);
-      else this.archive();
+      else if (!this.archiving) {
+        this.leftFinalCheck = true;
+        this.archive(this.persist());
+      }
     }
   }
 
@@ -745,15 +746,16 @@ export class DictationView {
           ${[['word','原形听写'], ['conjugation',iosShell || this.allFetched[0]?.lang === 'en' ? '词形变化' : '变形听写'], ['mock','10词模拟考']].map(([id, label]) =>
             `<button class="seg-btn ${this.drillType === id ? 'active' : ''}" aria-pressed="${this.drillType === id}" data-drill="${id}">${label}</button>`).join('')}
         </div>
-        ${this.saved ? `<div class="resume-line"><strong>✓ 本轮学习已存档</strong><button id="dict-record">查看存档</button><button id="dict-reset">重新开始</button></div>` :
-          this.resume ? `<div class="resume-line"><span>已续接上次进度 · 第 ${this.drillType==='mock'?this.mockFocusIdx+1:this.index+1} / ${this.drillType==='mock'?this.mockItems.length:this.items.length} 题</span><button id="dict-reset">重新开始</button></div>` : ''}
+        ${iosShell && this.saved ? (this.drillType === 'mock' ? '<button class="book-primary" id="dict-record">查看本轮存档</button>' : '') :
+          this.saved ? `<div class="resume-line"><strong>✓ 本轮学习已存档</strong><button id="dict-record">查看存档</button><button id="dict-reset">重新开始</button></div>` :
+          this.resume ? `<div class="resume-line"><span>已续接上次进度 · 第 ${this.drillType==='mock'?this.mockFocusIdx+1:this.index+1} / ${this.drillType==='mock'?this.mockItems.length:this.items.length} 题</span>${iosShell ? '' : '<button id="dict-reset">重新开始</button>'}</div>` : ''}
         ${card && (iosShell || (this.drillType === 'mock' ? this.mockItems.length : this.checked)) ? `<div class="action-group" data-toolbar="actions">
-          ${iosShell ? `<button id="dict-toolbar-play" title="重听当前词">${ICON_SPEAKER}</button>` : ''}
+          ${iosShell && this.drillType === 'mock' ? `<button id="dict-toolbar-play" title="重听当前词">${ICON_SPEAKER}</button>` : ''}
           ${(this.drillType === 'mock' ? this.mockItems.length : this.checked) ? `<button id="dict-toolbar-ai" title="AI 助教">${icon('tutor')}<span>AI 助教</span></button>` : ''}
         </div>` : ''}
-        ${!this.mockResults || this.drillType !== 'mock' ? `<div class="stage-meta-bar">
+        ${iosShell || !this.mockResults || this.drillType !== 'mock' ? `<div class="stage-meta-bar">
           <span class="section-label">${this.drillType === 'mock' ? '' : `第 ${this.items.length ? this.index + 1 : 0} / ${this.items.length} 题`}</span>
-          <div class="row-gap-sm">
+          ${iosShell ? '<details class="dict-options"><summary>选项</summary>' : '<div class="row-gap-sm">'}
             ${!isConjMode ? `
               <label class="toggle-inline" title="默认显示中文释义，方便区分同音词">
                 <input type="checkbox" id="dict-always-meaning" ${this.alwaysShowMeaning ? 'checked' : ''} />
@@ -766,13 +768,13 @@ export class DictationView {
                 <span>同步 FSRS</span>
               </label>
             ` : ''}
-          </div>
+            ${iosShell ? '<button type="button" id="dict-reset">重新开始</button></details>' : '</div>'}
         </div>` : ''}
 
         <div class="study-stage-center">
           ${this.drillType === 'mock' ? this.renderMockQuizCard() : this.saved ?
             `<article class="dictation-stage-card"><h1 class="document-title">本轮学习已存档</h1>${summaryMarkup(this.saved)}
-              <button class="btn" id="dict-summary-actions">复习与返回词书首页</button></article>` : !card ? `
+              ${iosShell ? '<button class="book-primary" id="dict-summary-actions">查看本轮存档</button>' : '<button class="btn" id="dict-summary-actions">复习与返回词书首页</button>'}</article>` : !card ? `
             <div class="study-done-card">
               <h3>${isConjMode ? '当前词书暂未收录可变形词条' : '当前范围内暂无可听写词条'}</h3>
               <p class="muted-hint">${isConjMode ? '请选择包含词形变化的词书。' : '可以先在「刷词」学几个高频词，或切换词书开始听写。'}</p>
@@ -782,7 +784,7 @@ export class DictationView {
             </div>
           ` : `
             <article class="dictation-stage-card ${this.checked ? 'is-checked' : ''}">
-              <h1 class="document-title">${this.checked ? '听写核对' : isConjMode ? (card.lang === 'en' ? '词形变化' : '活用变形') : '原形听写'}</h1>
+              ${iosShell && !this.checked ? '' : `<h1 class="document-title">${this.checked ? '听写核对' : isConjMode ? (card.lang === 'en' ? '词形变化' : '活用变形') : '原形听写'}</h1>`}
               ${!this.checked ? `
                 <div class="dict-listen-center">
                   ${isConjMode && targetConj ? `
@@ -794,7 +796,7 @@ export class DictationView {
                       </div>
                       <div class="conj-target-banner">
                         <span>${card.lang === "en" ? "请输入词形" : "请用日语输入法打出"}</span>
-                        <strong class="conj-target-label">「${escapeHtml(targetConj.label)}」</strong>
+                        <strong class="conj-target-label"${iosShell ? ' role="heading" aria-level="1"' : ''}>「${escapeHtml(targetConj.label)}」</strong>
                         <button class="btn-link" id="dict-reroll-conj" title="切换该词的另一种变形">换一变形</button>
                       </div>
                     </div>
@@ -962,7 +964,7 @@ export class DictationView {
       if (grade) dock.append(grade);
     } else {
       const replay = document.createElement('button');
-      replay.className = 'btn btn-ghost';
+      replay.className = 'btn btn-ghost dict-dock-replay';
       replay.innerHTML = `${ICON_SPEAKER} 重听`;
       replay.onclick = () => this.triggerWordAudio();
       dock.prepend(replay);

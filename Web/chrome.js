@@ -8,6 +8,9 @@ const paths = {
   undo: '<path d="M4.2 8.2H12a4.3 4.3 0 1 1 0 8.6H9.2"/><path d="M7.2 5 3.8 8.2l3.4 3.2"/>',
   close: '<path d="m6 6 8 8m0-8-8 8"/>',
   play: '<path d="m6 3.8 10 6.2-10 6.2z" fill="currentColor" stroke="none"/>',
+  pause: '<path d="M5 4h3.5v12H5zm6.5 0H15v12h-3.5z" fill="currentColor" stroke="none"/>',
+  previousTrack: '<path d="M3 4h2.5v12H3zm13 0L6 10l10 6z" fill="currentColor" stroke="none"/>',
+  nextTrack: '<path d="M14.5 4H17v12h-2.5zM4 4v12l10-6z" fill="currentColor" stroke="none"/>',
   add: '<path d="M10 4v12M4 10h12"/>',
   study: '<path d="M3.5 9.2 10 3.6l6.5 5.6v6.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M8 17.2v-4.6h4v4.6"/>',
   dictation: '<path d="M2.5 8.5v3m3-5.5v8m3.4-10.5v13m3.5-10v7m3.3-9v10m2.3-6.5v3"/>',
@@ -17,6 +20,7 @@ const paths = {
   deck: '<rect x="3.2" y="3.2" width="5.5" height="5.5" rx="1.2"/><rect x="11.3" y="3.2" width="5.5" height="5.5" rx="1.2"/><rect x="3.2" y="11.3" width="5.5" height="5.5" rx="1.2"/><rect x="11.3" y="11.3" width="5.5" height="5.5" rx="1.2"/>',
   exam: '<rect x="4" y="3.5" width="12" height="14" rx="2"/><path d="M7.5 2.5h5V5h-5zM7 8h6m-6 3h6m-6 3h3"/>',
   inbox: '<path d="m2.5 11.5 3-7h9l3 7v4.2a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1Zm0 0H7l1.2 2h3.6l1.2-2h4.5"/>',
+  eye: '<path d="M1.5 10s3-6 8.5-6 8.5 6 8.5 6-3 6-8.5 6-8.5-6-8.5-6Z"/><circle cx="10" cy="10" r="2.5"/>',
   star: '<path d="m10 2.3 2.4 4.8 5.3.8-3.9 3.8.9 5.4-4.7-2.5-4.7 2.5.9-5.4-3.9-3.8 5.3-.8Z"/>',
   mistakes: '<path d="M3 9a7 7 0 1 1 1.8 6M2.5 4.5v5h5M10 6v4.2l2.8 1.6"/>',
   chevron: '<path d="m5 8 5 5 5-5"/>',
@@ -35,10 +39,14 @@ const coverColors = [
 ];
 
 // Keep a deck's artwork when it is filtered, pinned, renamed or opened on the phone.
-export function deckCoverStyle(id) {
+export function deckCoverColors(id) {
   let hash = 0;
   for (const char of id) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0;
-  const [start, end] = coverColors[hash % coverColors.length];
+  return coverColors[hash % coverColors.length];
+}
+
+export function deckCoverStyle(id) {
+  const [start, end] = deckCoverColors(id);
   return `--cover-start:${start};--cover-end:${end}`;
 }
 
@@ -47,8 +55,9 @@ export function publishToolbar(container) {
   container.dispatchEvent(new CustomEvent('workspace-render', { bubbles: true }));
 }
 
+const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 export function prefersReducedMotion() {
-  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  return Boolean(motionPreference?.matches);
 }
 
 // Delegate hover entry because toolbar controls move between the pane and the titlebar.
@@ -107,11 +116,13 @@ export function snapshotSegThumb(slot) {
   const active = seg?.querySelector('.seg-btn.active');
   if (!seg || !active) return null;
   const key = seg.getAttribute('aria-label') || Array.from(seg.querySelectorAll('.seg-btn')).map(b => b.textContent).join('|');
+  const moving = seg.querySelector('.seg-thumb');
+  const rect = moving?.getBoundingClientRect();
   return {
     key,
-    left: active.offsetLeft,
+    left: moving ? rect.left - seg.getBoundingClientRect().left - seg.clientLeft + seg.scrollLeft : active.offsetLeft,
     top: active.offsetTop,
-    width: active.offsetWidth,
+    width: rect?.width || active.offsetWidth,
     height: active.offsetHeight,
   };
 }
@@ -148,7 +159,11 @@ export function animateSegThumb(slot, prev) {
     ],
     { duration: 260, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'none' },
   );
+  const stop = () => { if (prefersReducedMotion()) anim.finish(); };
+  motionPreference?.addEventListener('change', stop);
   const cleanup = () => {
+    motionPreference?.removeEventListener('change', stop);
+    if (thumb.parentNode !== seg) return;
     thumb.remove();
     seg.classList.remove('is-sliding');
   };

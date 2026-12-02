@@ -1,6 +1,6 @@
 // Slide-over AI Tutor Drawer + Batch Vocabulary Extraction Modal.
 
-import { rpc, isImeComposing, showToast, playCardAudio } from './bridge.js';
+import { iosShell, rpc, isImeComposing, showToast, playCardAudio } from './bridge.js';
 import './setup.js';
 import { escapeHtml } from './japanese.js';
 
@@ -40,16 +40,16 @@ export class AiDrawer {
         </div>
         <div class="ai-drawer-actions">
           <button class="btn btn-ghost btn-xs" id="ai-clear-btn" title="清空当前对话">清空</button>
-          <button class="btn btn-ghost btn-xs" id="ai-close-btn" title="关闭 (Esc)">✕</button>
+          <button class="btn btn-ghost btn-xs" id="ai-close-btn" title="${iosShell ? '关闭' : '关闭 (Esc)'}">✕</button>
         </div>
       </div>
       <div class="ai-quick-chips" id="ai-quick-chips"></div>
       <div class="ai-messages" id="ai-messages"></div>
       <div class="ai-composer">
-        <textarea id="ai-input" rows="2" placeholder="输入问题（Enter 发送，Shift+Enter 换行）…"></textarea>
+        <textarea id="ai-input" rows="2" placeholder="${iosShell ? '输入问题…' : '输入问题（Enter 发送，Shift+Enter 换行）…'}"></textarea>
         <div class="ai-composer-bar">
-          <span class="muted-hint" id="ai-status-hint">Enter 发送 · Esc 收起</span>
-          <button class="btn btn-primary btn-sm" id="ai-send-btn">发送 ↵</button>
+          <span class="muted-hint" id="ai-status-hint">${iosShell ? '写好后轻点发送' : 'Enter 发送 · Esc 收起'}</span>
+          <button class="btn btn-primary btn-sm" id="ai-send-btn">${iosShell ? '发送' : '发送 ↵'}</button>
         </div>
       </div>
     `;
@@ -59,6 +59,7 @@ export class AiDrawer {
     const modal = document.createElement('div');
     modal.id = 'extract-modal';
     modal.className = 'modal-backdrop hidden';
+    modal.inert = true;
     modal.innerHTML = `
       <div class="modal-card modal-wide" role="dialog" aria-modal="true">
         <div class="modal-header">
@@ -174,17 +175,22 @@ export class AiDrawer {
     this.el.inert = false;
     this.el.classList.add('open');
     this.isOpen = true;
+    if (iosShell) this.el.querySelector('#ai-input')?.focus({preventScroll:true});
+    const request = this.historyRequest = Symbol();
     try {
       const res = await rpc('getChat', { chatId: this.chatId });
+      if (request !== this.historyRequest) return;
       this.messages = Array.isArray(res?.messages) ? res.messages : [];
     } catch (_) {
+      if (request !== this.historyRequest) return;
       this.messages = [];
     }
     this.renderMessages();
-    setTimeout(() => this.el.querySelector('#ai-input')?.focus(), 40);
+    if (!iosShell) this.el.querySelector('#ai-input')?.focus({preventScroll:true});
   }
 
   close() {
+    this.historyRequest = null;
     this.isOpen = false;
     if (this.el.contains(document.activeElement)) {
       document.activeElement.blur();
@@ -253,8 +259,8 @@ export class AiDrawer {
     const hint = this.el.querySelector('#ai-status-hint');
     this.el.querySelector('#ai-clear-btn').disabled = busy;
     btn.disabled = busy;
-    btn.textContent = busy ? '思考中…' : '发送 ↵';
-    hint.textContent = busy ? '正在请求本地配置的 AI 模型…' : 'Enter 发送 · Esc 收起';
+    btn.textContent = busy ? '思考中…' : iosShell ? '发送' : '发送 ↵';
+    hint.textContent = busy ? '正在请求本地配置的 AI 模型…' : iosShell ? '写好后轻点发送' : 'Enter 发送 · Esc 收起';
   }
 
   renderMessages({ animateLast = false } = {}) {
@@ -294,6 +300,7 @@ export class AiDrawer {
 
   async openExtractModal(sourceText) {
     const seq = ++this.extractRequestSeq;
+    this.extractModal.inert = false;
     this.extractModal.classList.remove('hidden');
     const body = this.extractModal.querySelector('#extract-body');
     const summary = this.extractModal.querySelector('#extract-summary');
@@ -421,6 +428,7 @@ export class AiDrawer {
 
   closeExtractModal() {
     this.extractRequestSeq += 1;
+    this.extractModal.inert = true;
     this.extractModal.classList.add('hidden');
   }
 }

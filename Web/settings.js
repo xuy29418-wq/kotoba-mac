@@ -62,10 +62,13 @@ function select(key, label, choices, hint = '') {
     ${choices.map(([value, name]) => `<option value="${value}">${name}</option>`).join('')}</select>`, hint);
 }
 function limit(key, label, choices) {
-  return row(`<label for="pref-${key}">${label}</label>`, `<div class="pref-limit">
+  const input = `<input type="number" inputmode="numeric" required min="0" max="100000" step="1" id="pref-${key}" data-pref="${key}">`;
+  const labelHtml = `<label for="pref-${key}">${label}</label>`;
+  if (iosShell) return row(labelHtml, input);
+  return row(labelHtml, `<div class="pref-limit">
     <div class="pref-pills" role="group" aria-label="${label}快捷档位">${choices.map(n =>
       `<button type="button" data-limit="${key}" value="${n}">${n}</button>`).join('')}</div>
-    <input type="number" inputmode="numeric" required min="0" max="100000" step="1" id="pref-${key}" data-pref="${key}"></div>`);
+    ${input}</div>`);
 }
 function providerPanel(section) {
   const glyph = icon(section === 'chat' ? 'tutor' : 'dictation');
@@ -97,15 +100,16 @@ export class SettingsView {
 
   async load() {
     const state = this.app.state;
-    this.container.innerHTML = `
-      <nav class="action-group pref-anchors" data-toolbar="modes" aria-label="设置分组">
+    const anchors = iosShell ? '' : `<nav class="action-group pref-anchors" data-toolbar="modes" aria-label="设置分组">
         ${groups.map(([id, name]) => `<button aria-controls="pref-${id}" data-anchor="${id}">${name}</button>`).join('')}
-      </nav>
+      </nav>`;
+    this.container.innerHTML = `
+      ${anchors}
       <div class="pref-scroll"><div class="pref-document">
         <h1 class="document-title">偏好设置</h1>
         ${group('plan', [
           select('theme', '界面外观', [['dark', '石墨深色'], ['paper', '瓷白浅色'], ['rim', '理芽 · RIM']],
-            '<button type="button" class="pref-rim-badge" aria-pressed="false"><img src="assets/rim-listen.png" alt="" width="24" height="24">理芽 · RIM 彩蛋风格</button>'),
+            iosShell ? '' : '<button type="button" class="pref-rim-badge" aria-pressed="false"><img src="assets/rim-listen.png" alt="" width="24" height="24">理芽 · RIM 彩蛋风格</button>'),
           limit('dailyNewLimit', '每日新词上限', [10, 20, 25, 35, 50, 80, 120]),
           limit('dailyReviewLimit', '每日复习上限', [50, 100, 200, 300, 500]),
           select('reviewMode', '默认刷词模式', MODES.map(m => [m.id, m.label])),
@@ -122,10 +126,9 @@ export class SettingsView {
         ].join(''))}
         ${group('providers', providerCenter())}
         ${group('storage', [
-          row('数据目录', `<div class="pref-path"><code>${escapeHtml(state.directory || '暂无路径')}</code>
-            ${iosShell ? '' : '<button class="btn btn-secondary" id="btn-reveal-dir">打开数据文件夹</button>'}</div>`),
-          row(iosShell ? '词书导入' : 'Anki 牌组', `<button class="btn btn-secondary" id="btn-sync-anki">${iosShell ? '导入词书' : '选择 Anki 牌组'}</button>`,
-            iosShell ? '' : '<span data-anki-status></span>'),
+          iosShell ? '' : row('数据目录', `<div class="pref-path"><code>${escapeHtml(state.directory || '暂无路径')}</code>
+            <button class="btn btn-secondary" id="btn-reveal-dir">打开数据文件夹</button></div>`),
+          iosShell ? '' : row('Anki 牌组', '<button class="btn btn-secondary" id="btn-sync-anki">选择 Anki 牌组</button>', '<span data-anki-status></span>'),
           iosShell ? '' : row('从完整 JSON 备份恢复', '<button class="btn btn-secondary" id="btn-restore-backup">恢复备份</button>'),
           row('备份与导出', '<div class="pref-buttons"><button class="btn btn-secondary" data-export="json">备份 JSON</button><button class="btn btn-secondary" data-export="tsv">导出词表 TSV</button></div>'),
         ].join(''))}
@@ -178,7 +181,7 @@ export class SettingsView {
       };
       if (key === 'readerFontSize') control.oninput = () => this.preview(control.value);
     });
-    this.container.querySelector('.pref-rim-badge').onclick = () => this.app.savePreference('theme', 'rim');
+    this.container.querySelector('.pref-rim-badge')?.addEventListener('click', () => this.app.savePreference('theme', 'rim'));
     this.container.querySelectorAll('[data-limit]').forEach(button => {
       button.onclick = () => this.app.savePreference(button.dataset.limit, button.value);
     });
@@ -188,7 +191,7 @@ export class SettingsView {
     const control = this.container.querySelector(`[data-pref="${key}"]`);
     if (!control) return;
     const value = this.app.state.settings[key];
-    if (key === 'theme') this.container.querySelector('.pref-rim-badge').setAttribute('aria-pressed', String(value === 'rim'));
+    if (key === 'theme') this.container.querySelector('.pref-rim-badge')?.setAttribute('aria-pressed', String(value === 'rim'));
     if (control.type === 'checkbox') control.checked = value === 'true';
     else if (control.value !== value) control.value = value;
     if (control.type === 'number') {
@@ -225,6 +228,7 @@ export class SettingsView {
       this.container.querySelector('#pref-providers').scrollIntoView({block:'start'});
       this.container.querySelector(`#pref-${action} [data-source][aria-pressed=true]`)?.focus({preventScroll:true});
     };
+    if (!buttons.length) return;
     scroller.onscroll = () => {
       const top = scroller.getBoundingClientRect().top + 26;
       const current = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1 ? sections.at(-1) :
@@ -275,7 +279,7 @@ export class SettingsView {
       const ready = section === 'chat' ? next.chatReady : next.ttsReady;
       const badge = form.querySelector('[data-status]');
       badge.dataset.ready = String(!edited && id === active && ready);
-      badge.textContent = edited ? '有未保存更改' : ready && id === active ? '当前默认' : '未配置';
+      badge.textContent = id !== active ? '正在查看（保存后设为默认）' : edited ? '有未保存更改' : ready ? '当前默认' : '未配置';
       const customRelay = section === 'tts' && id === 'minimax' && !officialMiniMax(id);
       form.querySelector('[data-source-name]').textContent = customRelay ? 'MiniMax 兼容自定义节点' : (meta.name || id);
       keyLink.hidden = !meta.keyUrl || customRelay;
@@ -430,7 +434,7 @@ export class SettingsView {
         if (res?.opened === false) throw Error('系统未能打开数据目录');
       } catch (err) { showToast(err.message || String(err), 'error'); }
     };
-    this.container.querySelector('#btn-sync-anki').onclick = () => (iosShell ? openImporter : openAnki)(this.app);
+    this.container.querySelector('#btn-sync-anki')?.addEventListener('click', () => openAnki(this.app));
     for (const button of this.container.querySelectorAll('[data-export]')) button.onclick = async () => {
       try {
         const { saved } = await rpc('exportBackup', { format: button.dataset.export });

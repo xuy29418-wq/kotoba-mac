@@ -1,3 +1,4 @@
+import { backPreview } from './phone.js';
 // Raycast-style Global Command Palette (⌘K): instant 7,800+ lexicon search + quick actions.
 
 import { iosShell, rpc, isImeComposing, playCardAudio } from './bridge.js';
@@ -20,12 +21,13 @@ export class CommandPalette {
   mount() {
     const el = document.createElement('div');
     el.id = 'cmd-palette';
+    el.inert = true;
     el.className = 'modal-backdrop hidden';
     el.innerHTML = `
       <div class="palette-box" role="dialog" aria-modal="true" aria-label="全局命令与查词面板">
         <div class="palette-input-wrap">
           <span class="palette-icon">${ICON_SEARCH}</span>
-          <input id="palette-input" type="text" placeholder="搜索词库或命令…" autocomplete="off" spellcheck="false" />
+          <input id="palette-input" type="text" ${iosShell ? 'enterkeyhint="search" aria-label="搜索词库或操作" placeholder="搜索词库或操作"' : 'placeholder="搜索词库或命令…"'} autocomplete="off" spellcheck="false" />
           ${iosShell ? '<button class="phone-back" id="palette-close">取消</button>' : '<kbd class="kbd-hint">Esc</kbd>'}
         </div>
         <div class="palette-list" id="palette-list"></div>
@@ -47,11 +49,11 @@ export class CommandPalette {
 
     el.querySelector('#palette-close')?.addEventListener('click', () => this.close());
     this.input.addEventListener('input', () => {
-      clearTimeout(this.debounceTimer);
+      this.invalidateResults();
       this.debounceTimer = setTimeout(() => this.refreshResults(), 70);
     });
 
-    this.input.addEventListener('keydown', (e) => {
+    this.input.addEventListener('keydown', async (e) => {
       if (isImeComposing(e)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -74,7 +76,12 @@ export class CommandPalette {
         playCardAudio(this.items[this.selectedIndex].card);
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        this.activate(this.selectedIndex);
+        clearTimeout(this.debounceTimer);
+        const text = this.input.value;
+        const results = this.refreshResults();
+        const seq = this.searchSeq;
+        await results;
+        if (this.isOpen && this.searchSeq === seq && this.input.value === text) await this.activate(this.selectedIndex);
       }
     });
   }
@@ -85,23 +92,26 @@ export class CommandPalette {
   }
 
   open(initialQuery = '') {
+    this.invalidateResults();
     this.previousFocus = document.activeElement;
     this.isOpen = true;
+    this.syncSearchKeyboard();
+    this.el.inert = false;
     this.el.classList.remove('hidden');
     const appEl = document.getElementById('app');
     if (appEl) appEl.inert = true;
     this.input.value = initialQuery;
     this.selectedIndex = 0;
     this.refreshResults();
-    setTimeout(() => {
-      if (!this.isOpen) return;
-      this.input.focus();
-      this.input.select();
-    }, 20);
+    this.input.focus({preventScroll:true});
+    this.input.select();
   }
 
   close() {
+    this.invalidateResults();
     this.isOpen = false;
+    this.syncSearchKeyboard();
+    this.el.inert = true;
     this.el.classList.add('hidden');
     const appEl = document.getElementById('app');
     const sm = document.getElementById('shortcuts-modal');
@@ -109,10 +119,32 @@ export class CommandPalette {
     this.previousFocus?.focus({ preventScroll: true });
   }
 
-  async refreshResults() {
-    const q = this.input.value.trim();
-    const seq = ++this.searchSeq;
-    const allActions = this.getActions() || [];
+  syncSearchKeyboard() {
+    if (iosShell && !window.__KOTOBA_IOS_NATIVE_CHROME__) {
+      void rpc('searchKeyboard', {active:this.isOpen}).catch(() => {});
+    }
+  }
+
+  invalidateResults() {
+    clearTimeout(this.debounceTimer);
+    this.searchSeq++;
+    this.results = null;
+    this.items = [];
+    this.selectedIndex = 0;
+    this.listEl.replaceChildren();
+  }
+
+  refreshResults() {
+    const text = this.input.value;
+    if (this.results && this.resultsText !== text) this.invalidateResults();
+    this.resultsText = text;
+    this.results ??= this.loadResults(text, this.searchSeq);
+    return this.results;
+  }
+
+  async loadResults(text, seq) {
+    const q = text.trim();
+    const allActions = iosShell && !q ? [] : this.getActions() || [];
     const matchedActions = q
       ? allActions.filter((a) => `${a.title} ${a.keywords || ''}`.toLowerCase().includes(q.toLowerCase()))
       : allActions;
@@ -121,7 +153,6 @@ export class CommandPalette {
     if (q.length > 0) {
       try {
         const res = await rpc('searchCards', { query: q, limit: 18, offset: 0 });
-        if (seq !== this.searchSeq) return;
         cardItems = (res?.cards || []).map((card) => ({
           type: 'card',
           card,
@@ -129,6 +160,7 @@ export class CommandPalette {
       } catch (_) {}
     }
 
+    if (!this.isOpen || seq !== this.searchSeq || text !== this.input.value) return;
     this.items = [
       ...cardItems,
       ...matchedActions.map((action) => ({ type: 'action', action })),
@@ -139,15 +171,16 @@ export class CommandPalette {
 
   renderList() {
     if (!this.items.length) {
-      this.listEl.innerHTML = `<div class="empty-inline">没有匹配的词条或命令</div>`;
+      this.listEl.innerHTML = iosShell && !this.input.value.trim() ? '' : `<div class="empty-inline">没有匹配的词条或命令</div>`;
       return;
     }
+    const rowTag = iosShell ? 'button' : 'div';
     this.listEl.innerHTML = this.items.map((item, idx) => {
       const active = idx === this.selectedIndex ? 'active' : '';
       if (item.type === 'card') {
         const c = item.card;
         return `
-          <div class="palette-item ${active}" data-idx="${idx}">
+          <${rowTag} class="palette-item ${active}" data-idx="${idx}">
             <div class="palette-item-main">
               <span class="palette-word">${escapeHtml(c.word)}</span>
               ${phonetics(c)}
@@ -157,12 +190,12 @@ export class CommandPalette {
               <span class="palette-meaning">${escapeHtml(c.meaning)}</span>
               <span class="tag-deck">${escapeHtml(c.deckId)}</span>
             </div>
-          </div>
+          </${rowTag}>
         `;
       }
       const a = item.action;
       return `
-        <div class="palette-item ${active}" data-idx="${idx}">
+        <${rowTag} class="palette-item ${active}" data-idx="${idx}">
           <div class="palette-item-main">
             <span class="palette-cmd-badge">${escapeHtml(a.badge || '命令')}</span>
             <span>${escapeHtml(a.title)}</span>
@@ -170,7 +203,7 @@ export class CommandPalette {
           <div class="palette-item-right">
             ${a.shortcut ? `<kbd class="kbd-hint">${escapeHtml(a.shortcut)}</kbd>` : ''}
           </div>
-        </div>
+        </${rowTag}>
       `;
     }).join('');
 
@@ -196,16 +229,18 @@ export class CommandPalette {
     activeRow?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }
 
-  activate(idx) {
+  async activate(idx) {
     const item = this.items[idx];
     if (!item) return;
     if (item.type === 'action') {
       this.close();
       item.action.run?.();
     } else if (item.type === 'card') {
-      playCardAudio(item.card);
+      const origin = iosShell ? {query:this.input.value, preview:backPreview(this.el)} : null;
       this.close();
-      this.onInspectCard?.(item.card);
+      const seq = this.searchSeq;
+      const inspected = await this.onInspectCard?.(item.card, origin);
+      if (inspected !== false && this.searchSeq === seq) playCardAudio(item.card);
     }
   }
 }

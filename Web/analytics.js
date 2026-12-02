@@ -1,3 +1,4 @@
+import { nativeChrome } from './phone.js';
 // ⌘5 Analytics Heatmap, FSRS Forecast & Deck Mastery.
 
 import { icon, publishToolbar } from './chrome.js';
@@ -82,11 +83,25 @@ export class AnalyticsView {
     const avgSec = d.avgDurationMs ? `${(Number(d.avgDurationMs) / 1000).toFixed(1)}s` : '—';
     const sb = d.stateBreakdown || { new: 0, learning: 0, review: 0, mastered: 0 };
 
-    this.container.innerHTML = `
-      ${iosShell ? '' : `<div data-toolbar="modes" class="action-group">${settingsButton}</div>`}
+    this.container.innerHTML = iosShell ? `
+      <div class="analytics-scroll profile-stats">
+        <div class="row-between"><h1 class="document-title" id="analytics-summary">我的</h1>${nativeChrome ? '' : settingsButton}</div>
+        <div class="profile-metrics">
+          <section><h2>今日复习</h2><strong>${today.reviewedCount || 0}</strong><small>今日新学 ${today.newLearnedCount || 0} 词</small></section>
+          <section><h2>连续学习</h2><strong>${today.streakDays || 0}<small> 天</small></strong></section>
+        </div>
+        <section><h2>学习存档</h2><div class="session-list"></div></section>
+        <section><div class="panel-head"><h2>学习活动</h2><small>近 20 周</small></div>
+          <div class="chart-well">${this.renderHeatmap(d.heatmap || [])}</div></section>
+        <details><summary>详细统计</summary>
+          <dl><div><dt>记忆留存率</dt><dd>${retentionPct}</dd></div><div><dt>平均作答时间</dt><dd>${avgSec}</dd></div></dl>
+          <h3>未来两周到期预测</h3><div class="chart-well">${this.renderForecast(d.forecast || [])}</div>
+        </details>
+      </div>` : `
+      <div data-toolbar="modes" class="action-group">${settingsButton}</div>
       <div class="analytics-scroll">
-        <div class="row-between"><h1 class="document-title" id="analytics-summary">${iosShell ? '我的' : '学习统计'}</h1>
-          ${iosShell ? settingsButton : ''}</div>
+        <div class="row-between"><h1 class="document-title" id="analytics-summary">学习统计</h1>
+        </div>
         <div class="kpi-grid bento">
           <div class="kpi-card">
             <span class="kpi-label">今日复习次数</span>
@@ -140,7 +155,7 @@ export class AnalyticsView {
               const pMaster = Math.round(((dk.masteredCount || 0) / total) * 100);
               const pLearn = Math.round((((dk.total - dk.newCount - (dk.masteredCount || 0)) || 0) / total) * 100);
               return `
-                <button class="deck-prog-row ${settings.activeDeckId === dk.id ? 'active' : ''}" data-pick-deck="${escapeHtml(dk.id)}">
+                <button class="deck-prog-row ${settings.activeDeckId === dk.id ? 'active' : ''}" data-pick-deck="${escapeHtml(dk.id)}" ${settings.activeDeckId === dk.id ? 'aria-current="true"' : ''}>
                   <div class="row-between">
                     <strong>${escapeHtml(dk.title)}</strong>
                     <span class="muted-hint">总 ${dk.total} · 待新学 ${dk.newCount} · 今日到期 ${dk.dueCount}</span>
@@ -163,7 +178,8 @@ export class AnalyticsView {
   }
 
   bindEvents() {
-    this.container.querySelector('#btn-provider-settings').onclick = this.openSettings;
+    const settings = this.container.querySelector('#btn-provider-settings');
+    if (settings) settings.onclick = this.openSettings;
     this.container.querySelectorAll('[data-pick-deck]').forEach(row => {
       row.onclick = () => this.selectDeck(row.dataset.pickDeck).catch(err => showToast(err.message || String(err), 'error'));
     });

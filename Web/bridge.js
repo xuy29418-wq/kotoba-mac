@@ -65,17 +65,30 @@ export function playCardAudio(card) { return window.KotobaSetup.play(card); }
 export function playExampleAudio(example) { return window.KotobaSetup.play(example); }
 
 let toastTimer = null;
+let toastObserver;
+let toast;
+
+function positionToast() {
+  const dialogs = document.querySelectorAll('dialog[open]');
+  const host = document.activeElement?.closest('dialog[open]') || dialogs[dialogs.length - 1] || document.body;
+  if (toast.parentNode !== host) host.appendChild(toast);
+}
 export function showToast(message, kind = 'info', duration = 2200) {
-  let el = document.getElementById('kotoba-toast');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'kotoba-toast';
-    document.body.appendChild(el);
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'kotoba-toast';
+    toast.setAttribute('role', 'status');
+    toastObserver = new MutationObserver(positionToast);
   }
+  const el = toast;
+  positionToast();
+  toastObserver.observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['open']});
   el.textContent = message;
   el.className = `toast show toast-${kind}`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.classList.remove('show');
+    toastObserver.disconnect();
+    document.body.appendChild(el);
   }, duration);
 }

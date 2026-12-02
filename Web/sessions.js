@@ -22,7 +22,7 @@ export function formatTime(stamp) {
   const day = d.toDateString() === new Date().toDateString() ? '今天' : d.toLocaleDateString('zh-CN');
   return day + ' ' + d.toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit', hour12:false});
 }
-export function sessionList(host, app, {deckId, recent = false} = {}) {
+export function sessionList(host, app, {deckId, recent = false, parentDialog} = {}) {
   let offset = 0;
   host.replaceChildren();
   async function load() {
@@ -40,7 +40,7 @@ export function sessionList(host, app, {deckId, recent = false} = {}) {
       row.innerHTML = `<i class="record-icon">${icon(s.kind === 'mock' ? 'exam' : s.kind)}</i>
         <span><strong>${names[s.kind]} · ${s.totalCount} 词</strong><small>${esc(meta)}</small></span>
         <b>${s.kind === 'study' ? '记住 ' + s.correctCount : s.score + ' 分'}</b><em>›</em>`;
-      row.onclick = () => showSession(app, s);
+      row.onclick = () => showSession(app, s, false, parentDialog);
       host.append(row);
     }
     offset += Math.min(30,sessions.length);
@@ -66,11 +66,14 @@ export function summaryMarkup(session) {
       <span class="${i.status === 'perfect' ? 'remembered' : 'reinforce'}">${i.status === 'perfect' ? '✓' : '需强化'}</span></div>`).join('')}</div>`;
 }
 
-export function showSession(app, session, fresh = false) {
+export function showSession(app, session, fresh = false, parentDialog) {
   const {d, body, action} = sheet(fresh ? '本轮学习已存档' : '学习存档');
   d.classList.add('session-sheet');
+  const study = app.views.study;
+  const canUndo = iosShell && fresh && session.kind === 'study' && study.saved?.id === session.id && app.state.todayStats?.canUndo;
   const missed = session.items.filter(i => i.status !== 'perfect');
-  body.innerHTML = summaryMarkup(session) + `    <div class="record-actions">${missed.length ? '<button class="book-secondary" id="retry-missed">只重练错词</button>' : ''}
+  body.innerHTML = summaryMarkup(session) + `${canUndo ? '<button class="book-secondary" data-undo>撤销上一张评分</button>' : ''}
+    <div class="record-actions">${missed.length ? '<button class="book-secondary" id="retry-missed">只重练错词</button>' : ''}
       <button class="book-primary" id="record-home">${iosShell ? '返回词书首页' : '前往词书架'}</button></div>`;
   if (iosShell) {
     const words = body.querySelector('.session-words');
@@ -80,16 +83,23 @@ export function showSession(app, session, fresh = false) {
     words.addEventListener('scroll', fade, {passive:true});
     d.addEventListener('close', () => size.disconnect(), {once:true});
   }
+  if (canUndo) action('[data-undo]', async () => {
+    await study.undo();
+    if (!study.saved) d.close();
+  });
   action('#record-home', async () => {
     d.close();
+    parentDialog?.close();
     if (iosShell) await app.deckHome(session.deckId);
     else await app.switchTab('bookshelf');
   });
   if (missed.length) action('#retry-missed', async () => {
     const ids = [...new Set(missed.map(i => i.cardId))];
     const cards = await practiceCardsById(session.deckId, ids);
+    if (!d.open) return;
     if (!cards.length) throw Error('这些词条已挂起或移出词书，原始作答仍保存在这里');
     d.close();
+    parentDialog?.close();
     await app.startRetry(session, cards);
   });
 }

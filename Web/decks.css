@@ -12,6 +12,7 @@
 .deck-sheet label{display:grid;gap:6px;font-size:13px}.deck-sheet :is(input,select,textarea){border:1px solid #8885;border-radius:7px;color:inherit;background:color-mix(in srgb,Canvas 93%,currentColor);padding:7px;font:inherit;min-width:0}
 .deck-sheet :is(.check-line,.anki-row){display:flex;align-items:center;gap:8px}
 .deck-sheet textarea{resize:vertical}.deck-fields{display:grid;grid-template-columns:2fr 1.5fr 1fr;gap:12px}
+#lex-confirm-delete { min-height: 44px; min-width: 44px; }
 .deck-buttons{justify-content:flex-end}.deck-sheet .import-tabs{width:max-content}
 .drop-area{border:1px dashed #8889;border-radius:12px;padding:18px;display:grid;gap:9px;justify-items:start}
 .drop-area small,.deck-preview-head small{opacity:.7}.deck-status{display:block;margin-top:12px;font-size:13px}

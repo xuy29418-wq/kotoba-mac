@@ -29,8 +29,8 @@
 
 | 平台 | 推荐下载的文件 | 系统要求 | 安装方式 |
 | --- | --- | --- | --- |
-| **macOS** | `Kotoba-v1.2.1-macOS.dmg` | Apple Silicon，macOS 13+ | 打开镜像，将 `Kotoba` 拖入 `Applications` |
-| **Windows** | `Kotoba_1.2.1_x64-setup.exe`（推荐）或 `.msi` | Windows 10 / 11 (x64) | 二选一双击安装，自动引导 WebView2 运行时 |
+| **macOS** | `Kotoba-v1.2.2-macOS.dmg` | Apple Silicon，macOS 13+ | 打开镜像，将 `Kotoba` 拖入 `Applications` |
+| **Windows** | `Kotoba_1.2.2_x64-setup.exe`（推荐）或 `.msi` | Windows 10 / 11 (x64) | 二选一双击安装，自动引导 WebView2 运行时 |
 | **iPhone** | 源码编译（免费个人 Apple ID 即可） | iOS 17+，需 Mac + Xcode | 见下方 [iPhone 编译安装](#iphoneios-%E7%BC%96%E8%AF%91%E5%AE%89%E8%A3%85) |
 
 ### 30 秒上手
@@ -44,12 +44,12 @@
 
 - **macOS**：安装包采用 ad-hoc 签名，尚未经过 Apple 公证。下载 `.dmg` 与 `.sha256` 后可在同目录校验，确认无误后再移除隔离标记：
   ```sh
-  shasum -a 256 -c Kotoba-v1.2.1-macOS.dmg.sha256
+  shasum -a 256 -c Kotoba-v1.2.2-macOS.dmg.sha256
   xattr -dr com.apple.quarantine /Applications/Kotoba.app
   ```
 - **Windows**：在 PowerShell 中核对哈希（按实际下载的 `.exe` 或 `.msi` 替换文件名）：
   ```powershell
-  Get-FileHash -Algorithm SHA256 .\Kotoba_1.2.1_x64-setup.exe
+  Get-FileHash -Algorithm SHA256 .\Kotoba_1.2.2_x64-setup.exe
   ```
   Windows 11 支持 Mica 外观，Windows 10 自动回退至 Acrylic 或系统背景；可在 Windows 语言设置中按需安装日语 / 英语语音与 OCR 组件。
 
@@ -136,7 +136,7 @@
 
 ```sh
 python3 scripts/build.py          # 构建并签名 build/Kotoba.app
-python3 scripts/package_dmg.py    # 打包并校验 dist/Kotoba-v1.2.1-macOS.dmg 及 .sha256
+python3 scripts/package_dmg.py    # 打包并校验 dist/Kotoba-v1.2.2-macOS.dmg 及 .sha256
 ```
 
 原生自测与隔离实窗 QA 命令见 [贡献指南](CONTRIBUTING.md)，架构设计见 [ARCHITECTURE.md](ARCHITECTURE.md)。

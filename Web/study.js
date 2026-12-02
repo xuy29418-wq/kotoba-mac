@@ -1,3 +1,4 @@
+import { phoneSpring, releaseTracker } from './phone.js';
 import { practiceItem, roundId } from './sessions.js';
 import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js';
 // ⌘1 High-Speed FSRS-5 Study Stage — Editorial clarity, guided flow, and inline IME dictation mode.
@@ -23,58 +24,69 @@ export const MODES = [
 
 function bindCardSwipe(stage, rate) {
   const card = stage.querySelector('.flashcard');
-  let origin, dragging, dx, frame, suppressClick = false;
-  function reset() {
-    cancelAnimationFrame(frame);
-    frame = 0;
+  let origin, dragging = false, committing = false, suppressClick = false;
+  const spring = phoneSpring({x:0,opacity:1}, ({x,opacity}) => {
+    if (prefersReducedMotion()) return;
+    card.style.transform = `translate3d(${x}px,0,0) rotate(${x/30}deg)`;
+    card.style.opacity = opacity;
+  });
+  function settled() {
+    card.classList.remove('is-dragging','swipe-settling');
+    card.style.removeProperty('transform');
+    card.style.removeProperty('opacity');
+  }
+  function release() {
+    if (dragging) card.classList.replace('is-dragging','swipe-settling');
     origin = null;
     dragging = false;
-    card.classList.remove('is-dragging');
-    card.style.removeProperty('transform');
     delete stage.dataset.swipe;
   }
   stage.addEventListener('pointerdown', event => {
-    if (event.pointerType !== 'touch' || card.classList.contains('swipe-commit')) return;
-    reset();
+    if (!event.isPrimary || event.pointerType !== 'touch' || committing || event.clientX < 36 ||
+        event.target.closest('button,a,input,textarea,select,[contenteditable=true]')) return;
     suppressClick = false;
-    if (!event.isPrimary || event.clientX < 28 || event.target.closest('button,a,input,textarea,select,[contenteditable=true]')) return;
-    origin = {x:event.clientX, y:event.clientY, id:event.pointerId};
+    origin = {x:event.clientX,y:event.clientY,id:event.pointerId,
+      speed:releaseTracker(event.clientX,event.clientY,event.timeStamp)};
   });
   stage.addEventListener('pointermove', event => {
     if (origin?.id !== event.pointerId) return;
-    dx = event.clientX - origin.x;
-    const dy = Math.abs(event.clientY - origin.y);
+    const dx = event.clientX-origin.x, dy = event.clientY-origin.y;
+    origin.speed(event.clientX,event.clientY,event.timeStamp);
     if (!dragging) {
-      if (dy > 12 && Math.abs(dx) <= dy * 1.4) { reset(); return; }
-      if (Math.abs(dx) <= 16 || Math.abs(dx) <= dy * 1.4) return;
+      if (Math.abs(dy)>12 && Math.abs(dx)<=Math.abs(dy)*1.4) return release();
+      if (Math.abs(dx)<=16 || Math.abs(dx)<=Math.abs(dy)*1.4) return;
       dragging = true;
+      origin.offset = spring.value.x;
       card.classList.add('is-dragging');
+      if (event.isTrusted) stage.setPointerCapture(event.pointerId);
     }
-    if (!frame) frame = requestAnimationFrame(() => {
-      frame = 0;
-      card.style.transform = `translate3d(${dx * 0.45}px,0,0) rotate(${dx * 0.015}deg)`;
-      stage.dataset.swipe = dx > 72 ? 'good' : dx < -72 ? 'again' : '';
-    });
+    spring.track({x:origin.offset+dx*.45,opacity:1});
+    stage.dataset.swipe = dx>72 ? 'good' : dx < -72 ? 'again' : '';
   }, {passive:true});
   stage.addEventListener('pointerup', async event => {
     if (origin?.id !== event.pointerId) return;
-    const distance = event.clientX - origin.x;
+    const dx = event.clientX-origin.x;
+    const {vx} = origin.speed(event.clientX,event.clientY,event.timeStamp);
     suppressClick = dragging;
-    if (!dragging || Math.abs(distance) <= 72) { reset(); return; }
-    const sign = Math.sign(distance);
-    card.style.setProperty('--swipe-exit', `calc(${distance * .45}px + ${sign * 32}%)`);
-    card.style.setProperty('--swipe-tilt', sign * 7 + 'deg');
-    if (!prefersReducedMotion()) card.classList.add('swipe-commit');
-    reset();
-    // Reserve the actual rating immediately. The next card waits for both storage and the exit.
-    const exit = Promise.allSettled(card.getAnimations().map(animation => animation.finished));
-    try {
-      await rate(sign > 0 ? 3 : 1, sign > 0 ? 'success' : 'warn', exit);
-    } finally {
-      card.classList.remove('swipe-commit');
+    release();
+    if (!suppressClick) return;
+    if (Math.abs(dx)<=72) return spring.to({x:0,opacity:1},{x:vx*.45},settled);
+    committing = true;
+    const sign = Math.sign(dx);
+    const exit = new Promise(resolve => spring.to({x:sign*stage.clientWidth,opacity:0},{x:vx*.45},resolve));
+    try { await rate(sign>0 ? 3 : 1, sign>0 ? 'success' : 'warn', exit); }
+    finally {
+      committing = false;
+      // A rejected storage write keeps this card visible and available for retry.
+      spring.track({x:0,opacity:1});
+      settled();
     }
   });
-  stage.addEventListener('pointercancel', reset);
+  stage.addEventListener('pointercancel', () => {
+    const rebound = dragging;
+    release();
+    if (rebound) spring.to({x:0,opacity:1},{},settled);
+  });
   stage.addEventListener('click', event => {
     if (suppressClick) { event.preventDefault(); event.stopImmediatePropagation(); suppressClick = false; }
   }, true);
@@ -691,9 +703,9 @@ export class StudyView {
                 </button>
               `).join('')}
             </div>
-            <div class="front-sub-hint">点击或按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选出正确释义，直接按 <kbd>Space</kbd> 查看答案。</div>
+            <div class="front-sub-hint">${iosShell ? '轻点正确释义，或点下方查看答案。' : `点击或按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选出正确释义，直接按 <kbd>Space</kbd> 查看答案。`}</div>
           ` : `
-            <div class="front-sub-hint">词书词条较少，按 <kbd>Space</kbd> 直接查看释义。</div>
+            <div class="front-sub-hint">${iosShell ? '轻点「显示答案」查看释义。' : '词书词条较少，按 <kbd>Space</kbd> 直接查看释义。'}</div>
           `}
         </div>
       `;
@@ -727,7 +739,7 @@ export class StudyView {
           ${this.clozeStyle === 'type' ? `
             <div class="ime-typing-zone ime-typing-compact">
               <input id="study-recall-input" class="ime-underline-input" type="text"
-                placeholder="${isInflectedBlank ? '输入空缺处词形或词条原形（Enter 核对，空按 Space 看答案）' : '输入填入空缺处的单词（Enter 核对，空按 Space 看答案）'}"
+                placeholder="${isInflectedBlank ? '输入空缺处词形或词条原形' : '输入填入空缺处的单词'}${iosShell ? '' : '（Enter 核对，空按 Space 看答案）'}"
                 autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off" enterkeyhint="done" lang="${card.lang}" />
             </div>
           ` : options.length > 1 ? `
@@ -743,9 +755,9 @@ export class StudyView {
                 </button>
               `).join('')}
             </div>
-            <div class="front-sub-hint">${isInflectedBlank ? `根据句子语境按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选出划线处对应的词条原形，或切换到「语境拼写」。` : `根据句子语境按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选词填空，或切换到「语境拼写」。`}</div>
+            <div class="front-sub-hint">${iosShell ? (isInflectedBlank ? '轻点划线词对应的原形。' : '轻点合适的词填空。') : isInflectedBlank ? `根据句子语境按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选出划线处对应的词条原形，或切换到「语境拼写」。` : `根据句子语境按 <kbd>1</kbd>–<kbd>${options.length}</kbd> 选词填空，或切换到「语境拼写」。`}</div>
           ` : `
-            <div class="front-sub-hint">${hasBlank ? '补全句中的词，回想它的读音，按 <kbd>Space</kbd> 核对。' : '根据释义，回想对应的词。'}</div>
+            <div class="front-sub-hint">${hasBlank ? (iosShell ? '补全句中的词，再轻点「显示答案」核对。' : '补全句中的词，回想它的读音，按 <kbd>Space</kbd> 核对。') : '根据释义，回想对应的词。'}</div>
           `}
         </div>
       `;
@@ -770,7 +782,7 @@ export class StudyView {
           ${card.lang === 'en' ? lengthHint(card) : morae.length ? `<div class="mora-rhythm"><span class="mora-dots">${morae.map(() => '<span class="mora-dot"></span>').join('')}</span><span class="mora-count">${morae.length} 拍</span></div>` : ''}
           <div class="ime-typing-zone ime-typing-compact">
             <input id="study-recall-input" class="ime-underline-input" type="text"
-              placeholder="输入单词（Enter 核对，空按 Space 跳过）"
+              placeholder="输入单词${iosShell ? '' : '（Enter 核对，空按 Space 跳过）'}"
               autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off" enterkeyhint="done" lang="${card.lang}" />
           </div>
         </div>
@@ -913,17 +925,17 @@ export class StudyView {
     `;
   }
 
-  renderEmptyStage() {
+  renderEmptyStage(undo = '') {
     const st = this.getState();
     if (this.saved) return `<div class="study-done-card"><img class="rim-done-sticker" src="assets/rim-listen.png" alt="" /><h2>本轮学习已存档</h2>
-      <p>${this.saved.totalCount} 词 · 记住 ${this.saved.correctCount} 词 · 響く言葉，稳稳收下了</p><button class="btn" id="study-record">查看本轮存档</button></div>`;
+      <p>${this.saved.totalCount} 词 · 记住 ${this.saved.correctCount} 词 · 響く言葉，稳稳收下了</p><button class="btn" id="study-record">查看本轮存档</button>${undo}</div>`;
     const todayDone = st.todayStats?.reviewedCount || 0;
     return `
       <div class="study-done-card">
         <img class="rim-done-sticker" src="assets/rim-listen.png" alt="" />
         <h2>${this.completed.length ? '今日队列已完成' : '当前词书暂无待学词条'}</h2>
         <p class="muted-hint">今天已复习 <strong>${todayDone}</strong> 次。${this.completed.length ? '戴上耳机休息一下，或继续加练。' : '可以切换词书，或继续加练。'}</p>
-        <div class="done-actions">
+        <div class="done-actions">${undo}
           <button class="btn btn-primary" id="btn-go-dictation">开始听写 <kbd>${modifierLabel}2</kbd></button>
           <button class="btn btn-secondary" id="btn-extra-new">＋ 加练 20 个新词 <kbd>+</kbd></button>
           <button class="btn btn-ghost" id="btn-mistakes-today">只刷今日错词</button>
@@ -937,6 +949,7 @@ export class StudyView {
     const st = this.getState();
     const canUndo = Boolean(st.todayStats?.canUndo);
 
+    const phoneUndo = iosShell && canUndo ? '<button class="dock-undo" id="study-undo-btn" aria-label="撤销上一张评分">撤销</button>' : '';
     const stateLabels = ['新词', '巩固中', '复习', '重学'];
     const stateClasses = ['st-new', 'st-learn', 'st-rev', 'st-relearn'];
 
@@ -947,7 +960,8 @@ export class StudyView {
           ${MODES.map(m => `<button class="seg-btn ${this.mode === m.id ? 'active' : ''}" aria-pressed="${this.mode === m.id}" data-mode="${m.id}">${m.label}</button>`).join('')}
         </div>
         ${card ? `<div class="action-group" data-toolbar="actions">
-          ${iosShell ? `<button id="btn-play-word" title="朗读单词 R">${ICON_SPEAKER}</button>` : ''}
+          ${phoneUndo}
+          ${iosShell && (this.revealed || this.mode === 'cloze') ? `<button id="btn-play-word" title="朗读单词 R">${ICON_SPEAKER}</button>` : ''}
           <button id="btn-star-card" aria-pressed="${!!card.starred}" title="重点星标 F">${icon('star')}</button>
           ${iosShell ? `<button id="btn-ai-card" title="AI 助教 A">${icon('tutor')}<span>AI 助教</span></button>` : ''}
         </div>` : ''}
@@ -955,7 +969,7 @@ export class StudyView {
           <progress max="${this.roundTotal}" value="${this.roundPosition}"></progress>
           <button id="finish-round" ${this.roundItems.length ? '' : 'disabled'}>结束本轮</button></div>` : ''}
         <div class="study-stage-center">
-          ${!card ? this.renderEmptyStage() : `
+          ${!card ? this.renderEmptyStage(phoneUndo) : `
             <article lang="${card.lang}" class="flashcard ${this.revealed ? 'is-revealed' : 'is-front ' + motion}">
               <div class="card-top-quiet">
                 <span class="card-state-dot ${stateClasses[card.state] || 'st-new'}">${stateLabels[card.state] || '新词'}</span>
@@ -1011,7 +1025,6 @@ export class StudyView {
           <span class="rate-top"><span class="sem-dot dot-easy"></span>简单</span>
           <span class="rate-ivl">${escapeHtml(card.intervals?.['4'] || '4d')}<small class="rate-key"> · 4</small></span>
         </button>
-        ${iosShell ? `<button class="dock-undo" id="study-undo-btn" ${canUndo ? '' : 'disabled'} title="撤销上一张评分 Z">撤销<small>Z</small></button>` : ''}
       </div>
     `;
     if (iosShell) {

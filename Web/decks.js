@@ -1,15 +1,25 @@
 import { iosShell, rpc, showToast } from './bridge.js';
 import { escapeHtml as esc } from './japanese.js';
 import { language } from './language.js';
+import { presentSheet } from './phone.js';
 
 export function sheet(title) {
   const d = document.createElement('dialog');
   d.className = 'deck-sheet';
-  d.innerHTML = `<header><h2>${esc(title)}</h2><button type="button" class="glass round" aria-label="关闭">×</button></header><section class="deck-content"></section><output class="deck-status" role="status"></output>`;
+  d.setAttribute('aria-label', title);
+  d.innerHTML = iosShell
+    ? `<button type="button" class="sheet-grabber" aria-label="关闭"><i></i></button><header><h2 tabindex="-1" autofocus>${esc(title)}</h2></header><section class="deck-content"></section><output class="deck-status" role="status"></output>`
+    : `<header><h2>${esc(title)}</h2><button type="button" class="glass round" aria-label="关闭">×</button></header><section class="deck-content"></section><output class="deck-status" role="status"></output>`;
   d.querySelector('button').onclick = () => d.close();
+  d.addEventListener('click', e => {
+    if (e.target !== d) return;
+    const r = d.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+  });
   d.onclose = () => d.remove();
   document.body.append(d);
   d.showModal();
+  if (iosShell) presentSheet(d);
   const find = selector => d.querySelector(selector);
   const status = message => { find('output').textContent = message; };
   function action(selector, run) {
@@ -23,6 +33,8 @@ export function sheet(title) {
   return { d, find, status, action, body:find('.deck-content') };
 }
 
+export const deckDeletionMessage = title => '确认删除《' + title + '》及其词条、复习记录和词条对话？已完成的学习存档会保留。';
+
 const langs = '<option value="auto">自动识别（日 / 英）</option><option value="ja">日语</option><option value="en">英语</option>';
 function deckOptions(app) {
   return app.state.decks.map(d => `<option value="${esc(d.id)}">${esc(d.title)}</option>`).join('');
@@ -34,13 +46,36 @@ function fields() {
 function values(find) {
   return {title:find('#deck-name').value.trim(),groupName:find('#deck-group').value.trim(),lang:find('#deck-lang').value};
 }
+export function phoneDeckEditor(app, deck) {
+  const {d, body, find, action} = sheet(deck ? '编辑词书' : '新建空词书');
+  body.innerHTML = fields() + '<button class="book-primary" id="deck-save">保存</button>';
+  if (deck) {
+    find('#deck-name').value = deck.title;
+    find('#deck-group').value = deck.groupName;
+    find('#deck-lang').value = deck.lang;
+  }
+  action('#deck-save', async () => {
+    if (deck) await app.shelf.patch(deck.id, values(find));
+    else {
+      const {deckId} = await rpc('saveDeck', values(find));
+      await app.refreshSummary();
+      await app.shelf.open(deckId);
+    }
+    d.close();
+  });
+}
+
 export function manageDecks(app) {
-  const { d, find, body, action } = sheet('管理词书');
+  const { d, find, body, action, status } = sheet('管理词书');
   body.innerHTML = `<label>词书<select id="deck-id"><option value="">新建词书…</option>${deckOptions(app)}</select></label>
     ${fields()}<div class="deck-buttons"><button class="btn btn-ghost" id="deck-delete">删除词书</button><button class="btn btn-secondary" id="deck-export">导出 JSON</button><button class="btn btn-primary" id="deck-save">保存</button></div>`;
   const select = find('#deck-id');
   function update() {
     const current = app.state.decks.find(x => x.id === select.value);
+    const remove = find('#deck-delete');
+    delete remove.dataset.confirm;
+    remove.textContent = '删除词书';
+    status('');
     find('#deck-name').value = current?.title || '';
     find('#deck-group').value = current?.groupName || '我的词书';
     find('#deck-lang').value = current?.lang || 'ja';
@@ -58,10 +93,15 @@ export function manageDecks(app) {
   });
   action('#deck-delete', async () => {
     const b = find('#deck-delete');
-    if (b.dataset.confirm !== select.value) {
-      b.dataset.confirm = select.value; b.textContent = '确认删除本词书、卡片和学习记录'; return;
+    const deck = app.state.decks.find(item => item.id === select.value);
+    if (!deck) return;
+    if (b.dataset.confirm !== deck.id) {
+      b.dataset.confirm = deck.id;
+      status(deckDeletionMessage(deck.title));
+      b.textContent = '确认删除';
+      return;
     }
-    await rpc('deleteDeck',{id:select.value});
+    await rpc('deleteDeck',{id:deck.id});
     d.close(); await app.bootstrapData();
   });
 }
@@ -210,13 +250,14 @@ export function openImporter(app) {
     checked.clear(); cards.forEach((_,i)=>checked.add(i)); page=0; detach(); status(''); preview();
   }
   function preview() {
+    d.querySelector(':scope > .preview-pagination')?.remove();
     const start=page*30, end=Math.min(cards.length,start+30);
     body.innerHTML=`<div class="deck-preview-head"><h3>校准词条</h3><small>${start+1}–${end} / ${cards.length}</small></div>
       <div class="preview-scroll"><table id="import-preview"><thead><tr><th>导入</th><th>语言</th><th>单词</th><th>读音 / IPA</th><th>词性</th><th>中文释义</th><th>例 / 形</th></tr></thead><tbody>
       ${cards.slice(start,end).map((c,i)=>`<tr data-i="${start+i}"><td><input type="checkbox" aria-label="导入此词" ${checked.has(start+i)?'checked':''}></td><td><select data-field="lang" aria-label="词条语言"><option value="ja">JP</option><option value="en" ${c.lang==='en'?'selected':''}>EN</option></select></td>
       ${['word','reading','pos','meaning'].map(k=>`<td><input aria-label="${columns[k]}" data-field="${k}" value="${esc(c[k])}"></td>`).join('')}
       <td>${(c.examples || []).filter(x=>x.type!=='変').length} / ${(c.examples || []).filter(x=>x.type==='変').length}</td></tr>`).join('')}</tbody></table></div>
-      ${cards.length>30?'<div class="deck-buttons"><button id="prev">上一页</button><button id="next">下一页</button></div>':''}
+      ${cards.length>30?'<div class="deck-buttons preview-pagination"><button id="prev">上一页</button><button id="next">下一页</button></div>':''}
       <label>导入位置<select id="target-deck"><option value="">新建词书</option>${deckOptions(app)}</select></label><div id="new-deck">${fields()}</div>
       <div class="deck-buttons"><button id="restart" class="btn btn-ghost">返回</button><button id="commit-import" class="btn btn-primary"></button></div>`;
     function tally(){ find('#commit-import').textContent=`确认导入 ${checked.size} 个词`; find('#commit-import').disabled=!checked.size; }
@@ -234,13 +275,24 @@ export function openImporter(app) {
       find(id).value=value;find(id).oninput=e=>set(e.target.value);
     }
     if(cards.length>30) {
+      if (iosShell) body.after(find('.preview-pagination'));
       find('#prev').disabled=!page;find('#next').disabled=end===cards.length;
-      find('#prev').onclick=()=>{page--;preview();};find('#next').onclick=()=>{page++;preview();};
+      function turnPage(delta) {
+        page += delta;
+        preview();
+        if (iosShell) find('.deck-preview-head').scrollIntoView({block:'start'});
+      }
+      find('#prev').onclick = () => turnPage(-1);
+      find('#next').onclick = () => turnPage(1);
     }
-    find('#restart').onclick=showInputs;
+    find('#restart').onclick = () => {
+      d.querySelector(':scope > .preview-pagination')?.remove();
+      showInputs();
+    };
     action('#commit-import',async()=>{
       const selected=cards.filter((_,i)=>checked.has(i));
       const result=await rpc('importDeck',{cards:selected, ...(target?{deckId:target}:{deck:values(find)})});
+      d.querySelector(':scope > .preview-pagination')?.remove();
       status(''); body.innerHTML=`<h3>已导入 ${result.saved} 个词</h3><div class="deck-buttons"><button id="start-dict" class="btn btn-secondary">开始听写</button><button id="start-study" class="btn btn-primary">开始刷词</button></div>`;
       await app.refreshSummary();
       for(const [id,view] of [['#start-study','study'],['#start-dict','dictation']]) action(id,async()=>{d.close();await app.selectDeck(result.deckId);await app.switchTab(view);});

@@ -1,7 +1,7 @@
 import { Bookshelf } from './bookshelf.js';
-import { bindPhoneShell, updateStudyAccessory } from './phone.js';
+import { backPreview, bindPhoneShell, nativeChrome, presentSheet, syncPhoneChrome, updateStudyAccessory } from './phone.js';
 import { showSession } from './sessions.js';
-import { openImporter, manageDecks } from './decks.js';
+import { openImporter, manageDecks, phoneDeckEditor } from './decks.js';
 import { lengthHint } from './language.js';
 // Kotoba · Mac — Apple-Native Unified Window Shell, Segmented Toolbar & Global Router.
 
@@ -59,6 +59,7 @@ class KotobaApp {
     };
     this.preferenceWrites = new Map();
     this.activeTab = iosShell ? 'home' : 'study';
+    this.lastBrowseTab = 'home';
     this.sidebarOpen = !iosShell;
     this.queueOpen = false;
   }
@@ -106,7 +107,7 @@ class KotobaApp {
           `}
           <div id="dynamic-decks"></div>
         </nav>
-        <footer class="sidebar-footer">
+        ${iosShell ? '' : `<footer class="sidebar-footer">
           <button id="header-today-pill" title="查看学习进度 ${modifierLabel}5">
             <span class="today-avatar"><svg width="17" height="17" viewBox="0 0 20 20" class="goal-ring-svg" aria-hidden="true">
               <circle class="ring-bg" cx="10" cy="10" r="7.5"/><circle class="ring-fg" id="header-ring-fg" cx="10" cy="10" r="7.5" stroke-dasharray="47.12"/>
@@ -114,7 +115,7 @@ class KotobaApp {
           </button>
           <button id="btn-theme-toggle" title="切换外观 ${formatShortcut('⌘⇧L')}">${icon('theme')}</button>
           <button id="btn-shortcuts" title="键盘快捷键 ?">${icon('help')}</button>
-        </footer>
+        </footer>`}
       </aside>
       ${iosShell ? `<button id="phone-scrim" aria-label="关闭面板" aria-hidden="true" inert></button>
         <div id="phone-nav-dock">
@@ -132,24 +133,23 @@ class KotobaApp {
             <button class="glass round" id="sidebar-expand" aria-label="展开侧边栏 ${modifierLabel}\\"
               aria-controls="app-sidebar" hidden>${icon('sidebar')}</button>
             ${iosShell ? queueToggle : ''}
-            ${iosShell ? '<button class="glass round" id="focus-back" aria-label="返回">‹</button>' : ''}
+            ${iosShell ? '<button class="glass round" id="settings-back" aria-label="返回上一页">‹</button><button class="glass round" id="focus-back" aria-label="返回">‹</button>' : ''}
             <div class="window-title"><strong id="window-title"${iosShell ? ' role="heading" aria-level="1"' : ''}></strong><span id="window-subtitle"></span></div>
           </div>
           <div class="toolbar-slot" id="toolbar-modes"></div>
           <div class="topbar-right">
             <div class="toolbar-slot" id="toolbar-actions"></div>
-            ${iosShell ? `<button class="glass book-pill" id="phone-deck-picker">切换词书 ${icon('chevron')}</button>
-              <button class="glass round" id="phone-theme" aria-label="切换外观">${icon('theme')}</button>
-              <button class="glass book-pill" id="finish-round" disabled>结束</button>` : ''}
+            ${iosShell ? `<button class="glass book-pill" id="finish-round" disabled>结束</button>` : ''}
             ${iosShell ? '' : queueToggle}
             <button class="glass omni" id="btn-cmd-palette" title="搜索词库 ${modifierLabel}K">${ICON_SEARCH}<span>搜索词库</span><kbd>${modifierLabel}K</kbd></button>
           </div>
-          ${iosShell ? `<div class="focus-progress"><div role="progressbar" aria-label="本轮进度"><i></i></div>
-            <button id="focus-count" aria-controls="app-queue"></button></div>` : ''}
+          ${iosShell ? `<button id="focus-handle" aria-label="收起学习页面"><i></i></button><button class="focus-progress" id="focus-count" aria-controls="app-queue"><span role="progressbar" aria-label="本轮进度"><i></i></span>
+            <span class="focus-count-label"></span>${icon('queue')}</button>` : ''}
         </header>
         <div class="workspace-body">
           <aside id="app-queue" class="collapsed" aria-label="今日队列">
-            <div class="queue-head"><h2>今日队列</h2><span id="queue-count"></span>${iosShell ? '<button class="glass round" id="queue-dismiss" aria-label="关闭队列">×</button>' : `<button id="queue-close" class="queue-close" aria-label="关闭队列">${icon('close')}</button>`}</div>
+            ${iosShell ? '<button type="button" class="sheet-grabber" id="queue-dismiss" aria-label="关闭队列"><i></i></button>' : ''}
+            <div class="queue-head"><h2>今日队列</h2><span id="queue-count"></span>${iosShell ? '' : `<button id="queue-close" class="queue-close" aria-label="关闭队列">${icon('close')}</button>`}</div>
             <div class="queue-scroll" id="queue-list"></div>
           </aside>
           <main id="view-stage" class="view-stage" tabindex="-1">
@@ -175,8 +175,9 @@ class KotobaApp {
 
     this.palette = new CommandPalette({
       getActions: () => this.buildPaletteActions(),
-      onInspectCard: (card) => {
-        this.switchTab('lexicon', card);
+      onInspectCard: async (card, search) => {
+        await this.switchTab('lexicon', card, {search});
+        return this.activeTab === 'lexicon' && this.views.lexicon.selectedCard?.id === card.id;
       },
     });
 
@@ -240,6 +241,7 @@ class KotobaApp {
     this.bindShellEvents();
     await this.bootstrapData();
     window.__kotobaApp = this;
+    if (nativeChrome) await rpc('phoneReady');
   }
 
   async bootstrapData({restored = false} = {}) {
@@ -306,6 +308,7 @@ class KotobaApp {
       this.themeTimer = setTimeout(() => root.classList.remove('theme-transitioning'), 280);
     }
     root.dataset.theme = theme;
+    if (iosShell) syncPhoneChrome(this);
     rpc('setAppearance', { theme }).catch(() => {});
   }
 
@@ -411,11 +414,15 @@ class KotobaApp {
       $('phone-scrim').inert = !panelOpen;
       $('app-sidebar').setAttribute('aria-hidden', String(!this.sidebarOpen));
       $('app-queue').setAttribute('aria-hidden', String(!queueVisible));
-      const dockInert = this.hasQueue || panelOpen || document.documentElement.classList.contains('ios-kb-open');
+      const dockInert = this.hasQueue || this.activeTab === 'settings' || panelOpen || document.documentElement.classList.contains('ios-kb-open');
       $('phone-nav-dock').inert = $('phone-tabs').inert = dockInert;
       $('view-stage').inert = document.querySelector('.topbar').inert = panelOpen;
+      syncPhoneChrome(this);
     }
-    $('app-queue').classList.toggle('collapsed', !queueVisible);
+    const queue = $('app-queue');
+    const openingQueue = iosShell && queueVisible && queue.classList.contains('collapsed');
+    queue.classList.toggle('collapsed', !queueVisible);
+    if (openingQueue) presentSheet(queue);
     $('app-queue').inert = !queueVisible;
     $('queue-toggle').hidden = !this.hasQueue;
     $('queue-toggle').setAttribute('aria-expanded', String(queueVisible));
@@ -478,6 +485,14 @@ class KotobaApp {
     if (!books.some(d => d.id === this.state.settings.activeDeckId)) await this.setBook(books[0]?.id || (iosShell ? '' : 'all'));
   }
 
+  openCollection(id) {
+    const lexicon = this.views.lexicon;
+    lexicon.deckFilter = id;
+    lexicon.query = '';
+    lexicon.stateFilter = 'all';
+    return this.switchTab('lexicon');
+  }
+
   async deckHome(id) {
     if (this.state.decks.some(d => d.id === id && !d.archived)) await this.setBook(id);
     else await this.ensureBook();
@@ -533,15 +548,11 @@ class KotobaApp {
     if (this.hasQueue) subtitle = `${this.deckTotals?.[id] || 0} 词 · 今日已学 ${this.state.todayStats.reviewedCount || 0}`;
     if (this.activeTab === 'reader') subtitle = view?.activeBook?.title || '我的书架';
     if (this.activeTab === 'lexicon') subtitle = `${view?.total || 0} 个词条`;
-    if (iosShell && this.activeTab === 'home') {
-      const today = new Date();
-      subtitle = today.toLocaleDateString('zh-CN',{month:'long',day:'numeric'}) + ' ' + today.toLocaleDateString('zh-CN',{weekday:'long'});
-    }
+    if (iosShell && this.activeTab === 'home') subtitle = '';
     $('window-subtitle').textContent = subtitle;
     if (iosShell) {
-      $('app').dataset.page = this.activeTab;
-      $('app').classList.toggle('focus-mode',this.hasQueue);
       updateStudyAccessory(this.activeTab, deck);
+      syncPhoneChrome(this);
     }
     const numEl = document.getElementById('header-today-num');
     const ringEl = document.getElementById('header-ring-fg');
@@ -565,16 +576,127 @@ class KotobaApp {
     track.setAttribute('aria-valuemax', total || 1);
     track.setAttribute('aria-valuenow', current);
     track.firstElementChild.style.transform = `scaleX(${total ? current / total : 0})`;
-    $('focus-count').textContent = `${current} / ${total}`;
+    $('focus-count').querySelector('.focus-count-label').textContent = `${current} / ${total}`;
     $('focus-count').setAttribute('aria-label', `第 ${current} 题，共 ${total} 题，查看队列`);
     $('finish-round').disabled = !reviewed || Boolean(view.saved);
   }
 
-  async switchTab(tabId, payload = null) {
+  openNativeImporter() {
+    const dialog = openImporter(this);
+    dialog.addEventListener('close', () => {
+      if (this.activeTab === 'bookshelf') this.shelf.open(this.shelf.detailId, true);
+    }, {once:true});
+  }
+
+  async nativeControl(action, value) {
+    if (!nativeChrome) return;
+    try {
+      if (action === 'drawer') {
+        this.sidebarOpen = !this.sidebarOpen;
+        this.updateLayout();
+        return;
+      }
+      if (this.sidebarOpen) this.closePhonePanels();
+      switch (action) {
+        case 'bookshelf': return await this.switchTab('bookshelf');
+        case 'theme': return await this.savePreference('theme', value);
+        case 'deck': return await this.deckHome(value);
+        case 'scope': return await this.openCollection(value);
+        case 'import': return this.openNativeImporter();
+        case 'createDeck': return phoneDeckEditor(this);
+        case 'manage': return manageDecks(this);
+        case 'new': return await this.newWord();
+        case 'settings': return await this.openSettings();
+        case 'back':
+          if (this.activeTab === 'bookshelf') return await this.shelf.back();
+          return await this.backFromPhonePage();
+        case 'listen': case 'dictate': case 'active': case 'pin': case 'edit': case 'export': case 'archive': case 'delete':
+          if (this.activeTab === 'bookshelf') return await this.shelf.deckAction(action);
+          return;
+        case 'lexListen': return await this.views.lexicon.listen();
+        case 'lexExport': return await this.views.lexicon.exportTSV();
+        default: {
+          const buttons = {readerShelf:'btn-toggle-shelf',
+            larger:'btn-font-inc', smaller:'btn-font-dec', typeface:'btn-font-style', ai:'btn-reader-ai'};
+          $(buttons[action])?.click();
+        }
+      }
+    } catch (error) { showToast(error.message || String(error), 'error'); }
+  }
+
+  openNativeSearch() {
+    if (!this.palette.isOpen) this.palette.open();
+    this.palette.input.focus();
+    syncPhoneChrome(this);
+  }
+
+  backFromPhonePage() {
+    if (this.activeTab === 'settings') return this.popTo(this.settingsReturn);
+    if (this.activeTab === 'lexicon') {
+      if (this.views.lexicon.container.classList.contains('phone-detail')) return $('lex-back')?.click();
+      return this.popTo(this.lexListReturn || {tab:'bookshelf'});
+    }
+  }
+
+  browseLocation(tab, preview) {
+    const pane = this.views[tab].container;
+    const scroller = nativeChrome ? document.scrollingElement : pane.querySelector('.analytics-scroll,.reader-paper') || pane;
+    const location = {tab, scrollTop:scroller.scrollTop,
+      preview:preview === undefined ? backPreview(pane) : preview};
+    if (tab === 'bookshelf') location.payload = {id:this.shelf.detailId, preserve:true};
+    if (tab === 'lexicon') {
+      const {query, deckFilter, stateFilter, selectedCard} = this.views.lexicon;
+      location.filters = {query, deckFilter, stateFilter};
+      location.payload = pane.classList.contains('phone-detail') ? selectedCard : null;
+      location.detailReturn = this.lexReturn;
+      location.listReturn = this.lexListReturn;
+    }
+    return location;
+  }
+
+  async popTo(location) {
+    const {tab, payload, scrollTop} = location || {tab:'home'};
+    if (location?.filters) {
+      Object.assign(this.views.lexicon, location.filters);
+      this.lexReturn = location.detailReturn;
+      this.lexListReturn = location.listReturn;
+    }
+    const pending = this.switchTab(tab, payload, {back:true, returnSearch:location?.searchQuery});
+    const navigation = this.navigation;
+    const pane = this.views[tab].container;
+    const scroller = () => nativeChrome ? document.scrollingElement : pane.querySelector('.analytics-scroll,.reader-paper') || pane;
+    if (scrollTop == null || this.activeTab !== tab) return pending;
+    scroller().scrollTop = scrollTop;
+    const applied = scroller().scrollTop;
+    await pending;
+    if (this.activeTab === tab && this.navigation === navigation && scroller().scrollTop === applied) {
+      scroller().scrollTop = scrollTop;
+    }
+  }
+
+  dismissFocus() {
+    if (this.hasQueue) return this.popTo(this.focusReturn);
+  }
+
+  async switchTab(tabId, payload = null, {back = false, search, returnSearch, coverReturn = false} = {}) {
     if (!this.views[tabId]) return;
-    if (this.practiceBusy) return;
-    const navigation = this.navigation = (this.navigation || 0) + 1;
     const leavingFocus = this.hasQueue;
+    const enteringFocus = tabId === 'study' || tabId === 'dictation';
+    if (this.practiceBusy && (!iosShell || leavingFocus)) return;
+    const navigation = this.navigation = (this.navigation || 0) + 1;
+    const previousTab = this.activeTab;
+    const changed = previousTab !== tabId;
+    const interactive = this.interactiveBack;
+    const previousFlight = iosShell && this.resetPhoneNav();
+    const interrupted = this.motionOrigin === tabId ? previousFlight : null;
+    if (iosShell) this.motionOrigin = previousTab;
+    if (iosShell && previousTab === 'bookshelf' && changed) {
+      this.shelf.zoom?.dispose();
+      this.shelf.zoom = null;
+    }
+    const outgoingSnapshot = iosShell && !interactive && (back || leavingFocus && PHONE_TABS.some(tab => tab.id === tabId))
+      ? backPreview(this.views[previousTab].container) : null;
+    let save;
     if (leavingFocus) {
       stopAudio();
       this.views.study.requestId++;
@@ -586,22 +708,38 @@ class KotobaApp {
       this.studyCursor = {deckId:study.roundDeck, cardId:study.currentCard?.id};
     }
     if (this.activeTab === 'study' && this.views.study.roundItems?.length) {
-      await this.views.study.finish(false);
+      save = this.views.study.finish(false);
+    } else if (previousTab === 'dictation') {
+      save = this.views.dictation.flush();
+    }
+    if (save && (!iosShell || enteringFocus)) {
+      await save;
       if (navigation !== this.navigation) return;
     }
-    if (this.activeTab === 'dictation') {
-      await this.views.dictation.flush();
-      if (navigation !== this.navigation) return;
-    }
-    this.closePhonePanels();
-    const previousTab = this.activeTab;
-    const changed = previousTab !== tabId;
+    if (iosShell) this.sidebarOpen = this.queueOpen = false;
     if (changed && !leavingFocus) stopAudio();
     if (changed && !iosShell) this.queueOpen = false;
     this.activeTab = tabId;
     const phoneTab = ({ lexicon: 'bookshelf', settings: 'analytics' })[tabId] || tabId;
     if (iosShell) {
-      this.resetPhoneNav();
+      if (!back && this.hasQueue && !leavingFocus) this.focusReturn = this.browseLocation(previousTab);
+      if (!back && tabId === 'settings' && changed) this.settingsReturn = this.browseLocation(previousTab);
+      if (!back && tabId === 'lexicon' && (changed || search)) {
+        const source = this.browseLocation(previousTab, search?.preview);
+        if (search) {
+          source.searchQuery = search.query;
+        }
+        if (changed) this.lexListReturn = source;
+        this.lexReturn = payload ? source : null;
+      }
+      const keepDeck = tabId === 'bookshelf' && payload?.preserve || this.hasQueue || tabId === 'lexicon' || tabId === 'settings';
+      if (this.shelf.stack && changed && !keepDeck) {
+        this.shelf.releaseLayers();
+        this.shelf.detailId = '';
+      }
+      if (PHONE_TABS.some(t => t.id === phoneTab)) this.lastBrowseTab = phoneTab;
+      $('app').dataset.page = tabId;
+      $('app').classList.toggle('focus-mode', this.hasQueue);
       const index = PHONE_TABS.findIndex(t => t.id === phoneTab);
       if (index >= 0) $('phone-tabs').style.setProperty('--tab-index', index);
       if (this.hasQueue) {
@@ -626,24 +764,45 @@ class KotobaApp {
       pane.classList.toggle('pane-enter', !iosShell && changed && t.id === tabId);
       if (iosShell) {
         pane.inert = t.id !== tabId;
-        pane.classList.toggle('phone-tab-enter', changed && !this.hasQueue && t.id === tabId);
-        pane.classList.toggle('phone-tab-leave', changed && !leavingFocus && !this.hasQueue && t.id === previousTab);
+        pane.classList.toggle('phone-tab-enter', changed && !back && !coverReturn && !leavingFocus && !payload?.origin &&
+          PHONE_TABS.some(tab => tab.id === tabId) && t.id === tabId);
       }
     });
+    if (nativeChrome && changed) window.scrollTo(0, tabId === 'reader' ? this.views.reader.readingScroll || 0 : 0);
     this.updateLayout();
     this.renderHeaderMeta();
+    if (iosShell && returnSearch != null) this.palette.open(returnSearch);
+    if (iosShell && !interactive) {
+      if (outgoingSnapshot) this.phoneMotion.popTransition(outgoingSnapshot, leavingFocus,
+        returnSearch != null ? this.palette.el.querySelector('.palette-box') : undefined, interrupted);
+      else if (this.hasQueue && !leavingFocus) this.phoneMotion.enterFocus();
+      else if (!back && tabId === 'settings' && changed) this.phoneMotion.pushTransition(this.settingsReturn.preview, interrupted);
+      else if (!back && tabId === 'lexicon' && (changed || search)) this.phoneMotion.pushTransition(this.lexReturn?.preview || this.lexListReturn?.preview, interrupted);
+    }
+    await Promise.all([save, this.loadTab(tabId, payload, navigation, save)]);
+  }
 
-    if (this.hasQueue && this.preferenceWrites.size) {
-      await Promise.all([...this.preferenceWrites.values()].map(write => write.task));
-      if (navigation !== this.navigation) return;
+  async loadTab(tabId, payload, navigation, save) {
+    if (this.hasQueue) {
+      const writes = [...this.preferenceWrites.values()].map(write => write.task);
+      if (iosShell && this.views.study.archiving) writes.push(this.views.study.archiving);
+      if (writes.length) {
+        await Promise.all(writes);
+        if (navigation !== this.navigation) return;
+      }
     }
     if (tabId === 'home') {
+      if (iosShell && !this.views.home.container.firstElementChild) return this.shelf.home();
+      if (save) await save;
+      if (navigation !== this.navigation) return;
       await this.refreshSummary();
+      if (navigation !== this.navigation) return;
       await this.ensureBook();
+      if (navigation !== this.navigation) return;
       this.renderHeaderMeta();
-      await this.shelf.home(leavingFocus);
+      await this.shelf.home();
     } else if (tabId === 'bookshelf') {
-      await this.shelf.open(payload?.id || '',payload?.preserve);
+      await this.shelf.open(payload?.id || '',payload?.preserve,payload?.origin);
     } else if (tabId === 'study') {
       const resumeId = !payload?.cards && this.studyCursor?.deckId === this.state.settings.activeDeckId
         ? this.studyCursor.cardId : null;
@@ -651,12 +810,14 @@ class KotobaApp {
     } else if (tabId === 'dictation') {
       await this.views.dictation.loadItems(payload || {});
     } else if (tabId === 'reader') {
+      if (iosShell && !this.views.reader.container.firstElementChild) this.views.reader.render();
       await this.views.reader.loadBooks();
     } else if (tabId === 'lexicon') {
       await this.views.lexicon.loadAndSelect(payload);
     } else if (tabId === 'settings') {
       await this.views.settings.load();
     } else if (tabId === 'analytics') {
+      if (iosShell && !this.views.analytics.container.firstElementChild) this.views.analytics.render();
       await this.views.analytics.load();
     }
   }
@@ -668,19 +829,21 @@ class KotobaApp {
       run: () => this.selectDeck(d.id),
     }));
 
+    const extra = { badge: '刷词', title: '立即加练 20 个新词', shortcut: '+', keywords: 'extra new bonus', run: async () => {
+      await this.switchTab('study');
+      this.views.study.extraNew += 20;
+      await this.views.study.loadQueue();
+    } };
+    const preferences = { badge: '设置', title: iosShell ? '偏好设置' : '前往：偏好设置', shortcut: modifierLabel + ',', keywords: 'settings preferences', run: () => this.openSettings() };
+    const appearance = { badge: '外观', title: iosShell ? '切换外观' : '切换石墨深色 / 瓷白浅色', shortcut: formatShortcut('⌘⇧L'), keywords: 'theme dark light paper', run: () => this.toggleTheme() };
     return [
       { badge: '刷词', title: '前往：高速刷词台', shortcut: modifierLabel + '1', keywords: 'study review srs', run: () => this.switchTab('study') },
       { badge: '听写', title: '前往：双语听写与词形测验', shortcut: modifierLabel + '2', keywords: 'dictation ime conjugation', run: () => this.switchTab('dictation') },
-      { badge: '刷词', title: '立即加练 20 个新词', shortcut: '+', keywords: 'extra new bonus', run: async () => {
-        await this.switchTab('study');
-        this.views.study.extraNew += 20;
-        await this.views.study.loadQueue();
-      } },
+      extra,
       { badge: '阅读', title: '前往：沉浸阅读与书架', shortcut: modifierLabel + '3', keywords: 'reader book epub ocr', run: () => this.switchTab('reader') },
       { badge: '词库', title: '前往：词库管理', shortcut: modifierLabel + '4', keywords: 'lexicon words search', run: () => this.switchTab('lexicon') },
       { badge: '统计', title: '前往：学习统计', shortcut: modifierLabel + '5', keywords: 'analytics stats heatmap', run: () => this.switchTab('analytics') },
-      { badge: '设置', title: '前往：偏好设置', shortcut: modifierLabel + ',', keywords: 'settings preferences', run: () => this.openSettings() },
-      { badge: '外观', title: '切换石墨深色 / 瓷白浅色', shortcut: formatShortcut('⌘⇧L'), keywords: 'theme dark light paper', run: () => this.toggleTheme() },
+      preferences, appearance,
       ...deckSwitches,
     ];
   }
@@ -706,8 +869,6 @@ class KotobaApp {
         const slot = $('toolbar-' + name);
         if (iosShell && name === 'actions') {
           if (this.activeTab === 'study' && controls) {
-            const undo = e.target.querySelector('.dock-undo');
-            if (undo) controls.prepend(undo);
             e.target.querySelector('.card-top-quiet')?.append(controls);
           }
         } else {
@@ -721,8 +882,8 @@ class KotobaApp {
       if (iosShell && this.hasQueue) this.updateFocusProgress();
     });
     if (iosShell) {
-      $('phone-deck-picker').onclick = () => this.switchTab('bookshelf');
-      $('focus-back').onclick = () => this.switchTab('home');
+      $('settings-back').onclick = () => this.backFromPhonePage();
+      $('focus-handle').onclick = $('focus-back').onclick = () => this.dismissFocus();
       $('focus-count').onclick = () => $('queue-toggle').click();
       $('finish-round').onclick = () => {
         const view = this.views[this.activeTab];
@@ -730,7 +891,6 @@ class KotobaApp {
         if (this.activeTab === 'study') view.finish();
         else if (view.entries.length) view.archive();
       };
-      $('phone-theme').onclick = () => this.toggleTheme();
       $('phone-search-btn').onclick = () => {
         this.palette.open();
         this.palette.input.focus(); // Keep keyboard activation inside the trusted tap.
@@ -784,8 +944,8 @@ class KotobaApp {
       if (iosShell) this.closePhonePanels();
       else if (e.detail === 0) $('queue-list').querySelector('button[aria-current="step"]')?.focus({preventScroll:true});
     });
-    $('header-today-pill').onclick = () => this.switchTab('analytics');
-    $('btn-shortcuts').onclick = () => this.toggleShortcuts(true);
+    $('header-today-pill')?.addEventListener('click', () => this.switchTab('analytics'));
+    $('btn-shortcuts')?.addEventListener('click', () => this.toggleShortcuts(true));
     $('quick-add').onclick = () => this.newWord();
     $('app-sidebar').addEventListener('click', e => {
       const button = e.target.closest('button');
@@ -793,8 +953,8 @@ class KotobaApp {
       else if (button?.dataset.tab) this.switchTab(button.dataset.tab);
       if (button?.dataset.deck) {
         const id = button.dataset.deck;
-        const scope = id;
-        this.selectDeck(scope).catch(err => showToast(`词书切换失败：${err.message}`, 'error'));
+        const selection = iosShell && Object.hasOwn(COLLECTIONS, id) ? this.openCollection(id) : this.selectDeck(id);
+        selection.catch(err => showToast(`词书切换失败：${err.message}`, 'error'));
       }
     });
     document.getElementById('btn-theme-toggle')?.addEventListener('click', () => this.toggleTheme());

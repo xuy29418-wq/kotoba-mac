@@ -2014,8 +2014,8 @@ html:not(.platform-ios) :is(.liquid-dock, .topbar .mode-seg, .action-group, .omn
   }
 html:not(.platform-ios) :is(.liquid-dock, .topbar .mode-seg, .action-group, .omni, .glass.round).has-sheen::after { opacity: 1; }
 }
-html:not(.platform-ios) .mode-seg.is-sliding .seg-btn.active { background: transparent; box-shadow: none; }
-html:not(.platform-ios) .seg-thumb {
+.mode-seg.is-sliding .seg-btn.active { background: transparent; box-shadow: none; }
+.seg-thumb {
   position: absolute;
   top: 3px;
   left: 0;
@@ -2026,7 +2026,8 @@ html:not(.platform-ios) .seg-thumb {
   z-index: 0;
   transform-origin: left center;
 }
-html:not(.platform-ios) .seg-btn { z-index: 1; position: relative; }
+.mode-seg { position: relative; }
+.mode-seg .seg-btn { z-index: 1; position: relative; }
 html:not(.platform-ios) #app-queue {
   position: absolute;
   top: 8px;
@@ -2074,7 +2075,9 @@ html:not(.platform-ios) .queue-close {
   cursor: pointer;
 }
 html:not(.platform-ios) .queue-close:hover { color: var(--fg-primary); background: var(--bg-hover); }
-html:not(.platform-ios) .view-pane.pane-enter { animation: paneEnter 0.24s var(--ease-fluid) both; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.platform-ios) .view-pane.pane-enter { animation: paneEnter 200ms var(--ease-fluid); }
+}
 html:not(.platform-ios) .study-dock {
   position: absolute;
   left: 50%;
@@ -2310,7 +2313,7 @@ html:not(.platform-ios).theme-transitioning .lexicon-left {
   transition: background-color 0.26s var(--ease-fluid), color 0.22s var(--ease-fluid), border-color 0.26s var(--ease-fluid) !important;
 }
 @keyframes paneEnter {
-  from { opacity: 0; transform: translateY(6px) scale(0.996); }
+  from { opacity: 0; transform: translate3d(0,5px,0); }
   to { opacity: 1; transform: none; }
 }
 @keyframes desktopFadeUpIn {

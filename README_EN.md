@@ -29,8 +29,8 @@ Grab the latest installers from [**GitHub Releases**](https://github.com/xuy2941
 
 | Platform | Recommended File | Requirements | Install |
 | --- | --- | --- | --- |
-| **macOS** | `Kotoba-v1.2.1-macOS.dmg` | Apple Silicon, macOS 13+ | Open DMG and drag `Kotoba` into `Applications` |
-| **Windows** | `Kotoba_1.2.1_x64-setup.exe` (or `.msi`) | Windows 10 / 11 (x64) | Run either installer (downloads WebView2 if needed) |
+| **macOS** | `Kotoba-v1.2.2-macOS.dmg` | Apple Silicon, macOS 13+ | Open DMG and drag `Kotoba` into `Applications` |
+| **Windows** | `Kotoba_1.2.2_x64-setup.exe` (or `.msi`) | Windows 10 / 11 (x64) | Run either installer (downloads WebView2 if needed) |
 | **iPhone** | Build from source (free Apple ID) | iOS 17+, Mac + Xcode | See [Build and install on iPhone](#build-and-install-on-iphone) |
 
 ### First 30 seconds
@@ -44,12 +44,12 @@ Grab the latest installers from [**GitHub Releases**](https://github.com/xuy2941
 
 - **macOS**: The app is ad-hoc signed and not notarized by Apple. Verify the download first, then remove the quarantine attribute if Gatekeeper blocks launch:
   ```sh
-  shasum -a 256 -c Kotoba-v1.2.1-macOS.dmg.sha256
+  shasum -a 256 -c Kotoba-v1.2.2-macOS.dmg.sha256
   xattr -dr com.apple.quarantine /Applications/Kotoba.app
   ```
 - **Windows**: Compare the SHA-256 hash in PowerShell (substitute the `.exe` or `.msi` filename you downloaded):
   ```powershell
-  Get-FileHash -Algorithm SHA256 .\Kotoba_1.2.1_x64-setup.exe
+  Get-FileHash -Algorithm SHA256 .\Kotoba_1.2.2_x64-setup.exe
   ```
   Windows 11 uses native Mica; Windows 10 falls back to Acrylic or system backdrop. Install Japanese/English language packs in Windows Settings for native system speech and WinRT OCR.
 
@@ -136,7 +136,7 @@ On Windows, substitute **Ctrl** for **⌘** (dictation replay uses **Alt+R** / *
 
 ```sh
 python3 scripts/build.py          # Build & ad-hoc sign build/Kotoba.app
-python3 scripts/package_dmg.py    # Build & verify dist/Kotoba-v1.2.1-macOS.dmg + .sha256
+python3 scripts/package_dmg.py    # Build & verify dist/Kotoba-v1.2.2-macOS.dmg + .sha256
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for isolated QA tests and [ARCHITECTURE.md](ARCHITECTURE.md) for storage and RPC details.

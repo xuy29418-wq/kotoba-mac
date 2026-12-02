@@ -1,12 +1,12 @@
-# Kotoba v1.2.1
+# Kotoba v1.2.2
 
 ## 下载哪一个文件？ / Which installer should I download?
 
 | 平台 · Platform | 推荐安装包 · Download | 说明 · Notes |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `Kotoba-v1.2.1-macOS.dmg` | macOS 13+，打开后拖入 `Applications` |
-| **Windows 10 / 11 (x64)** | `Kotoba_1.2.1_x64-setup.exe`（推荐）或 `Kotoba_1.2.1_x64_en-US.msi` | 二选一即可，内置 WebView2 运行时引导 |
-| **iPhone (iOS 17+)** | 见仓库 [README](https://github.com/xuy29418-wq/kotoba-mac#iphoneios-%E7%BC%96%E8%AF%91%E5%AE%89%E8%A3%85) | 使用 Xcode 免费个人账号编译安装到真机 |
+| **macOS (Apple Silicon)** | `Kotoba-v1.2.2-macOS.dmg` | macOS 13+，打开后拖入 `Applications` |
+| **Windows 10 / 11 (x64)** | `Kotoba_1.2.2_x64-setup.exe`（推荐）或 `Kotoba_1.2.2_x64_en-US.msi` | 二选一即可，内置 WebView2 运行时引导 |
+| **iPhone (iOS 17+ / iOS 26+)** | 见仓库 [README](https://github.com/xuy29418-wq/kotoba-mac#iphoneios-%E7%BC%96%E8%AF%91%E5%AE%89%E8%A3%85) | 使用 Xcode 免费个人账号编译安装到真机 |
 
 > `.sha256` 文件仅用于核对下载完整性，日常安装无需单独运行。
 
@@ -14,15 +14,15 @@
 
 ## 本版亮点 / Highlights
 
-- **macOS 与 Windows 统一 Apple Music 单侧栏液态玻璃工作台**：全新 220px 单侧栏与词书彩色封面、统一底部悬浮液态玻璃操作坞（刷词与听写）、按需呼出的悬浮队列（`⌘.` / `Ctrl+.`）与阅读书架抽屉、Windows 折叠侧栏边距与快捷键提示对齐、Mica/Acrylic 主题同步，以及真实播放结束同步的例句高亮与三段均衡器动画。
-- **iPhone 全新 iOS 27 Apple Music 风格移动体验**：悬浮液态玻璃四标签栏（支持跟手滑动指示器与下拉滚动自动收紧）、右侧独立圆形液态玻璃搜索泡、浏览页底部悬浮「继续学习」迷你胶囊条、随词书封面动态渲染的顶部环境光晕、横屏左右分栏翻卡视图，以及 120Hz 弹性滑卡与平滑遮罩动效。
-- **三端全栈稳定性修复**：同步修复 macOS / Windows / iOS 的 `今日错词` 遗漏复习卡困难评分、FSRS 亚日重复标签异常、全角/半角 NFKC 查词、空标题 JSON 词书导入、听写常显释义跳级提示、模拟考防锁死、语音播放同步与启动防白闪，并完整保留 MOJiTest 三态词单、词库听学、四选一速测、语境练习与可选「理芽 · RIM」彩蛋风格。
+- **iPhone 原生 iOS 26/27 Liquid Glass 混编与大刀阔斧做减法**：采用原生 SwiftUI `TabView`、`.tabViewBottomAccessory` 迷你学习条与上下文液态玻璃顶栏菜单；纯黑 `#000000` / 纯白 `#FFFFFF` 画布、Apple Music 式横向磁吸轮播、去重精简的首页/词书架/详情/我的/设置/听学播放器与纯净顶部搜索。
+- **120Hz 全链路页面转场与物理手势**：补齐子页 Push/Pop 视差推入与返回（支持随时中断和边缘滑回接管）、词库双层视差无黑闪、专注学习进出动效、词书封面 Shared-Element Zoom 闭环、分段 FLIP 滑块，以及半屏弹窗 1:1 跟手下拉关闭 + WWDC18 橡皮筋与速度投射。
+- **全端体验与数据稳定性修复**：新增词条删前确认、修复今日可学数口径偏差、听写末题反馈与空复写保护、搜索回车防抖竞态与切页发音、阅读书架互斥与查词防串章、全表单软键盘避让与模态顶层 Toast，并同步优化桌面端主视图切换过渡。
 
 ### English Summary
 
-- **Unified Liquid Glass Desktop UI (macOS & Windows)**: 220px single sidebar with deck cover badges, shared floating Liquid Glass bottom dock for Study & Dictation, on-demand floating Up-Next queue & Reader bookshelf drawers, aligned Windows shortcuts/collapsed header spacing, and playback-synced 3-bar equalizer highlights.
-- **iPhone iOS 27 Apple Music-Inspired Redesign**: Floating Liquid Glass tab bar with interactive finger-tracking lens and scroll-to-minimize behavior, detached circular glass search bubble, floating Continue-Learning mini-accessory pill, dynamic ambient deck-colored hero wash, split landscape study layout, and 120Hz spring card/sheet transitions.
-- **Cross-Platform Fixes & v1.1.0 Parity**: Full scheduler, audio, dictation, reader, and importer fixes synced across macOS Swift, Windows Rust, and iOS, retaining MOJiTest three-state lexicon, Listen-Study player, in-context practice, bookshelf archives, and opt-in RIM Easter-egg theme.
+- **Native iOS 26/27 Liquid Glass Hybrid & UI Subtraction**: Native SwiftUI `TabView`, `.tabViewBottomAccessory` mini-study bar, and context-aware Liquid Glass top menus; pure `#000000` / `#FFFFFF` canvas, Apple Music-style horizontal snap carousel, streamlined Home/Bookshelf/Detail/Profile/Settings/Listen/Search surfaces with zero duplicate exit chrome.
+- **Complete 120Hz Transitions & Fluid Gestures**: Interruptible Push/Pop parallax navigation, flicker-free Lexicon split parallax, Focus entrance/exit motion, bidirectional deck-cover Shared-Element Zoom, FLIP segmented thumbs, and 1:1 pull-to-dismiss sheets with WWDC18 rubber-banding & velocity projection.
+- **Cross-Platform Polish & Reliability Fixes**: Destructive card deletion confirmation, accurate remaining daily new/review quota counts, dictation last-card & empty-retype protection, search debounce/audio race fixes, reader shelf/lookup mutual exclusion & request cancellation, full keyboard avoidance, top-layer modal toasts, and smoother desktop view transitions.
 
 ---
 
@@ -30,10 +30,10 @@
 
 - **macOS**：安装包采用 ad-hoc 签名，尚未经 Apple 公证。校验并移除隔离标记：
   ```sh
-  shasum -a 256 -c Kotoba-v1.2.1-macOS.dmg.sha256
+  shasum -a 256 -c Kotoba-v1.2.2-macOS.dmg.sha256
   xattr -dr com.apple.quarantine /Applications/Kotoba.app
   ```
 - **Windows**：在 PowerShell 中核对哈希（按实际下载的 `.exe` 或 `.msi` 替换文件名）：
   ```powershell
-  Get-FileHash -Algorithm SHA256 .\Kotoba_1.2.1_x64-setup.exe
+  Get-FileHash -Algorithm SHA256 .\Kotoba_1.2.2_x64-setup.exe
   ```

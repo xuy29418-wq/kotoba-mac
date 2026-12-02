@@ -120,10 +120,22 @@ final class Database {
         OR (SELECT rating FROM revlog r WHERE r.card_id=c.id ORDER BY r.id DESC LIMIT 1)<=2)
         """
     func getDecksSummary() throws -> [Row] {
-        try sql.rows(
+        let settings = try settingsValues()
+        let newLimit = Int(settings["dailyNewLimit"] ?? "") ?? 25
+        let reviewLimit = Int(settings["dailyReviewLimit"] ?? "") ?? 200
+        return try sql.rows(
             """
+            WITH studied AS (
+                SELECT c.deck_id, count(*) FILTER(WHERE json_extract(r.prev_state_json,'$.state')=0) learned,
+                    count(*) FILTER(WHERE json_extract(r.prev_state_json,'$.state')=2) reviewed
+                FROM revlog r JOIN cards c ON c.id=r.card_id WHERE r.reviewed_at>=? AND r.reviewed_at<? GROUP BY c.deck_id
+            )
             SELECT d.id,d.title,d.lang,d.group_name groupName,d.sort_order sortOrder,d.archived,d.pinned,count(c.id) total,
             count(c.id) FILTER(WHERE coalesce(c.state,0)=0) newCount,
+            min(count(c.id) FILTER(WHERE c.state=0 AND c.suspended=0), max(0, ? - coalesce(studied.learned,0))) newAvailable,
+            count(c.id) FILTER(WHERE c.state IN (1,3) AND c.suspended=0 AND c.due_at<=?) +
+                min(count(c.id) FILTER(WHERE c.state=2 AND c.suspended=0 AND c.due_at<?),
+                    max(0, ? - coalesce(studied.reviewed,0))) reviewAvailable,
             count(c.id) FILTER(WHERE \(Self.learning)) learningCount,
             count(c.id) FILTER(WHERE c.state>0 AND c.suspended=0 AND c.due_at<?) dueCount,
             count(c.id) FILTER(WHERE c.state=2 AND c.stability>=14) masteredCount,
@@ -135,8 +147,10 @@ final class Database {
                 SELECT json_extract(item.value,'$.cardId') FROM study_sessions sess, json_each(sess.items_json) item
                 WHERE sess.deck_id=d.id AND sess.kind!='study' AND sess.created_at>=? AND sess.created_at<?
             )) completedToday
-            FROM decks d LEFT JOIN cards c ON c.deck_id=d.id GROUP BY d.id ORDER BY d.pinned DESC,d.sort_order,d.id
-            """, [tomorrow, today, tomorrow, today, tomorrow, today, tomorrow]).map { row in
+            FROM decks d LEFT JOIN cards c ON c.deck_id=d.id LEFT JOIN studied ON studied.deck_id=d.id
+            GROUP BY d.id ORDER BY d.pinned DESC,d.sort_order,d.id
+            """, [today, tomorrow, newLimit, epoch() + 900, tomorrow, reviewLimit, tomorrow,
+                  today, tomorrow, today, tomorrow, today, tomorrow]).map { row in
                 var deck = row
                 deck["archived"] = row.flag("archived")
                 deck["pinned"] = row.flag("pinned")
@@ -389,6 +403,11 @@ final class Database {
         if state == "mistakes" {
             filter += " AND " + Self.mistake
             args += [today, tomorrow]
+        }
+        if state == "mistakes-today" {
+            let (predicate, dates) = scope(state)
+            filter += " AND " + predicate
+            args += dates
         }
         if state == "due" {
             filter += " AND state>0 AND due_at<? AND suspended=0"
