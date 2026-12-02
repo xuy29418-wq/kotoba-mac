@@ -343,7 +343,7 @@ impl App {
             _ => self.transaction(|db| store::rpc(db, method, a))?,
         })
     }
-    async fn speak(&self, window: &WebviewWindow, method: &str, a: &J) -> Result<J> {
+    async fn speak(&self, window: Option<&WebviewWindow>, method: &str, a: &J) -> Result<J> {
         let preview = method == "providerPreview";
         let force = method == "voiceStart" || flag(a, "systemOnly");
         let cache_only = !preview && flag(a, "cacheOnly");
@@ -406,53 +406,37 @@ impl App {
             }
             p.start(&speech)
         };
+        let events = window.zip(a["playbackRequest"].as_u64());
         let result = match stderr {
-            Ok(mut stderr) => {
-                if let Some(request) = a["playbackRequest"].as_u64() {
-                    let _ = window.eval(format!(
-                        "window.dispatchEvent(new CustomEvent('kotoba-speech-started', {{detail: {{request: {request}}}}}))"
-                    ));
-                }
-                // Drain diagnostics without holding the playback lock, bounded by a deadline so
-                // a stalled OneCore/SAPI call never locks onboarding or settings indefinitely.
+            Ok(stderr) => {
+                let target = events.map(|(window, request)| (window.clone(), request));
                 let timeout_secs = (15 + (text.chars().count() / 12) as u64).clamp(20, 90);
-                let drained = tokio::task::spawn_blocking(move || {
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || {
-                        let mut bytes = Vec::new();
-                        let read = std::io::Read::read_to_end(&mut stderr, &mut bytes)
-                            .map(|_| String::from_utf8_lossy(&bytes).into_owned());
-                        let _ = tx.send(read);
-                    });
-                    match rx.recv_timeout(std::time::Duration::from_secs(timeout_secs)) {
-                        Ok(read) => Ok::<_, std::io::Error>(Some(read?)),
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                            Ok(Some(String::new()))
-                        }
+                let diagnostics = native::speech_diagnostics(stderr, timeout_secs, move || {
+                    if let Some((window, request)) = &target {
+                        let _ = window.eval(format!(
+                            "window.dispatchEvent(new CustomEvent('kotoba-speech-started', {{detail: {{speechID: {generation}, request: {request}}}}}))"
+                        ));
                     }
-                })
-                .await??;
-                match drained {
-                    Some(diagnostics) => {
-                        let mut p = lock(&self.playback)?;
-                        if p.generation != generation {
-                            return Ok(json!({"cancelled":true}));
-                        }
-                        p.finish(&diagnostics)
-                    }
-                    None => {
-                        let mut p = lock(&self.playback)?;
-                        if p.generation != generation {
-                            return Ok(json!({"cancelled":true}));
-                        }
+                }).await;
+                let mut p = lock(&self.playback)?;
+                if p.generation != generation {
+                    return Ok(json!({"cancelled":true}));
+                }
+                match diagnostics {
+                    Ok(message) => p.finish(&message),
+                    Err(error) => {
                         p.stop();
-                        Err(anyhow::anyhow!("Windows 系统朗读超时（{timeout_secs} 秒）"))
+                        Err(error)
                     }
                 }
             }
             Err(error) => Err(error),
         };
+        if let Some((window, _)) = events {
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new CustomEvent('kotoba-speech-ended', {{detail: {generation}}}))"
+            ));
+        }
         if let Err(error) = result {
             let message = format!("Windows 无法朗读 {}。{error:#}", s(&speech, "locale"));
             if flag(a, "webSpeechFallback") {
@@ -482,7 +466,7 @@ async fn dispatch(app: AppHandle, window: WebviewWindow, method: String, a: J) -
             set_appearance(&window, s(&a, "theme"))?;
             json!({"ok":true})
         }
-        "tts" | "voiceStart" | "providerPreview" => state.speak(&window, &method, &a).await?,
+        "tts" | "voiceStart" | "providerPreview" => state.speak(Some(&window), &method, &a).await?,
         "voiceStop" | "providerStop" => {
             lock(&state.playback)?.stop();
             json!({"stopped":true})
@@ -640,9 +624,9 @@ fn set_appearance(window: &WebviewWindow, theme: &str) -> tauri::Result<()> {
     #[cfg(windows)]
     {
         let (r, g, b) = match theme {
-            "paper" => (244, 243, 239),
+            "paper" => (255, 255, 255),
             "rim" => (16, 18, 27),
-            _ => (29, 30, 34),
+            _ => (31, 31, 31),
         };
         if window_vibrancy::apply_mica(window, Some(dark)).is_err()
             && window_vibrancy::apply_acrylic(window, Some((r, g, b, 210))).is_err()

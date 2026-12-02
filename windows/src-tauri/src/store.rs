@@ -457,10 +457,21 @@ fn queue(db: &Connection, a: &J) -> Result<J> {
         ],
     )?;
     let counts = json!({"intraday":learned.len(),"due":due.len(),"newAvailable":new.len(),"completedToday":completed.len()});
-    let items=match s(a,"mode"){
-        "cram"=>rows(db,&format!("{base} ORDER BY random() LIMIT 50"),[id])?,
-        "dictation"=>rows(db,&format!("{base} ORDER BY (state IN(1,3)) DESC,(state=2) DESC,starred DESC,freq_order,id LIMIT 2000"),[id])?,
-        _=>{let mut out=learned;for i in 0..due.len().max(new.len()){out.extend(due.get(i).cloned());out.extend(new.get(i).cloned())}out}};
+    let items = match s(a, "mode") {
+        "cram" => rows(db, &format!("{base} ORDER BY random() LIMIT 50"), [id])?,
+        "dictation" => rows(db, &format!("{base} ORDER BY (state IN(1,3)) DESC,(state=2) DESC,starred DESC,freq_order,id LIMIT 2000"), [id])?,
+        mode => {
+            let mut out = learned;
+            for i in 0..due.len().max(new.len()) {
+                out.extend(due.get(i).cloned());
+                out.extend(new.get(i).cloned());
+            }
+            if mode == "srs" && id == "mistakes-today" {
+                out.extend(rows(db, &format!("{base} AND state=2 AND due_at>=unixepoch('now','localtime','start of day','+1 day','utc') ORDER BY due_at,id"), [id])?);
+            }
+            out
+        }
+    };
     Ok(json!({"cards":cards(items)?,"counts":counts,"completed":completed}))
 }
 fn snapshot(db: &Connection, id: &str, v: &J) -> Result<()> {
@@ -914,7 +925,13 @@ pub fn rpc(db: &Connection, method: &str, a: &J) -> Result<J> {
         }
         "lookup" => {
             let term = s(a, "text").trim();
-            let matches=cards(rows(db,"SELECT * FROM cards WHERE word=?1 COLLATE unicase OR reading=?1 COLLATE unicase ORDER BY freq_order LIMIT 30",[term])?)?;
+            let matches = cards(rows(
+                db,
+                "SELECT * FROM cards WHERE ?1!='' AND (nfkc(word)=nfkc(?1) COLLATE unicase
+                    OR nfkc(reading)=nfkc(?1) COLLATE unicase)
+                 ORDER BY (word=?1 OR reading=?1) DESC,freq_order,id LIMIT 30",
+                [term],
+            )?)?;
             json!({"term":term,"lemmas":[term],"localMatches":matches,"definition":"","systemDefinition":"","source":"Kotoba"})
         }
         _ => bail!("未知模块接口：{method}"),

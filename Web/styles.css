@@ -302,7 +302,6 @@ details:not([open]) summary .symbol { transform: rotate(-90deg); }
   background: linear-gradient(to bottom, var(--bg-canvas) 48%, transparent);
   opacity: .4;
 }
-.sidebar-closed .topbar { padding-left: 80px; }
 .topbar-left, .topbar-right, .toolbar-slot { display: flex; align-items: center; min-width: 0; gap: 8px; }
 .topbar-right { justify-content: flex-end; }
 .window-title { display: grid; min-width: 0; line-height: 1.3; }
@@ -1854,8 +1853,8 @@ html:not(.platform-ios) {
   --dock-shadow: var(--glass-shadow), 0 3px 8px #00000020;
   --shadow-modal: var(--glass-shadow), 0 5px 16px #00000030;
   --sheet-material: linear-gradient(130deg, #ffffff0a, transparent 32%), var(--sheet);
-  --font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans", sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans", sans-serif;
+  --font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", sans-serif;
 }
 html:not(.platform-ios)[data-theme="dark"] {
   --bg-canvas: #1f1f1f;
@@ -1893,10 +1892,12 @@ html:not(.platform-ios)[data-theme="rim"] {
 html:not(.platform-ios) body { font-family: var(--font-text); }
 html:not(.platform-ios) .btn-primary { color: var(--cta-ink); background: var(--cta); }
 html:not(.platform-ios) .view-pane .btn-primary kbd { color: inherit; background: transparent; }
-html:not(.platform-ios) .sidebar-closed .topbar { padding-left: 80px; }
-html.platform-windows .sidebar-closed .topbar { padding-left: 12px; }
+html:not(.platform-ios,.platform-windows) .sidebar-closed .topbar { padding-left: 80px; }
+html.platform-windows[data-theme="dark"] { --bg-sidebar: rgba(38,38,40,.58); }
+html.platform-windows[data-theme="paper"] { --bg-sidebar: rgba(245,245,247,.72); }
+html.platform-windows .sidebar-closed .topbar { padding-left: 14px; }
 html:not(.platform-ios) .omni { border-radius: 99px; }
-html:not(.platform-ios) .btn-primary:hover { filter: brightness(.96); }
+html:not(.platform-ios) .btn-primary:enabled:hover { background: var(--cta); filter: brightness(.96); }
 html:not(.platform-ios) .window-title strong,
 html:not(.platform-ios) .document-title,
 html:not(.platform-ios) .word-hero,
@@ -1935,7 +1936,7 @@ html:not(.platform-ios) .scope-row.selected::before {
   content: ""; position: absolute; left: 4px; width: 4px; height: 4px;
   background: var(--icon-tint); border-radius: 50%;
 }
-html:not(.platform-ios) .deck-cover {
+.deck-cover {
   flex: none;
   width: 21px;
   height: 21px;
@@ -1947,7 +1948,7 @@ html:not(.platform-ios) .deck-cover {
   font-weight: 700;
   letter-spacing: 0.02em;
   color: #ffffff;
-  background: linear-gradient(135deg, #2c8cff 0%, #5856d6 100%);
+  background: linear-gradient(135deg, var(--cover-start), var(--cover-end));
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 0.5px 0 rgba(255, 255, 255, 0.35);
 }
 html:not(.platform-ios) .today-avatar {
@@ -2170,7 +2171,7 @@ html:not(.platform-ios) .liquid-dock .dock-cta kbd { color: inherit; background:
 html:not(.platform-ios) .dock-center .retype-inline-input { flex: 1; max-width: 225px; }
 html:not(.platform-ios) .study-stage-center :is(.flashcard,.dictation-stage-card,.mock-quiz-card) { padding-bottom: 104px; }
 html:not(.platform-ios) .rate-again.is-primary-choice { background: var(--c-again-bg); }
-html:not(.platform-ios) .example-item {
+html .example-item {
   position: relative;
   padding: 11px 12px;
   margin: 0 -12px;
@@ -2179,7 +2180,7 @@ html:not(.platform-ios) .example-item {
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-spring), color var(--dur-fast) var(--ease-spring), transform 0.14s var(--ease-spring);
 }
-html:not(.platform-ios) .example-item + .example-item::before {
+html .example-item + .example-item::before {
   content: "";
   position: absolute;
   top: 0;
@@ -2188,28 +2189,28 @@ html:not(.platform-ios) .example-item + .example-item::before {
   border-top: 0.5px solid var(--hairline);
   pointer-events: none;
 }
-html:not(.platform-ios) .example-item:hover::before,
-html:not(.platform-ios) .example-item:hover + .example-item::before,
-html:not(.platform-ios) .example-item.is-playing-ex::before,
-html:not(.platform-ios) .example-item.is-playing-ex + .example-item::before { opacity: 0; }
-html:not(.platform-ios) .example-item:hover {
+html .example-item:hover::before,
+html .example-item:hover + .example-item::before,
+html .example-item.is-playing-ex::before,
+html .example-item.is-playing-ex + .example-item::before { opacity: 0; }
+html .example-item:hover {
   background: var(--bg-subtle);
 }
-html:not(.platform-ios) .example-item:active {
+html .example-item:active {
   transform: scale(0.992);
 }
-html:not(.platform-ios) .ex-indicator { position: relative; display: inline-grid; place-items: center; width: 12px; height: 12px; }
-html:not(.platform-ios) .ex-indicator > * { grid-area: 1 / 1; transition: opacity .12s ease; }
-html:not(.platform-ios) .ex-eq { display: flex; align-items: end; gap: 1.5px; height: 10px; opacity: 0; color: white; }
-html:not(.platform-ios) .ex-eq i { width: 2px; height: 100%; background: currentColor; border-radius: 1px; transform-origin: bottom; }
-html:not(.platform-ios) .is-playing-ex .ex-eq { opacity: 1; }
-html:not(.platform-ios) .is-playing-ex .ex-indicator .ex-play-dot { opacity: 0; }
-html:not(.platform-ios) .is-playing-ex .ex-eq i { animation: eqMeter .48s ease-in-out infinite alternate; }
-html:not(.platform-ios) .is-playing-ex .ex-eq i:nth-child(2) { animation-duration: .36s; animation-delay: -.22s; }
-html:not(.platform-ios) .is-playing-ex .ex-eq i:nth-child(3) { animation-duration: .53s; animation-delay: -.15s; }
+html .ex-indicator { position: relative; display: inline-grid; place-items: center; width: 12px; height: 12px; }
+html .ex-indicator > * { grid-area: 1 / 1; transition: opacity .12s ease; }
+html .ex-eq { display: flex; align-items: end; gap: 1.5px; height: 10px; opacity: 0; color: white; }
+html .ex-eq i { width: 2px; height: 100%; background: currentColor; border-radius: 1px; transform-origin: bottom; }
+html .is-playing-ex .ex-eq { opacity: 1; }
+html .is-playing-ex .ex-indicator .ex-play-dot { opacity: 0; }
+html .is-playing-ex .ex-eq i { animation: eqMeter .48s ease-in-out infinite alternate; }
+html .is-playing-ex .ex-eq i:nth-child(2) { animation-duration: .36s; animation-delay: -.22s; }
+html .is-playing-ex .ex-eq i:nth-child(3) { animation-duration: .53s; animation-delay: -.15s; }
 @keyframes eqMeter { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
-html:not(.platform-ios) .example-item,
-html:not(.platform-ios) .example-item + .example-item,
+html .example-item,
+html .example-item + .example-item,
 html:not(.platform-ios) .lex-row,
 html:not(.platform-ios) .mock-sheet-row,
 html:not(.platform-ios) .mock-res-row { border: 0; position: relative; }
@@ -2218,19 +2219,19 @@ html:not(.platform-ios) .mock-sheet-row + .mock-sheet-row::before,
 html:not(.platform-ios) .mock-res-row + .mock-res-row::before {
   content: ""; position: absolute; inset: 0 12px auto; border-top: .5px solid var(--hairline); pointer-events: none;
 }
-html:not(.platform-ios) .example-item.is-playing-ex,
+html .example-item.is-playing-ex,
 html:not(.platform-ios) .palette-item.active,
 html:not(.platform-ios) .lex-row.active {
   background: var(--active-row); color: var(--active-ink);
 }
-html:not(.platform-ios) .example-item.is-playing-ex :is(.example-jp,.example-zh,.kw-hl,rt,.ex-eq),
+html .example-item.is-playing-ex :is(.example-jp,.example-zh,.kw-hl,rt,.ex-eq,.tag-subtle),
 html:not(.platform-ios) .palette-item.active :is(span,kbd,rt),
 html:not(.platform-ios) .lex-row.active :is(.lex-word,.lex-reading,.lex-row-meaning,.lex-pos,.lex-row-audio,.pitch-mini,.lex-pipe,.star-mark) {
   color: var(--active-ink);
 }
 html:not(.platform-ios) .lex-row.active .lex-pipe { opacity: .72; }
 html:not(.platform-ios) .lex-row.active .lex-row-audio:hover { background: rgba(255, 255, 255, .18); }
-html:not(.platform-ios) .example-item.is-playing-ex .kw-hl { background: transparent; }
+html .example-item.is-playing-ex .kw-hl { background: transparent; }
 html:not(.platform-ios) .reader-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -2460,8 +2461,7 @@ html:not(.platform-ios) *::after { animation-duration: .01ms !important; transit
   font-size:14px; font-weight:560; line-height:1.3; padding:10px 16px;
   border-radius:999px; border:1px solid var(--border-subtle);
 }
-.book-primary,.book-page .book-primary,.session-sheet .book-primary { color:#19251e; background:#bed1bf; border-color:transparent; }
-[data-theme=paper] .book-primary { color:white; background:#44624f; }
+.book-primary,.book-page .book-primary,.session-sheet .book-primary { color:var(--cta-ink); background:var(--cta); border-color:transparent; }
 .book-secondary,.book-pill { background:var(--bg-subtle); }
 .book-back { background:transparent; border:0; padding-inline:0; color:var(--fg-secondary); min-height:40px; }
 .home-hero,.shelf-card,.detail-head { border:1px solid var(--border-subtle); border-radius:24px; }

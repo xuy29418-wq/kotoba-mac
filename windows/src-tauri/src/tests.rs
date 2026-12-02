@@ -37,6 +37,19 @@ fn fsrs_vectors_cover_learning_review_and_relearning() {
     }
 }
 #[test]
+fn duplicate_intervals_keep_minutes_and_disambiguate_rounded_days() {
+    let choices = [
+        json!({"due_at":600}),
+        json!({"due_at":600}),
+        json!({"scheduled_days":365}),
+        json!({"scheduled_days":366}),
+    ];
+    assert_eq!(
+        fsrs::interval_labels(&choices, 0),
+        json!({"1":"10m","2":"10m","3":"365d","4":"366d"})
+    );
+}
+#[test]
 fn starter_seeding_is_idempotent_across_reopens() -> Result<()> {
     let dir = tempdir()?;
     let path = dir.path().join("kotoba.db");
@@ -73,6 +86,13 @@ fn bilingual_crud_identity_notes_and_undo() -> Result<()> {
         json!({"card":{"word":"ｶﾞﾗｽ","reading":"がらす","meaning":"玻璃"}}),
     )?;
     let id = &first["card"]["id"];
+    for term in ["ガラス", "ｶﾞﾗｽ", "か\u{3099}らす"] {
+        assert_eq!(
+            &call("lookup", json!({"text":term}))?["localMatches"][0]["id"],
+            id
+        );
+    }
+    assert!(array(&call("lookup", json!({"text":" "}))?, "localMatches").is_empty());
     let merged = call(
         "batchSaveCards",
         json!({"cards":[{"word":"ガラス","reading":"がらす","meaning":"重复"}],"origin":{"title":"阅读"}}),
@@ -134,6 +154,25 @@ fn bilingual_crud_identity_notes_and_undo() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn mistakes_today_practices_future_hard_reviews_without_counting_them_as_due() -> Result<()> {
+    let db = store::open(Path::new(":memory:"))?;
+    store::rpc(&db, "bootstrap", &J::Null)?;
+    let card = store::rpc(&db, "saveCard", &json!({"card":{"word":"fixture"}}))?;
+    let id = &card["card"]["id"];
+    for rating in [3, 2] {
+        store::rpc(&db, "rateCard", &json!({"cardId":id,"rating":rating}))?;
+    }
+    let queue = |deck| store::rpc(&db, "getStudyQueue", &json!({"deckId":deck,"mode":"srs"}));
+    let mistakes = queue("mistakes-today")?;
+    assert_eq!(array(&mistakes, "cards").len(), 1);
+    assert_eq!(&mistakes["cards"][0]["id"], id);
+    assert_eq!(mistakes["counts"]["due"], 0);
+    assert!(array(&queue("all")?, "cards")
+        .iter()
+        .all(|card| &card["id"] != id));
+    Ok(())
+}
 #[test]
 fn dictation_includes_words_beyond_300() -> Result<()> {
     let db = store::open(Path::new(":memory:"))?;
@@ -225,6 +264,10 @@ fn structured_preview_supports_quotes_bom_and_json() -> Result<()> {
         r#"{"deck":{"title":"Mixed"},"cards":[{"word":"run","note":"private","lang":"en"}]}"#,
     )?;
     assert_eq!(pack["name"], "Mixed");
+    assert_eq!(
+        read("Untitled.json", r#"{"deck":{"title":""},"cards":[]}"#)?["name"],
+        "Untitled"
+    );
     assert!(pack["cards"][0].get("note").is_none());
     assert!(read("invalid.json", "{}").is_err());
     Ok(())
@@ -500,7 +543,7 @@ async fn provider_preview_uses_language_voice_for_request_cache_and_inline_audio
             ] {
                 let draft = json!({"engine":"ai","backend":backend,"ttsKey":"fixture","lang":lang,
                     "voice":voice,"englishAiVoice":english});
-                let preview = app.speak("providerPreview", &draft).await?;
+                let preview = app.speak(None, "providerPreview", &draft).await?;
                 let data = format!("ID3:{expected}");
                 assert_eq!(
                     preview["audioDataUrl"],
@@ -528,15 +571,22 @@ async fn provider_preview_uses_language_voice_for_request_cache_and_inline_audio
             &json!({"section":"tts", "engine":"ai","backend":"openai",
             "ttsBaseURL":"http://localhost/v1","voice":"","englishAiVoice":""}),
         )?;
-        let japanese = app.speak("tts", &json!({"text":"A","lang":"ja"})).await?;
-        let english = app.speak("tts", &json!({"text":"A","lang":"en"})).await?;
+        let japanese = app
+            .speak(None, "tts", &json!({"text":"A","lang":"ja"}))
+            .await?;
+        let english = app
+            .speak(None, "tts", &json!({"text":"A","lang":"en"}))
+            .await?;
         assert_ne!(japanese["audioUrl"], english["audioUrl"]);
         assert!(english.get("audioDataUrl").is_none());
-        let cached = app.speak("tts", &json!({"text":"A","lang":"en"})).await?;
+        let cached = app
+            .speak(None, "tts", &json!({"text":"A","lang":"en"}))
+            .await?;
         assert_eq!(cached["cached"], true);
         assert_eq!(cached["audioUrl"], english["audioUrl"]);
         let wav = app
             .speak(
+                None,
                 "providerPreview",
                 &json!({"engine":"ai","backend":"voicevox",
             "ttsBaseURL":"http://localhost:50021","voice":""}),
@@ -551,6 +601,7 @@ async fn provider_preview_uses_language_voice_for_request_cache_and_inline_audio
         );
         let error = app
             .speak(
+                None,
                 "providerPreview",
                 &json!({"engine":"ai","backend":"minimax",
             "ttsModel":"auth-error","ttsKey":"fixture"}),
@@ -1012,10 +1063,7 @@ async fn completion_strips_think_tags_for_chat_and_extraction() -> Result<()> {
         providers::strip_think("<think>内部推理\n多行</think>\n正式回复"),
         "正式回复"
     );
-    assert_eq!(
-        providers::strip_think("<THINK>only thoughts</THINK>  "),
-        ""
-    );
+    assert_eq!(providers::strip_think("<THINK>only thoughts</THINK>  "), "");
     assert_eq!(
         providers::strip_think("<think>unclosed reasoning truncated"),
         ""
@@ -1083,7 +1131,8 @@ async fn completion_strips_think_tags_for_chat_and_extraction() -> Result<()> {
 #[test]
 fn external_url_allows_only_safe_https_links() {
     assert_eq!(
-        external_url(" https://platform.minimaxi.com/user-center/basic-information/interface-key ").unwrap(),
+        external_url(" https://platform.minimaxi.com/user-center/basic-information/interface-key ")
+            .unwrap(),
         "https://platform.minimaxi.com/user-center/basic-information/interface-key"
     );
     for bad in [

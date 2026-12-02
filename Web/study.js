@@ -2,7 +2,7 @@ import { practiceItem, roundId } from './sessions.js';
 import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js';
 // ⌘1 High-Speed FSRS-5 Study Stage — Editorial clarity, guided flow, and inline IME dictation mode.
 
-import { icon, publishToolbar, floatingDock, exampleIndicator, queueControl } from './chrome.js';
+import { icon, publishToolbar, floatingDock, exampleIndicator, queueControl, prefersReducedMotion } from './chrome.js';
 import { modifierLabel, dictationKeys, isReplayKey, rpc, iosShell, haptic, isImeComposing, stopAudio, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
@@ -34,7 +34,7 @@ function bindCardSwipe(stage, rate) {
     delete stage.dataset.swipe;
   }
   stage.addEventListener('pointerdown', event => {
-    if (event.pointerType !== 'touch') return;
+    if (event.pointerType !== 'touch' || card.classList.contains('swipe-commit')) return;
     reset();
     suppressClick = false;
     if (!event.isPrimary || event.clientX < 28 || event.target.closest('button,a,input,textarea,select,[contenteditable=true]')) return;
@@ -56,13 +56,22 @@ function bindCardSwipe(stage, rate) {
       stage.dataset.swipe = dx > 72 ? 'good' : dx < -72 ? 'again' : '';
     });
   }, {passive:true});
-  stage.addEventListener('pointerup', event => {
+  stage.addEventListener('pointerup', async event => {
     if (origin?.id !== event.pointerId) return;
     const distance = event.clientX - origin.x;
     suppressClick = dragging;
+    if (!dragging || Math.abs(distance) <= 72) { reset(); return; }
+    const sign = Math.sign(distance);
+    card.style.setProperty('--swipe-exit', `calc(${distance * .45}px + ${sign * 32}%)`);
+    card.style.setProperty('--swipe-tilt', sign * 7 + 'deg');
+    if (!prefersReducedMotion()) card.classList.add('swipe-commit');
     reset();
-    if (suppressClick && Math.abs(distance) > 72) {
-      rate(distance > 0 ? 3 : 1, distance > 0 ? 'success' : 'warn');
+    // Reserve the actual rating immediately. The next card waits for both storage and the exit.
+    const exit = Promise.allSettled(card.getAnimations().map(animation => animation.finished));
+    try {
+      await rate(sign > 0 ? 3 : 1, sign > 0 ? 'success' : 'warn', exit);
+    } finally {
+      card.classList.remove('swipe-commit');
     }
   });
   stage.addEventListener('pointercancel', reset);
@@ -363,15 +372,15 @@ export class StudyView {
     this.reveal();
   }
 
-  async rate(rating, feedback = 'light') {
+  async rate(rating, feedback = 'light', exit) {
     const card = this.currentCard;
     if (!card || !this.revealed || this.busyRating || this.archiving) return;
     stopAudio();
-    this.busyRating = this.commitRating(card, rating, feedback);
+    this.busyRating = this.commitRating(card, rating, feedback, exit);
     try { await this.busyRating; } finally { this.busyRating = false; }
   }
 
-  async commitRating(card, rating, feedback) {
+  async commitRating(card, rating, feedback, exit) {
     const durationMs = Math.min(60000, Math.max(200, Math.round(performance.now() - this.cardShownAt)));
     try {
       const typed = this.recallResult?.typed || '';
@@ -384,6 +393,7 @@ export class StudyView {
       const res = last ? await rpc('saveStudySession',{...this.sessionPayload(items,this.durationMs+durationMs),finalRating:grade})
         : await rpc('rateCard',grade);
       haptic(feedback);
+      if (exit) await exit;
       this.completed.unshift({id:res.reviewId, cardId:card.id, word:card.word, rating});
       this.cardMotion = 'next';
       this.queue.splice(this.queueIndex, 1);
@@ -789,7 +799,8 @@ export class StudyView {
     const originList = Array.isArray(card.origins) ? card.origins : [];
 
     return `
-      <div class="card-back-stage ${iosShell ? 'anim-fade-up' : this.animateReveal ? 'anim-reveal' : ''}">
+      <div class="card-back-stage ${this.animateReveal ? 'anim-reveal' : ''}">
+        ${iosShell ? '<section class="back-summary" aria-label="词条释义">' : ''}
         <div class="back-top-row">
           <div class="back-word-block">
             <div class="word-hero-back">
@@ -834,6 +845,7 @@ export class StudyView {
 
         <div class="meaning-editorial">${escapeHtml(card.meaning)}</div>
 
+        ${iosShell ? '</section><section class="back-details" aria-label="词条详解">' : ''}
         ${conjugations.length ? `
           <div class="conj-section">
             <div class="conj-head">${card.lang === "en" ? "词形与派生" : "活用变形"}</div>
@@ -854,7 +866,7 @@ export class StudyView {
             ${regularExamples.map((ex, idx) => `
               <div class="example-item" data-ex-idx="${idx}" title="点击朗读此例句${idx === 0 ? ' (S)' : ''}">
                 <div class="example-jp">
-                  ${iosShell ? '<span class="ex-play-dot">▶</span>' : exampleIndicator}
+                  ${exampleIndicator}
                   <span>${exampleText(card, ex)}</span>
                 </div>
                 ${ex.meaning ? `<div class="example-zh">${escapeHtml(ex.meaning)}</div>` : ''}
@@ -896,6 +908,7 @@ export class StudyView {
             来源：${originList.slice(0, 2).map((o) => escapeHtml(o.source || o.bookTitle || '收藏')).join(' · ')}
           </div>
         ` : ''}
+        ${iosShell ? '</section>' : ''}
       </div>
     `;
   }
@@ -1054,7 +1067,7 @@ export class StudyView {
     }
 
     this.container.querySelector('#btn-reveal-main')?.addEventListener('click', () => this.reveal());
-    if (iosShell && this.revealed) bindCardSwipe(this.container.querySelector('.study-stage-center'), (rating, feedback) => this.rate(rating, feedback));
+    if (iosShell && this.revealed) bindCardSwipe(this.container.querySelector('.study-stage-center'), (...args) => this.rate(...args));
     const flip = iosShell ? '.flashcard.is-front' : '#card-flip-zone';
     this.container.querySelector(flip)?.addEventListener('click', (e) => {
       if (this.mode === 'recall' || e.target.closest('button,a,input,textarea,select,[contenteditable=true]') || !window.getSelection().isCollapsed) return;

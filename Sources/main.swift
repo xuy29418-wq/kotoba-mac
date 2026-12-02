@@ -136,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('kotoba-open-settings'))")
     }
     @objc func about() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.1"
         let a = NSAlert()
         a.messageText = "Kotoba \(version)"
         a.informativeText = "本地书库、划词收藏、日英伴读与听写。学习数据保存在 Application Support/Kotoba。"

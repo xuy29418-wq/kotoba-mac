@@ -223,7 +223,9 @@ pub fn deck_file(path: &Path, vision: bool, stage: &Path) -> Result<J> {
                 out["cards"] = json!(items.iter().map(vocabulary).collect::<Result<Vec<_>>>()?);
                 if let Some(deck) = pack.get("deck") {
                     out["deck"] = deck.clone();
-                    out["name"] = deck["title"].clone();
+                    if !s(deck, "title").trim().is_empty() {
+                        out["name"] = deck["title"].clone();
+                    }
                 }
             }
         }

@@ -47,6 +47,33 @@ pub fn voices() -> Result<J> {
     let bytes = output(powershell(include_str!("voices.ps1"))?)?;
     Ok(serde_json::json!({"voices":serde_json::from_slice::<J>(&bytes)?}))
 }
+// Both Windows engines write the marker just before their synchronous playback call.
+pub async fn speech_diagnostics(
+    stderr: ChildStderr,
+    timeout_secs: u64,
+    started: impl Fn() + Send + 'static,
+) -> Result<String> {
+    use std::io::{BufRead, BufReader};
+    let drain = tokio::task::spawn_blocking(move || {
+        let mut diagnostics = String::new();
+        for line in BufReader::new(stderr).split(b'\n') {
+            let bytes = line?;
+            let line = String::from_utf8_lossy(&bytes);
+            if line.trim_end() == "KOTOBA_PLAYING" {
+                started();
+            } else {
+                diagnostics.push_str(&line);
+                diagnostics.push('\n');
+            }
+        }
+        Ok::<_, std::io::Error>(diagnostics)
+    });
+    let completed = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), drain)
+        .await
+        .with_context(|| format!("Windows 系统朗读超时（{timeout_secs} 秒）"))?;
+    Ok(completed??)
+}
+
 #[derive(Default)]
 pub struct Playback {
     pub generation: u64,

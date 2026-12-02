@@ -176,7 +176,7 @@ try {
     click('#phone-tabs [data-tab="bookshelf"]'); click('[data-lang="en"]');
     if (document.querySelectorAll('.shelf-card').length!==1) throw Error('Language filter');
     click('[data-open="starter-en"]'); await waitFor(()=>$('.book-word'),'detail');
-    click('.book-word'); await waitFor(()=>$('#lex-back'),'inspector');
+    click('.book-word-main'); await waitFor(()=>$('#lex-back'),'inspector');
     click('#lex-edit-btn'); await waitFor(()=>$('#ed-word'),'editor'); click('#lex-back');
     await waitFor(()=>$('.book-word'),'detail back');
     click('#shelf-start'); await waitFor(()=>study.currentCard?.lang==='en','active English deck');
@@ -195,19 +195,69 @@ try {
     const title = $('.home-hero h2').textContent;
     check(!$('.topbar').innerText.includes(title) && $('#window-title').innerText === '学习', 'Duplicate home title');
     check(box($('#window-subtitle')).top >= box($('#window-title')).bottom, 'Home date');
+    const search = $('#phone-search-btn'), mini = $('#phone-mini-study');
+    check(search.parentElement === $('#phone-nav-dock') && box(search).width === 56 &&
+      box(search).left > box($('#phone-tabs')).right && mini.hidden, 'Detached search on home');
+    click('#phone-search-btn');
+    check(app.palette.isOpen && $('#app').inert && document.activeElement === $('#palette-input'), 'Search focus');
+    const {cards} = await rpc('searchCards', {deckId:'starter-en',limit:1});
+    $('#palette-input').value = cards[0].word;
+    $('#palette-input').dispatchEvent(new Event('input'));
+    await waitFor(()=>app.palette.items.some(item=>item.card?.id === cards[0].id), 'Global lexicon search');
+    click('#palette-close');
+    check(!app.palette.isOpen && !$('#app').inert, 'Search dismissal');
+    const firstTab = $('#phone-tabs [data-tab=home]'), nextTab = $('#phone-tabs [data-tab=bookshelf]');
+    const start = box(firstTab).left + box(firstTab).width / 2, end = start + box(nextTab).width;
+    const slide = (type,x) => firstTab.dispatchEvent(new PointerEvent(type, {bubbles:true,
+      isPrimary:true, pointerId:21, pointerType:'touch', clientX:x, clientY:box(firstTab).top+16}));
+    slide('pointerdown', start);
+    slide('pointermove', (start + end) / 2);
+    await new Promise(requestAnimationFrame);
+    const lens = box($('.ios-tab-indicator'));
+    check(lens.left > box(firstTab).left && lens.left < box(nextTab).left, 'Lens follows finger');
+    slide('pointercancel', start);
+    check(app.activeTab === 'home' && !$('#phone-tabs.lens-pressed'), 'Cancelled lens drag');
+    slide('pointerdown', start); slide('pointermove', end); slide('pointerup', end);
+    await waitFor(()=>app.activeTab === 'bookshelf' && $('.shelf-card'), 'Drag selects tab');
     for (const tab of ['bookshelf','reader','analytics','home']) {
       await app.switchTab(tab);
       const active = $('#phone-tabs .active');
       await waitFor(()=>Math.abs(box($('.ios-tab-indicator')).left-box(active).left)<1,'indicator '+tab);
       check(Math.abs(box($('.ios-tab-indicator')).width-box(active).width)<1, 'Indicator width');
+      if (tab === 'home') check(mini.hidden, 'Accessory hidden on home');
+      else check(!mini.hidden && mini.querySelector('strong').textContent === title &&
+        mini.textContent.includes('今日已学') && box(mini).bottom < box(active).top, 'Study accessory on '+tab);
+    }
+    for (const selector of ['#phone-mini-study .mini-play', '#phone-mini-study']) {
+      await app.switchTab('bookshelf');
+      click(selector);
+      await waitFor(()=>app.activeTab==='study' && $('#btn-reveal-main') && study.currentCard,'Accessory starts study');
+      check(study.currentCard.deckId === app.state.settings.activeDeckId && $('#phone-nav-dock').inert, 'Accessory deck');
+      click('#focus-back');
+      await waitFor(()=>app.activeTab==='home' && $('#home-study'), 'Return from accessory');
     }
     click('#phone-deck-picker'); click('[data-open="starter-ja"]');
+    await waitFor(()=>$('.detail-results .book-word'), 'Scrollable detail');
+    const shelf = $('#pane-bookshelf');
+    shelf.scrollTop = 100;
+    await waitFor(()=>$('#app').classList.contains('phone-nav-compact'), 'Scroll down compacts tabs');
+    shelf.scrollTop -= 20;
+    await waitFor(()=>!$('#app').classList.contains('phone-nav-compact'), 'Scroll up expands tabs');
+    shelf.scrollTop += 45;
+    await waitFor(()=>$('#app').classList.contains('phone-nav-compact'), 'Scroll down again');
+    click('#phone-tabs [data-tab=home]');
+    check(!$('#app').classList.contains('phone-nav-compact') && app.activeTab === 'bookshelf', 'Tap expands compact tabs');
+    shelf.scrollTop = 0;
     const rail = $('.status-filters'), pills = [...rail.children];
     check(pills.every(el=>box(el).top === box(pills[0]).top), 'Filter pill wrap');
     rail.scrollLeft = rail.scrollWidth;
     check(box(pills.at(-1)).right <= box(rail).right+1, 'Archive pill unreachable');
     edgeBack(); await waitFor(()=>$('.shelf-card'),'edge back from detail');
     await app.switchTab('home'); await enterStudy(); focusRow();
+    click('#focus-count');
+    check(!$('#phone-scrim').inert && $('#app-queue').getAttribute('aria-hidden') === 'false', 'Queue opens with scrim');
+    click('#phone-scrim');
+    check($('#phone-scrim').inert && $('#app-queue').inert && $('#phone-scrim').getAttribute('aria-hidden') === 'true', 'Queue dismisses with scrim');
     check($('#finish-round').disabled, 'Empty round can finish');
     const recall = document.createElement('template');
     recall.innerHTML = study.renderFront.call({mode:'recall'}, study.currentCard);

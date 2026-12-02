@@ -30,6 +30,9 @@ export const windowsShell = !window.webkit?.messageHandlers?.native && Boolean(w
 if (windowsShell) document.documentElement.classList.add('platform-windows');
 
 export const modifierLabel = windowsShell ? 'Ctrl+' : '⌘';
+export function formatShortcut(label) {
+  return windowsShell ? label.replaceAll('⌘', 'Ctrl+').replaceAll('⇧', 'Shift+').replaceAll('↵', 'Enter') : label;
+}
 export const dictationKeys = windowsShell
   ? { word: 'Alt+R', sentence: 'Alt+Shift+R', hint: 'Ctrl+/' }
   : { word: 'Tab', sentence: '⇧Tab', hint: '⌘/' };

@@ -48,6 +48,7 @@ function Speak-OneCore {
         if ((Get-Item -LiteralPath $wav).Length -le 44) { throw 'Synthesized WAV audio is empty' }
         Add-Type -Namespace KotobaNative -Name WinAudio -MemberDefinition '[DllImport("winmm.dll", CharSet = CharSet.Unicode)] public static extern bool PlaySoundW(string pszSound, IntPtr hmod, uint fdwSound);'
         # SND_FILENAME (0x20000) | SND_SYNC (0x0) | SND_NODEFAULT (0x2): return false instead of beeping on failure.
+        [Console]::Error.WriteLine('KOTOBA_PLAYING')
         if (-not [KotobaNative.WinAudio]::PlaySoundW($wav, [IntPtr]::Zero, [uint32]0x00020002)) {
             throw 'Audio output device could not play synthesized WAV'
         }
@@ -87,6 +88,7 @@ try {
             try {
                 $sapi.SelectVoice($voice)
                 $sapi.Rate = [Math]::Round([Math]::Log([double]$data.rate, 2) * 5)
+                [Console]::Error.WriteLine('KOTOBA_PLAYING')
                 $sapi.Speak([string]$data.text)
             } finally { $sapi.Dispose() }
         } catch { throw "OneCore: $oneCoreError / SAPI 5: $($_.Exception.Message)" }

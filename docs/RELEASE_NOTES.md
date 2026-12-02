@@ -1,11 +1,11 @@
-# Kotoba v1.2.0
+# Kotoba v1.2.1
 
 ## 下载哪一个文件？ / Which installer should I download?
 
 | 平台 · Platform | 推荐安装包 · Download | 说明 · Notes |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `Kotoba-v1.2.0-macOS.dmg` | macOS 13+，打开后拖入 `Applications` |
-| **Windows 10 / 11 (x64)** | `Kotoba_1.2.0_x64-setup.exe`（推荐）或 `Kotoba_1.2.0_x64_en-US.msi` | 二选一即可，内置 WebView2 运行时引导 |
+| **macOS (Apple Silicon)** | `Kotoba-v1.2.1-macOS.dmg` | macOS 13+，打开后拖入 `Applications` |
+| **Windows 10 / 11 (x64)** | `Kotoba_1.2.1_x64-setup.exe`（推荐）或 `Kotoba_1.2.1_x64_en-US.msi` | 二选一即可，内置 WebView2 运行时引导 |
 | **iPhone (iOS 17+)** | 见仓库 [README](https://github.com/xuy29418-wq/kotoba-mac#iphoneios-%E7%BC%96%E8%AF%91%E5%AE%89%E8%A3%85) | 使用 Xcode 免费个人账号编译安装到真机 |
 
 > `.sha256` 文件仅用于核对下载完整性，日常安装无需单独运行。
@@ -14,16 +14,15 @@
 
 ## 本版亮点 / Highlights
 
-- **Apple Music 风格单侧栏与液态玻璃 UI（macOS / Windows 桌面端）**：全新 220px 单侧栏布局、词书彩色封面图标、底部悬浮液态玻璃操作坞（刷词与听写统一）、按需呼出的悬浮队列抽屉（`⌘.` / `Ctrl+.`）与阅读书架抽屉，大幅释放主学习画布空间。
-- **120Hz 弹性动效与交互细节**：新增全套弹簧曲线与丝滑过渡（分段控制滑动滑块、指针跟随液态玻璃高光、翻卡错峰显现与 SVG 声调曲线绘制、主题淡入切换、词库与命令面板零闪烁切换），例句朗读行与实时三段均衡器动画同步真实播放结束事件。
-- **保留全部 v1.1.0 核心能力**：FSRS-5 间隔重复、MOJiTest 三态词单与遮眼自测、词库听学循环播放器、四选一速测与语境练词、词书架与学习存档、AI / TTS 供应商中心、以及设置中可选的「理芽 · RIM」彩蛋风格。
-- **全栈稳定性修复**：修复 `今日错词` 队列遗漏复习卡困难评分、FSRS 亚日重复标签显示异常、全角/半角词条查词、空标题 JSON 词书导入、听写常显释义重复提示、模拟考异常锁定与跨轮补齐、AI 提取弹窗快捷键冲突、词库编辑防连点等多项细节问题。
+- **macOS 与 Windows 统一 Apple Music 单侧栏液态玻璃工作台**：全新 220px 单侧栏与词书彩色封面、统一底部悬浮液态玻璃操作坞（刷词与听写）、按需呼出的悬浮队列（`⌘.` / `Ctrl+.`）与阅读书架抽屉、Windows 折叠侧栏边距与快捷键提示对齐、Mica/Acrylic 主题同步，以及真实播放结束同步的例句高亮与三段均衡器动画。
+- **iPhone 全新 iOS 27 Apple Music 风格移动体验**：悬浮液态玻璃四标签栏（支持跟手滑动指示器与下拉滚动自动收紧）、右侧独立圆形液态玻璃搜索泡、浏览页底部悬浮「继续学习」迷你胶囊条、随词书封面动态渲染的顶部环境光晕、横屏左右分栏翻卡视图，以及 120Hz 弹性滑卡与平滑遮罩动效。
+- **三端全栈稳定性修复**：同步修复 macOS / Windows / iOS 的 `今日错词` 遗漏复习卡困难评分、FSRS 亚日重复标签异常、全角/半角 NFKC 查词、空标题 JSON 词书导入、听写常显释义跳级提示、模拟考防锁死、语音播放同步与启动防白闪，并完整保留 MOJiTest 三态词单、词库听学、四选一速测、语境练习与可选「理芽 · RIM」彩蛋风格。
 
 ### English Summary
 
-- **Single-Sidebar Liquid Glass Desktop UI**: Refreshed 220px translucent sidebar with colorful deck covers, unified floating Liquid Glass bottom dock for both Study and Dictation, on-demand floating Up-Next queue & Reader bookshelf drawers, and synchronized active-row equalizer playback feedback.
-- **Fluid Motion System**: Spring-physics transitions, FLIP sliding segmented control thumb, pointer-reactive glass specular sheen, animated SVG pitch contour drawing, and flicker-free selection in Lexicon and Command Palette.
-- **Full v1.1.0 Feature Parity & Bug Fixes**: Retains iPhone/Windows/macOS compatibility, MOJiTest three-state word list, Listen-Study player, in-context practice, bookshelf session archive, provider hub, and opt-in RIM Easter-egg theme, alongside 15+ full-stack scheduler, audio, dictation, reader, and importer fixes.
+- **Unified Liquid Glass Desktop UI (macOS & Windows)**: 220px single sidebar with deck cover badges, shared floating Liquid Glass bottom dock for Study & Dictation, on-demand floating Up-Next queue & Reader bookshelf drawers, aligned Windows shortcuts/collapsed header spacing, and playback-synced 3-bar equalizer highlights.
+- **iPhone iOS 27 Apple Music-Inspired Redesign**: Floating Liquid Glass tab bar with interactive finger-tracking lens and scroll-to-minimize behavior, detached circular glass search bubble, floating Continue-Learning mini-accessory pill, dynamic ambient deck-colored hero wash, split landscape study layout, and 120Hz spring card/sheet transitions.
+- **Cross-Platform Fixes & v1.1.0 Parity**: Full scheduler, audio, dictation, reader, and importer fixes synced across macOS Swift, Windows Rust, and iOS, retaining MOJiTest three-state lexicon, Listen-Study player, in-context practice, bookshelf archives, and opt-in RIM Easter-egg theme.
 
 ---
 
@@ -31,10 +30,10 @@
 
 - **macOS**：安装包采用 ad-hoc 签名，尚未经 Apple 公证。校验并移除隔离标记：
   ```sh
-  shasum -a 256 -c Kotoba-v1.2.0-macOS.dmg.sha256
+  shasum -a 256 -c Kotoba-v1.2.1-macOS.dmg.sha256
   xattr -dr com.apple.quarantine /Applications/Kotoba.app
   ```
 - **Windows**：在 PowerShell 中核对哈希（按实际下载的 `.exe` 或 `.msi` 替换文件名）：
   ```powershell
-  Get-FileHash -Algorithm SHA256 .\Kotoba_1.2.0_x64-setup.exe
+  Get-FileHash -Algorithm SHA256 .\Kotoba_1.2.1_x64-setup.exe
   ```

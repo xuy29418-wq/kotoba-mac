@@ -29,6 +29,19 @@ export function icon(name, cls = '') {
   return `<svg class="symbol${cls ? ' ' + cls : ''}" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
 }
 
+const coverColors = [
+  ['#2c8cff', '#5856d6'], ['#ff375f', '#ff9f0a'], ['#30d158', '#0a84ff'],
+  ['#bf5af2', '#ff375f'], ['#64d2ff', '#5e5ce6'], ['#ff9f0a', '#ff453a'],
+];
+
+// Keep a deck's artwork when it is filtered, pinned, renamed or opened on the phone.
+export function deckCoverStyle(id) {
+  let hash = 0;
+  for (const char of id) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0;
+  const [start, end] = coverColors[hash % coverColors.length];
+  return `--cover-start:${start};--cover-end:${end}`;
+}
+
 // Let the shell mount the view's already-bound controls after each render.
 export function publishToolbar(container) {
   container.dispatchEvent(new CustomEvent('workspace-render', { bubbles: true }));

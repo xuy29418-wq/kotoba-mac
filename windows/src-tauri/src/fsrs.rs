@@ -99,11 +99,13 @@ pub fn outcomes(c: &J, now: i64) -> Vec<J> {
     result
 }
 pub fn intervals(c: &J, now: i64) -> J {
-    let choices = outcomes(c, now);
+    interval_labels(&outcomes(c, now), now)
+}
+pub(crate) fn interval_labels(choices: &[J], now: i64) -> J {
     let labels: Vec<_> = choices
         .iter()
         .map(|s| match int(s, "scheduled_days") {
-            0 => format!("{}m", (int(s, "due_at") - now) / 60),
+            0 => format!("{}m", ((int(s, "due_at") - now) / 60).max(1)),
             n if n >= 365 => format!("{:.1}y", n as f64 / 365.0),
             n if n >= 31 => format!("{:.1}mo", n as f64 / 30.0),
             n => format!("{n}d"),
@@ -111,7 +113,9 @@ pub fn intervals(c: &J, now: i64) -> J {
         .collect();
     let mut out = json!({});
     for (i, label) in labels.iter().enumerate() {
-        out[(i + 1).to_string()] = json!(if labels.iter().filter(|v| *v == label).count() > 1 {
+        out[(i + 1).to_string()] = json!(if int(&choices[i], "scheduled_days") > 0
+            && labels.iter().filter(|v| *v == label).count() > 1
+        {
             format!("{}d", choices[i]["scheduled_days"])
         } else {
             label.clone()

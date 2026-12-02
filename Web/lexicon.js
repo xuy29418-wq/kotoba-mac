@@ -1,7 +1,7 @@
 import { phonetics, exampleText } from './language.js';
 // ⌘4 Lexicon & Deck Workbench — MOJiTest-inspired three-state list, masking, audio playback & inspector.
 
-import { icon, publishToolbar, prefersReducedMotion } from './chrome.js';
+import { exampleIndicator, icon, publishToolbar, prefersReducedMotion } from './chrome.js';
 import { iosShell, modifierLabel, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import { ICON_SPEAKER, ICON_SEARCH, escapeHtml, renderFurigana } from './japanese.js';
 import { openListenPlayer, fetchListenCards } from './listen.js';
@@ -27,6 +27,14 @@ export class LexiconView {
     this.debounceTimer = null;
     this.requestId = 0;
     this.listenRequest = 0;
+    window.addEventListener('kotoba-playback-change', () => this.syncPlayback());
+  }
+
+  syncPlayback() {
+    const examples = (this.selectedCard?.examples || []).filter(ex => ex.type !== '変');
+    for (const row of this.container.querySelectorAll('.lex-ex-item')) {
+      row.classList.toggle('is-playing-ex', !!window.KotobaSetup?.isPlaying(examples[Number(row.dataset.idx)]));
+    }
   }
 
   hasActiveDraft() {
@@ -261,7 +269,7 @@ export class LexiconView {
             ${regularExamples.map((ex, i) => `
               <div class="example-item lex-ex-item" data-idx="${i}">
                 <div class="example-jp">
-                  <span class="ex-play-dot">▶</span>
+                  ${exampleIndicator}
                   ${ex.type ? `<span class="tag-subtle">${escapeHtml(ex.type)}</span>` : ''}
                   <span>${exampleText(c, ex)}</span>
                 </div>
@@ -597,6 +605,7 @@ export class LexiconView {
       }
     });
 
+    this.syncPlayback();
     const regularEx = (c?.examples || []).filter((e) => e.type !== '変');
     this.container.querySelectorAll('.lex-ex-item[data-idx]').forEach((el) => {
       el.addEventListener('click', () => {

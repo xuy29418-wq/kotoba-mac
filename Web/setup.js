@@ -55,7 +55,7 @@ window.addEventListener('kotoba-speech-started', ({detail}) => {
   setPlaying(item);
 });
 window.addEventListener('kotoba-speech-ended', ({detail}) => {
-  if (activeSpeech?.speechID !== detail) return;
+  if (!activeSpeech || activeSpeech.speechID !== detail) return;
   pendingSpeech.delete(activeSpeech.request);
   activeSpeech = null;
   setPlaying(null);
@@ -89,6 +89,7 @@ function playFile(result, item, waitEnded, preview = false) {
     const timeout = preview ? setTimeout(() => { player.pause(); finish(false); }, 30000) : undefined;
     let finished = false;
     function finish(ok) {
+      if (finished) return;
       finished = true;
       if (playingItem === item) setPlaying(null);
       clearTimeout(timeout);
@@ -214,6 +215,12 @@ async function playItems(items, preview, waitAll = false, onQueuedSpeech = null,
         if (sequence !== token || result.cancelled) return false;
       }
       if (windowsShell && result.systemSpeechError) {
+        // A late native event must not clear a Web Speech utterance for the same item.
+        pendingSpeech.delete(request);
+        if (activeSpeech?.request === request) {
+          activeSpeech = null;
+          setPlaying(null);
+        }
         if (!await browserSpeech(result.speech, result.systemSpeechError, token, item)) return false;
       } else if (!result.spoken) {
         throw Error('未能开始朗读，请检查语音设置。');

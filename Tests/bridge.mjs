@@ -308,6 +308,9 @@ test('restoring a large round fetches all saved IDs within the native search pag
 async function windowsPlayback(name, invoke, voices = [], playbackError = false) {
   const played = [], utterances = [];
   await bridge(name, null, { invoke: (_, { method, args }) => method === 'providerStop' ? {} : invoke(method, args) });
+  const events = new EventTarget();
+  window.addEventListener = events.addEventListener.bind(events);
+  window.dispatchEvent = events.dispatchEvent.bind(events);
   globalThis.Audio = class extends EventTarget {
     pause() {}
     load() {}
@@ -326,6 +329,28 @@ async function windowsPlayback(name, invoke, voices = [], playbackError = false)
   const { KotobaSetup } = await import(`../Web/setup.js?test=${name}`);
   return { player: KotobaSetup, played, utterances };
 }
+
+test('Windows native speech highlights the current example until its matching end event', async () => {
+  let request, finish;
+  const { player } = await windowsPlayback('native-events', (_, args) => {
+    request = args.playbackRequest;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const example = { kanji: '庭に出る' };
+  const play = player.play(example);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(request);
+  const speech = (event, detail) => window.dispatchEvent(Object.assign(new Event('kotoba-speech-' + event), { detail }));
+  assert.equal(player.getPlayingItem(), null);
+  speech('started', { request, speechID: 18 });
+  assert.equal(player.getPlayingItem(), example);
+  speech('ended', 17);
+  assert.equal(player.getPlayingItem(), example);
+  speech('ended', 18);
+  assert.equal(player.getPlayingItem(), null);
+  finish({ spoken: true });
+  assert.ok(await play);
+});
 
 test('Windows preview prefers inline audio and refreshes a protocol-only response', async () => {
   const media = 'data:audio/mpeg;base64,SUQzMTI=';

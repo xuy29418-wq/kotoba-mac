@@ -21,6 +21,7 @@ final class KotobaScene: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: scene)
         let controller = PhoneWorkspace()
         window.rootViewController = controller
+        window.backgroundColor = controller.view.backgroundColor
         self.window = window
         window.makeKeyAndVisible()
     }
@@ -36,7 +37,7 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
     let voice = VoiceInput()
     private lazy var pickers = ImportPickers(host: self)
     private let staging = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    private var paper = false
+    private var currentTheme: String?
     private var testing: Bool {
         #if targetEnvironment(simulator)
         return ProcessInfo.processInfo.arguments.contains("--ios-qa")
@@ -45,10 +46,11 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
         #endif
     }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { paper ? .darkContent : .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle { currentTheme == "paper" ? .darkContent : .lightContent }
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = UIColor(white: 31/255, alpha: 1)
         do {
             let files = FileManager.default
             try files.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -69,10 +71,6 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
             if testing { config.websiteDataStore = .nonPersistent() }
             config.allowsInlineMediaPlayback = true
             config.mediaTypesRequiringUserActionForPlayback = []
-            let camera = UIImagePickerController.isSourceTypeAvailable(.camera)
-            let script = WKUserScript(source: "window.__KOTOBA_IOS__ = true; window.__KOTOBA_CAMERA__ = \(camera)", injectionTime: .atDocumentStart,
-                                      forMainFrameOnly: true)
-            config.userContentController.addUserScript(script)
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "native")
             config.setURLSchemeHandler(Assets(Bundle.main.resourceURL!.appendingPathComponent("Web"),
                                               cache: store.cacheDir, originals: directory.appendingPathComponent("originals")),
@@ -113,14 +111,28 @@ final class PhoneWorkspace: UIViewController, WKNavigationDelegate, WKUIDelegate
     #endif
 
     private func appearance(_ theme: String) {
-        paper = theme == "paper"
-        overrideUserInterfaceStyle = paper ? .light : .dark
+        let theme = ["paper", "rim"].contains(theme) ? theme : "dark"
+        guard currentTheme != theme else { return }
+        currentTheme = theme
+        overrideUserInterfaceStyle = theme == "paper" ? .light : .dark
         let color: UIColor
         switch theme {
-        case "paper": color = UIColor(red: 245/255, green: 244/255, blue: 240/255, alpha: 1)
+        case "paper": color = .white
         case "rim": color = UIColor(red: 16/255, green: 18/255, blue: 27/255, alpha: 1)
-        default: color = UIColor(white: 28/255, alpha: 1)
+        default: color = UIColor(white: 31/255, alpha: 1)
         }
+        // Apply the saved palette before CSS can paint, including after a WebKit process reload.
+        let camera = UIImagePickerController.isSourceTypeAvailable(.camera)
+        let bootstrap = """
+        window.__KOTOBA_IOS__ = true;
+        window.__KOTOBA_CAMERA__ = \(camera);
+        document.documentElement.classList.add('platform-ios');
+        document.documentElement.dataset.theme = '\(theme)';
+        """
+        let scripts = web.configuration.userContentController
+        scripts.removeAllUserScripts()
+        scripts.addUserScript(WKUserScript(source: bootstrap, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        view.window?.backgroundColor = color
         view.backgroundColor = color
         web.backgroundColor = color
         web.underPageBackgroundColor = color

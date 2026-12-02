@@ -1,13 +1,13 @@
 import { Bookshelf } from './bookshelf.js';
-import { bindPhoneShell } from './phone.js';
+import { bindPhoneShell, updateStudyAccessory } from './phone.js';
 import { showSession } from './sessions.js';
 import { openImporter, manageDecks } from './decks.js';
 import { lengthHint } from './language.js';
 // Kotoba · Mac — Apple-Native Unified Window Shell, Segmented Toolbar & Global Router.
 
-import { modifierLabel, dictationKeys, windowsShell, iosShell, commandKey, rpc, stopAudio, isImeComposing, showToast } from './bridge.js';
+import { modifierLabel, dictationKeys, formatShortcut, windowsShell, iosShell, commandKey, rpc, stopAudio, isImeComposing, showToast } from './bridge.js';
 import { ICON_SEARCH, escapeHtml } from './japanese.js';
-import { icon, snapshotSegThumb, animateSegThumb, bindGlassSheen } from './chrome.js';
+import { deckCoverStyle, icon, snapshotSegThumb, animateSegThumb, bindGlassSheen } from './chrome.js';
 import { AiDrawer } from './ai.js';
 import { CommandPalette } from './palette.js';
 import { StudyView } from './study.js';
@@ -32,15 +32,6 @@ const PHONE_TABS = [
   {id:'reader',label:'阅读',icon:'reader'}, {id:'analytics',label:'我的',icon:'profile'}
 ];
 const PANES = [...TABS,{id:'home',label:'学习'},{id:'bookshelf',label:'词书'}];
-const DECK_GRADIENTS = [
-  'linear-gradient(135deg, #2c8cff 0%, #5856d6 100%)',
-  'linear-gradient(135deg, #ff375f 0%, #ff9f0a 100%)',
-  'linear-gradient(135deg, #30d158 0%, #0a84ff 100%)',
-  'linear-gradient(135deg, #bf5af2 0%, #ff375f 100%)',
-  'linear-gradient(135deg, #64d2ff 0%, #5e5ce6 100%)',
-  'linear-gradient(135deg, #ff9f0a 0%, #ff453a 100%)',
-];
-
 const COLLECTIONS = { all:'全部词书', starred:'重点星标', 'mistakes-today':'今日错词' };
 const COLLECTION_ICONS = { all:'deck', starred:'star', 'mistakes-today':'mistakes' };
 const $ = (id) => document.getElementById(id);
@@ -76,7 +67,7 @@ class KotobaApp {
     for (const key of document.querySelectorAll('[data-dict-key]')) key.textContent = dictationKeys[key.dataset.dictKey];
     if (windowsShell) {
       for (const label of document.querySelectorAll('#shortcuts-modal kbd, #shortcuts-modal .sc-title')) {
-        label.textContent = label.textContent.replaceAll('⌘', modifierLabel);
+        label.textContent = formatShortcut(label.textContent);
       }
     }
     const root = document.getElementById('app');
@@ -121,13 +112,20 @@ class KotobaApp {
               <circle class="ring-bg" cx="10" cy="10" r="7.5"/><circle class="ring-fg" id="header-ring-fg" cx="10" cy="10" r="7.5" stroke-dasharray="47.12"/>
             </svg></span><span>今日 <span id="header-today-num">0</span></span>
           </button>
-          <button id="btn-theme-toggle" title="切换外观 ${modifierLabel}⇧L">${icon('theme')}</button>
+          <button id="btn-theme-toggle" title="切换外观 ${formatShortcut('⌘⇧L')}">${icon('theme')}</button>
           <button id="btn-shortcuts" title="键盘快捷键 ?">${icon('help')}</button>
         </footer>
       </aside>
-      ${iosShell ? `<button id="phone-scrim" aria-label="关闭面板" hidden></button>
-        <nav id="phone-tabs" aria-label="学习空间"><i class="ios-tab-indicator" aria-hidden="true"></i>${PHONE_TABS.map(tab =>
-          `<button class="nav-tab" data-tab="${tab.id}">${icon(tab.icon)}<span>${tab.label}</span></button>`).join('')}</nav>` : ''}
+      ${iosShell ? `<button id="phone-scrim" aria-label="关闭面板" aria-hidden="true" inert></button>
+        <div id="phone-nav-dock">
+          <button id="phone-mini-study" hidden>
+            <span class="deck-cover" aria-hidden="true"></span><span class="mini-caption"><strong></strong><small></small></span>
+            <span class="mini-play" aria-hidden="true">${icon('play')}</span>
+          </button>
+          <nav id="phone-tabs" aria-label="学习空间"><i class="ios-tab-indicator" aria-hidden="true"></i>${PHONE_TABS.map(tab =>
+            `<button class="nav-tab" data-tab="${tab.id}">${icon(tab.icon)}<span>${tab.label}</span></button>`).join('')}</nav>
+          <button id="phone-search-btn" aria-label="搜索词库与命令" aria-haspopup="dialog" aria-controls="cmd-palette">${icon('search')}</button>
+        </div>` : ''}
       <div id="workspace">
         <header class="topbar" data-drag-region>
           <div class="topbar-left">
@@ -302,7 +300,7 @@ class KotobaApp {
   applyTheme() {
     const { theme } = this.state.settings;
     const root = document.documentElement;
-    if (!iosShell && root.dataset.theme !== theme) {
+    if (root.dataset.theme !== theme) {
       root.classList.add('theme-transitioning');
       clearTimeout(this.themeTimer);
       this.themeTimer = setTimeout(() => root.classList.remove('theme-transitioning'), 280);
@@ -378,12 +376,11 @@ class KotobaApp {
       if (!groups.has(d.groupName)) groups.set(d.groupName, []);
       groups.get(d.groupName).push(d);
     }
-    let coverIndex = 0;
     const sections = iosShell ? [...groups, ['学习范围', Object.entries(COLLECTIONS).map(([id,title]) => ({id,title}))]] : [...groups];
     $('dynamic-decks').innerHTML = sections.map(([group, items]) => `<details open class="deck-group">
       <summary class="group-label">${escapeHtml(group)}${icon('chevron')}</summary>${items.map(d => `
       <button class="side-row deck-row ${d.id === settings.activeDeckId ? 'selected' : ''}" data-deck="${escapeHtml(d.id)}" aria-pressed="${d.id === settings.activeDeckId}">
-        ${!iosShell ? `<b class="deck-cover" style="background:${DECK_GRADIENTS[coverIndex++ % DECK_GRADIENTS.length]}">${d.lang === 'en' ? 'EN' : 'JP'}</b>` : d.lang ? `<b class="lang-badge">${d.lang === 'en' ? 'EN' : 'JP'}</b>` : icon('deck')}
+        ${d.lang ? `<b class="deck-cover" style="${deckCoverStyle(d.id)}">${d.lang === 'en' ? 'EN' : 'JP'}</b>` : icon(COLLECTION_ICONS[d.id] || 'deck')}
         <span>${escapeHtml(d.title)}${d.lang && !iosShell ? `<i class="side-mastery" aria-label="已掌握 ${d.masteredCount}，学习中 ${d.learningCount}">
         <i style="width:${100*d.masteredCount/Math.max(1,d.total)}%"></i><i style="width:${100*d.learningCount/Math.max(1,d.total)}%"></i></i>` : ''}</span><small>${totals[d.id] || 0}</small></button>`).join('')}</details>`).join('');
   }
@@ -409,10 +406,14 @@ class KotobaApp {
       $(id).title = $(id).getAttribute('aria-label');
     }
     if (iosShell) {
-      $('phone-scrim').hidden = !this.sidebarOpen && !queueVisible;
-      $('phone-tabs').inert = this.hasQueue || this.sidebarOpen || queueVisible;
-      $('view-stage').inert = this.sidebarOpen || queueVisible;
-      document.querySelector('.topbar').inert = this.sidebarOpen || queueVisible;
+      const panelOpen = this.sidebarOpen || queueVisible;
+      $('phone-scrim').setAttribute('aria-hidden', String(!panelOpen));
+      $('phone-scrim').inert = !panelOpen;
+      $('app-sidebar').setAttribute('aria-hidden', String(!this.sidebarOpen));
+      $('app-queue').setAttribute('aria-hidden', String(!queueVisible));
+      const dockInert = this.hasQueue || panelOpen || document.documentElement.classList.contains('ios-kb-open');
+      $('phone-nav-dock').inert = $('phone-tabs').inert = dockInert;
+      $('view-stage').inert = document.querySelector('.topbar').inert = panelOpen;
     }
     $('app-queue').classList.toggle('collapsed', !queueVisible);
     $('app-queue').inert = !queueVisible;
@@ -468,6 +469,7 @@ class KotobaApp {
     await rpc('saveSettings',{settings:{activeDeckId:id}});
     this.state.settings.activeDeckId = id;
     this.renderDeckSelector();
+    if (iosShell) this.renderHeaderMeta();
   }
 
   async ensureBook() {
@@ -539,6 +541,7 @@ class KotobaApp {
     if (iosShell) {
       $('app').dataset.page = this.activeTab;
       $('app').classList.toggle('focus-mode',this.hasQueue);
+      updateStudyAccessory(this.activeTab, deck);
     }
     const numEl = document.getElementById('header-today-num');
     const ringEl = document.getElementById('header-ring-fg');
@@ -591,12 +594,14 @@ class KotobaApp {
       if (navigation !== this.navigation) return;
     }
     this.closePhonePanels();
-    const changed = this.activeTab !== tabId;
+    const previousTab = this.activeTab;
+    const changed = previousTab !== tabId;
     if (changed && !leavingFocus) stopAudio();
     if (changed && !iosShell) this.queueOpen = false;
     this.activeTab = tabId;
     const phoneTab = ({ lexicon: 'bookshelf', settings: 'analytics' })[tabId] || tabId;
     if (iosShell) {
+      this.resetPhoneNav();
       const index = PHONE_TABS.findIndex(t => t.id === phoneTab);
       if (index >= 0) $('phone-tabs').style.setProperty('--tab-index', index);
       if (this.hasQueue) {
@@ -619,6 +624,11 @@ class KotobaApp {
       const pane = $('pane-' + t.id);
       pane.classList.toggle('hidden-pane', t.id !== tabId);
       pane.classList.toggle('pane-enter', !iosShell && changed && t.id === tabId);
+      if (iosShell) {
+        pane.inert = t.id !== tabId;
+        pane.classList.toggle('phone-tab-enter', changed && !this.hasQueue && t.id === tabId);
+        pane.classList.toggle('phone-tab-leave', changed && !leavingFocus && !this.hasQueue && t.id === previousTab);
+      }
     });
     this.updateLayout();
     this.renderHeaderMeta();
@@ -670,7 +680,7 @@ class KotobaApp {
       { badge: '词库', title: '前往：词库管理', shortcut: modifierLabel + '4', keywords: 'lexicon words search', run: () => this.switchTab('lexicon') },
       { badge: '统计', title: '前往：学习统计', shortcut: modifierLabel + '5', keywords: 'analytics stats heatmap', run: () => this.switchTab('analytics') },
       { badge: '设置', title: '前往：偏好设置', shortcut: modifierLabel + ',', keywords: 'settings preferences', run: () => this.openSettings() },
-      { badge: '外观', title: '切换石墨深色 / 瓷白浅色', shortcut: modifierLabel + '⇧L', keywords: 'theme dark light paper', run: () => this.toggleTheme() },
+      { badge: '外观', title: '切换石墨深色 / 瓷白浅色', shortcut: formatShortcut('⌘⇧L'), keywords: 'theme dark light paper', run: () => this.toggleTheme() },
       ...deckSwitches,
     ];
   }
@@ -721,12 +731,13 @@ class KotobaApp {
         else if (view.entries.length) view.archive();
       };
       $('phone-theme').onclick = () => this.toggleTheme();
-      $('phone-tabs').onclick = e => {
-        const tab = e.target.closest('[data-tab]')?.dataset.tab;
-        if (tab) this.switchTab(tab);
+      $('phone-search-btn').onclick = () => {
+        this.palette.open();
+        this.palette.input.focus(); // Keep keyboard activation inside the trusted tap.
       };
+      $('phone-mini-study').onclick = () => this.switchTab('study');
       $('phone-scrim').onclick = $('queue-dismiss').onclick = () => this.closePhonePanels();
-      bindPhoneShell(this);
+      this.resetPhoneNav = bindPhoneShell(this);
     }
     for (const bar of iosShell ? [] : document.querySelectorAll('[data-drag-region]')) {
       for (const [event, method] of [['mousedown', 'dragWindow'], ['dblclick', 'toggleZoom']]) {

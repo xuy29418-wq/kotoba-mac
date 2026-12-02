@@ -1,12 +1,14 @@
 import { iosShell, playCardAudio, rpc, showToast } from './bridge.js';
 import { openImporter, sheet } from './decks.js';
-import { icon } from './chrome.js';
+import { deckCoverStyle, icon } from './chrome.js';
 import { ICON_SEARCH, ICON_SPEAKER, escapeHtml as esc } from './japanese.js';
 import { sessionList } from './sessions.js';
 import { openListenPlayer, fetchListenCards } from './listen.js';
 
 const lang = d => d.lang === 'en' ? 'EN' : 'JP';
-const cover = d => `<span aria-hidden="true" class="book-cover ${d.lang === 'en' ? 'en' : 'ja'}"><i>${d.lang === 'en' ? 'Aa' : 'あ'}</i></span>`;
+const cover = d => iosShell
+  ? `<span aria-hidden="true" class="deck-cover shelf-cover" style="${deckCoverStyle(d.id)}">${lang(d)}</span>`
+  : `<span aria-hidden="true" class="book-cover ${d.lang === 'en' ? 'en' : 'ja'}"><i>${d.lang === 'en' ? 'Aa' : 'あ'}</i></span>`;
 function mastery(d, legend = false) {
   const percent = n => d.total ? n * 100 / d.total : 0;
   return `<div class="mastery-line"><span>掌握进度</span><b>${Math.round(percent(d.masteredCount))}%</b></div>
@@ -16,6 +18,15 @@ function mastery(d, legend = false) {
       `<p class="book-caption">已掌握 ${d.masteredCount} / 总 ${d.total} · 待复习 ${d.dueCount}</p>`}`;
 }
 const filters = {all:'全部',new:'未学',learning:'学习中',mastered:'已掌握',starred:'星标',mistakes:'错词',archive:'学习存档'};
+
+function syncHeroColor(host) {
+  if (!iosShell || host.classList.contains('hidden-pane')) return;
+  const hero = host.querySelector('.home-hero,.detail-head');
+  const canvas = document.getElementById('workspace');
+  if (hero) canvas.style.setProperty('--ambient-rgb', hero.style.getPropertyValue('--cover-start'));
+  else canvas.style.removeProperty('--ambient-rgb');
+}
+
 export class Bookshelf {
   constructor(app) {
     this.app = app;
@@ -31,7 +42,7 @@ export class Bookshelf {
     const d = this.app.state.decks.find(x => !x.archived && x.id === this.app.state.settings.activeDeckId);
     const date = new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
     host.innerHTML = `<div class="book-page ${iosShell && returning ? 'book-pop' : ''}">${iosShell ? '' : `<div class="book-heading"><h1>学习</h1><span>${date}</span></div>`}
-      ${d ? `<article class="home-hero">
+      ${d ? `<article class="home-hero" style="${deckCoverStyle(d.id)}">
         <div class="hero-head"><div><small class="book-kicker">${lang(d)} <i></i> 当前在学</small><h2>${esc(d.title)}</h2></div>${cover(d)}</div>
         ${mastery(d,true)}
         <div class="home-tiles"><div><strong>${d.dueCount}</strong><span>今日待复习</span></div><div><strong>${Math.min(Number(this.app.state.settings.dailyNewLimit), d.newCount)}</strong><span>今日新词</span></div></div>
@@ -40,6 +51,7 @@ export class Bookshelf {
         <button class="book-secondary" id="home-dictation">${icon('dictation')} <span>开始听写</span></button></div>
         <section class="recent-block"><h2>最近学习存档</h2><div class="session-list"></div></section>` :
         '<p class="archive-empty">书架上还没有在学词书。</p><button id="choose-book" class="book-primary">前往词书</button>'}</div>`;
+    syncHeroColor(host);
     if (!d) { host.querySelector('#choose-book').onclick = () => this.app.switchTab('bookshelf'); return; }
     host.querySelector('#home-study').onclick = () => this.app.switchTab('study');
     host.querySelector('#home-dictation').onclick = () => this.app.switchTab('dictation', {resumeLatest:true});
@@ -72,6 +84,7 @@ export class Bookshelf {
       <div class="book-segments">${Object.entries({all:'全部',ja:'日语',en:'英语'}).map(([id,t]) => `<button aria-pressed="${this.language === id}" data-lang="${id}">${t}</button>`).join('')}</div>
       <div class="shelf-list">${decks.filter(d => !d.archived).map(card).join('') || '<p class="archive-empty">这里还没有词书</p>'}</div>
       ${archived.length ? `<details class="archived-books"><summary>已归档词书 · ${archived.length}</summary>${archived.map(d => `<div><span>${esc(d.title)}</span><button class="book-pill" data-restore="${esc(d.id)}">恢复到书架</button></div>`).join('')}</details>` : ''}</div>`;
+    syncHeroColor(host);
     if (previous) host.scrollTop = this.shelfScroll || 0;
     host.querySelector('#shelf-import').onclick = () => {
       const importer = openImporter(this.app);
@@ -117,11 +130,12 @@ export class Bookshelf {
   async detail(entering) {
     const d = this.deck, host = this.host;
     host.innerHTML = `<div class="book-page ${iosShell && entering ? 'book-push' : ''}"><button class="book-back" id="shelf-back">‹ 词书</button>
-      <div class="detail-head"><small class="book-kicker">${lang(d)} <i></i> ${esc(d.groupName)}</small><h1>${esc(d.title)}</h1>
+      <div class="detail-head" style="${deckCoverStyle(d.id)}"><small class="book-kicker">${lang(d)} <i></i> ${esc(d.groupName)}</small><h1>${esc(d.title)}</h1>
       ${mastery(d,true)}<div class="detail-actions"><button class="book-primary" id="shelf-start">${icon('study')} 设为在学并开背</button><button class="book-pill" id="shelf-listen">▷ 听学</button><button class="book-pill" id="detail-menu" aria-label="管理词书">···</button></div></div>
       <label class="book-search">${ICON_SEARCH}<input type="search" aria-label="搜索本词书词条" placeholder="搜索本词书词条…" value="${esc(this.query)}"></label>
       <div class="status-filters">${Object.entries(filters).map(([key,t])=>`<button data-filter="${key}" aria-pressed="${this.filter===key}">${t}</button>`).join('')}</div>
       <div class="detail-results"></div></div>`;
+    syncHeroColor(host);
     if (entering) host.scrollTop = 0;
     host.querySelector('#shelf-back').onclick = () => this.open();
     host.querySelector('#detail-menu').onclick = () => this.menu(d);

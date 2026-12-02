@@ -3,7 +3,7 @@ import { phonetics, lengthHint, gradeEnglish, exampleText } from './language.js'
 // ⌘2 Japanese IME Dictation & Final-Exam Conjugation Drill — Crafted for macOS Japanese IME.
 
 import { icon, publishToolbar, floatingDock, exampleIndicator, queueControl } from './chrome.js';
-import { modifierLabel, dictationKeys, isReplayKey, iosShell, haptic, stopAudio, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
+import { modifierLabel, formatShortcut, dictationKeys, isReplayKey, iosShell, haptic, stopAudio, commandKey, rpc, isImeComposing, playCardAudio, playExampleAudio, showToast } from './bridge.js';
 import {
   ICON_SPEAKER,
   escapeHtml,
@@ -710,7 +710,7 @@ export class DictationView {
         <div class="exam-heading"><div>
           <h1 class="document-title">听写模拟考</h1>
           <p class="muted-hint">共 ${this.mockItems.length} 题 · ${iosShell ? '轻点扬声器可重听' : `按 Enter 切换下一题，${dictationKeys.word} 重听`}</p>
-        </div><button class="btn btn-primary" id="mock-grade-btn">交卷判分 <kbd>${modifierLabel}↵</kbd></button></div>
+        </div><button class="btn btn-primary" id="mock-grade-btn">交卷判分 <kbd>${formatShortcut('⌘↵')}</kbd></button></div>
         <div class="mock-sheet-grid">
           ${this.mockItems.map((c, i) => `
             <div class="mock-sheet-row ${this.mockFocusIdx === i ? 'is-active' : ''}" data-mrow="${i}">
@@ -833,7 +833,7 @@ export class DictationView {
                     <button class="btn btn-ghost btn-sm" id="dict-hint-btn" ${this.hintLevel >= maxHint ? 'disabled' : ''}>
                       提示 (${this.hintLevel}/${maxHint}) <kbd>${dictationKeys.hint}</kbd>
                     </button>
-                    <button class="btn btn-ghost btn-sm" id="dict-giveup-btn">看答案 <kbd>${modifierLabel}↵</kbd></button>
+                    <button class="btn btn-ghost btn-sm" id="dict-giveup-btn">看答案 <kbd>${formatShortcut('⌘↵')}</kbd></button>
                   </div>
                   <button class="btn btn-primary btn-sm" id="dict-submit-btn">核对答案 <kbd>↵</kbd></button>
                 </div>
@@ -888,7 +888,7 @@ export class DictationView {
                   ${ex0 ? `
                     <div class="example-item" id="dict-res-ex">
                       <div class="example-jp">
-                        ${iosShell ? '<span class="ex-play-dot">▶</span>' : exampleIndicator}
+                        ${exampleIndicator}
                         <span>${exampleText(card, ex0)}</span>
                       </div>
                       ${ex0.meaning ? `<div class="example-zh">${escapeHtml(ex0.meaning)}</div>` : ''}
