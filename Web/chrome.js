@@ -15,6 +15,7 @@ const paths = {
   study: '<path d="M3.5 9.2 10 3.6l6.5 5.6v6.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M8 17.2v-4.6h4v4.6"/>',
   dictation: '<path d="M2.5 8.5v3m3-5.5v8m3.4-10.5v13m3.5-10v7m3.3-9v10m2.3-6.5v3"/>',
   reader: '<path d="M10 5.2Q6 2.6 2 4.2v11.5q4-1.4 8 1 4-2.4 8-1V4.2q-4-1.6-8 1Zm0 0v11.2"/>',
+  bookshelf: '<path d="M3 4h5.5l1.8 2H17v9.5H3zM5.5 9h9m-9 3h6"/>',
   lexicon: '<rect x="2.5" y="3.5" width="3.8" height="13" rx="1.1"/><rect x="7.4" y="3.5" width="3.8" height="13" rx="1.1"/><path d="m12.4 5.2 3.3-.9 2.7 11.4-3.3.9z"/>',
   analytics: '<path d="M3 16.5h14"/><rect x="3.2" y="10" width="2.8" height="4.5" rx=".7"/><rect x="8.6" y="6.5" width="2.8" height="8" rx=".7"/><rect x="14" y="3.2" width="2.8" height="11.3" rx=".7"/>',
   deck: '<rect x="3.2" y="3.2" width="5.5" height="5.5" rx="1.2"/><rect x="11.3" y="3.2" width="5.5" height="5.5" rx="1.2"/><rect x="3.2" y="11.3" width="5.5" height="5.5" rx="1.2"/><rect x="11.3" y="11.3" width="5.5" height="5.5" rx="1.2"/>',
@@ -58,6 +59,30 @@ export function publishToolbar(container) {
 const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 export function prefersReducedMotion() {
   return Boolean(motionPreference?.matches);
+}
+
+// Only direct desktop interactions animate. Programmatic navigation can dismiss synchronously.
+const closingTimers = new WeakMap();
+
+export function cancelCloseMotion(el) {
+  clearTimeout(closingTimers.get(el));
+  closingTimers.delete(el);
+  el.classList.remove('is-closing');
+}
+
+export function closeWithMotion(el, event, finish) {
+  el.inert = true;
+  if (event?.isTrusted && !document.documentElement.classList.contains('platform-ios') && !prefersReducedMotion()) {
+    if (closingTimers.has(el)) return;
+    el.classList.add('is-closing');
+    closingTimers.set(el, setTimeout(() => {
+      cancelCloseMotion(el);
+      finish();
+    }, 170));
+  } else {
+    cancelCloseMotion(el);
+    finish();
+  }
 }
 
 // Delegate hover entry because toolbar controls move between the pane and the titlebar.
@@ -112,8 +137,8 @@ export function floatingDock(left, center, right) {
 }
 
 export function snapshotSegThumb(slot) {
-  const seg = slot?.querySelector('.mode-seg');
-  const active = seg?.querySelector('.seg-btn.active');
+  const seg = slot?.matches('[data-segment]') ? slot : slot?.querySelector('.mode-seg');
+  const active = seg?.querySelector('button[aria-pressed=true], .seg-btn.active');
   if (!seg || !active) return null;
   const key = seg.getAttribute('aria-label') || Array.from(seg.querySelectorAll('.seg-btn')).map(b => b.textContent).join('|');
   const moving = seg.querySelector('.seg-thumb');
@@ -121,7 +146,7 @@ export function snapshotSegThumb(slot) {
   return {
     key,
     left: moving ? rect.left - seg.getBoundingClientRect().left - seg.clientLeft + seg.scrollLeft : active.offsetLeft,
-    top: active.offsetTop,
+    top: moving ? rect.top - seg.getBoundingClientRect().top - seg.clientTop + seg.scrollTop : active.offsetTop,
     width: rect?.width || active.offsetWidth,
     height: active.offsetHeight,
   };
@@ -129,8 +154,8 @@ export function snapshotSegThumb(slot) {
 
 export function animateSegThumb(slot, prev) {
   if (!prev || prefersReducedMotion()) return;
-  const seg = slot?.querySelector('.mode-seg');
-  const active = seg?.querySelector('.seg-btn.active');
+  const seg = slot?.matches('[data-segment]') ? slot : slot?.querySelector('.mode-seg');
+  const active = seg?.querySelector('button[aria-pressed=true], .seg-btn.active');
   if (!seg || !active) return;
   const key = seg.getAttribute('aria-label') || Array.from(seg.querySelectorAll('.seg-btn')).map(b => b.textContent).join('|');
   if (key !== prev.key) return;
@@ -138,7 +163,8 @@ export function animateSegThumb(slot, prev) {
   const nextWidth = active.offsetWidth;
   const nextHeight = active.offsetHeight;
   if (!nextWidth || !prev.width) return;
-  if (Math.abs(prev.left - nextLeft) < 1 && Math.abs(prev.width - nextWidth) < 1) return;
+  const dy = prev.top - active.offsetTop;
+  if (Math.abs(prev.left - nextLeft) < 1 && Math.abs(dy) < 1 && Math.abs(prev.width - nextWidth) < 1) return;
 
   seg.querySelector('.seg-thumb')?.remove();
   const thumb = document.createElement('span');
@@ -154,7 +180,7 @@ export function animateSegThumb(slot, prev) {
   const dx = prev.left - nextLeft;
   const anim = thumb.animate(
     [
-      { transform: `translateX(${dx}px) scaleX(${prev.width / nextWidth})` },
+      { transform: `translate(${dx}px, ${dy}px) scaleX(${prev.width / nextWidth})` },
       { transform: 'none' },
     ],
     { duration: 260, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'none' },

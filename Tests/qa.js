@@ -5,6 +5,21 @@
 
   const $ = (selector) => document.querySelector(selector);
   const rect = (element) => element?.getBoundingClientRect();
+  const visible = el => !!rect(el)?.width && !el.closest('[inert]') && getComputedStyle(el).visibility === 'visible';
+  function meetsRowContrast(row, text = row) {
+    if (!row || !text) return false;
+    function luminance(cssColor) {
+      const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(cssColor);
+      if (!rgb) return NaN;
+      const [r,g,b] = rgb.slice(1).map(value => {
+        const c = Number(value) / 255;
+        return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+      });
+      return .2126*r + .7152*g + .0722*b;
+    }
+    const bg = luminance(getComputedStyle(row).backgroundColor), fg = luminance(getComputedStyle(text).color);
+    return (Math.max(bg,fg) + .05) / (Math.min(bg,fg) + .05) >= 4.5;
+  }
   const key = (key, options = {}, target = window) => target.dispatchEvent(
     new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }),
   );
@@ -155,10 +170,15 @@
       getComputedStyle(card).boxShadow === 'none');
     await snapshot('study-front.png');
 
+    assert('expanded_search_in_sidebar', visible($('#sidebar-search-btn')) && !visible($('#btn-cmd-palette')));
     if (sidebarToggle && sidebar) {
       sidebarToggle.click();
       await eventually('sidebar_collapses', () => rect(sidebar).width <= 1);
       const expand = buttonFor(/侧[边栏]|側[邊欄]|⌘\\/);
+      assert('collapsed_search_in_toolbar', visible($('#btn-cmd-palette')) && !visible($('#sidebar-search-btn')));
+      expand.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
+      expand.focus();
+      assert('pointer_sidebar_expander_has_no_ring', getComputedStyle(expand).outlineStyle === 'none');
       const er = rect(expand);
       assert('expand_control_reachable', er && er.left >= 76 && er.width > 0 &&
         expand.contains(document.elementFromPoint(er.x + er.width / 2, er.y + er.height / 2)));
@@ -170,6 +190,7 @@
       assert('sidebar_toggle_available', false);
     }
     if (queue && queueToggle) {
+      assert('study_queue_owned_by_dock', !visible(queueToggle) && visible($('#dock-queue-btn')));
       key('.', { metaKey: true });
       await eventually('queue_shortcut_opens', () => !queue.inert && getComputedStyle(queue).visibility === 'visible');
       key('Escape');
@@ -178,10 +199,10 @@
       assert('dock_toggles_queue', !queue.inert && $('#dock-queue-btn').getAttribute('aria-expanded') === 'true');
       $('#view-stage').click();
       assert('outside_click_dismisses_queue', queue.inert);
-      queueToggle.click();
+      $('#dock-queue-btn').click();
       $('#queue-close').click();
       assert('close_button_collapses_queue', queue.inert);
-      queueToggle.click();
+      $('#dock-queue-btn').click();
       await eventually('queue_button_restores_drawer', () => !queue.inert && rect(queue).width === 292);
       $('#queue-list [data-study-index="1"]').click();
       assert('queue_click_selects_second_card', app.views.study.currentCard.id === 'qa-2' &&
@@ -226,6 +247,11 @@
       rect(frontDock).height === dockBounds.height && frontDock.querySelectorAll('[data-rate]').length === 4);
     assert('pitch_diagram_rendered', Boolean(document.querySelector('.mora-track')) && Boolean(document.querySelector('.mora-drop')));
     assert('ruby_furigana_rendered', Boolean(document.querySelector('ruby rt')));
+    const studyScroll = $('#pane-study .study-stage-center');
+    studyScroll.scrollTop = studyScroll.scrollHeight;
+    assert('study_note_clears_floating_dock', rect($('#note-add-btn')).bottom + 4 <= rect(studyDock()).top &&
+      parseFloat(getComputedStyle($('#pane-study .flashcard')).paddingBottom) >= 108);
+    studyScroll.scrollTop = 0;
     await snapshot('study-back.png');
 
     // Real HTML audio completion drives the equalizer even with providers isolated.
@@ -237,7 +263,7 @@
         example.audioUrl = clip;
         row.click();
         await eventually(name + '_active', () => window.KotobaSetup.isPlaying(example) && row.matches('.is-playing-ex') &&
-          row.querySelectorAll('.ex-eq i').length === 3 && getComputedStyle(row).backgroundColor === 'rgb(10, 132, 255)');
+          row.querySelectorAll('.ex-eq i').length === 3 && meetsRowContrast(row, row.querySelector('.example-zh')));
         await eventually(name + '_ended', () => !window.KotobaSetup.isPlaying(example) && !row.matches('.is-playing-ex'));
       } finally { example.audioUrl = audio; }
     }
@@ -260,9 +286,12 @@
     await sleep(150);
     const blindQueue = () => queue.textContent.includes('拍') && !/近づく|手掛かり|ちかづく|てがかり/.test(queue.textContent);
     assert('word_dictation_queue_is_blind', blindQueue());
+    assert('dictation_deduplicates_queue_and_title', !visible(queueToggle) && visible($('#dock-queue-btn')) &&
+      !$('#pane-dictation .dictation-stage-card h1'));
     const dictDock = () => $('#pane-dictation .liquid-dock');
     assert('dictation_dock_controls', ['dock-dict-play','dock-dict-sent','dict-hint-btn','dict-submit-btn','dict-giveup-btn','dock-queue-btn']
       .every(id => dictDock()?.contains(document.getElementById(id))));
+    const originalDictDock = dictDock();
     const dictInput = document.getElementById('dict-input');
     assert('dictation_ime_input_mounted', Boolean(dictInput));
     assert('mora_rhythm_dots_rendered', document.querySelectorAll('.mora-dot').length === 4, 'ち・か・づ・く = 4 morae');
@@ -288,6 +317,7 @@
     await sleep(120);
     assert('kana_only_tier_graded', app.views.dictation.checked?.status === 'kana_only');
     assert('retype_box_visible', Boolean(document.getElementById('dict-retype-input')));
+    assert('dictation_grading_preserves_dock', dictDock() === originalDictDock);
     assert('dictation_review_actions_in_dock', dictDock().contains($('#dict-retype-input')) && dictDock().contains($('#dict-next-btn')));
     await checkPlayback('dictation_example', $('#dict-res-ex'), app.views.dictation.getCardRegularExamples(app.views.dictation.currentCard)[0]);
     URL.revokeObjectURL(clip);
@@ -312,6 +342,7 @@
     await sleep(120);
     assert('conj_drill_loaded', app.views.dictation.items.length === 1 && Boolean(app.views.dictation.currentTargetConj));
     assert('conjugation_queue_is_blind', blindQueue());
+    assert('conjugation_keeps_target_heading', visible($('.conj-target-label[role=heading]')));
     await snapshot('dictation-conj.png');
     const targetForm = app.views.dictation.currentTargetConj.kanji;
     document.getElementById('dict-input').value = targetForm;
@@ -357,11 +388,14 @@
     assert('shortcuts_modal_open', !document.getElementById('shortcuts-modal').classList.contains('hidden'));
     await snapshot('shortcuts.png');
     key('Escape');
-    assert('shortcuts_esc_closes', !rect($('#shortcuts-modal')).width);
+    assert('shortcuts_esc_inert', $('#shortcuts-modal').inert);
+    await eventually('shortcuts_esc_closes', () => !rect($('#shortcuts-modal')).width);
 
     // 5. Reader & Command Palette smoke check
     await app.switchTab('reader');
     await sleep(100);
+    assert('single_chapter_hides_navigation', app.views.reader.activeBook?.chapters.length === 1 &&
+      !$('#reader-ch-select') && !$('#btn-prev-ch') && !$('#btn-next-ch'));
     assert('reader_shelf_initially_closed', $('.reader-shelf').inert && $('#btn-toggle-shelf').getAttribute('aria-expanded') === 'false');
     $('#btn-toggle-shelf').click();
     assert('reader_shelf_floats', !$('.reader-shelf').inert && getComputedStyle($('.reader-shelf')).position === 'absolute');
@@ -374,7 +408,15 @@
     $('#btn-reader-ai').click();
     await eventually('reader_tutor_opens', () => app.aiDrawer.isOpen);
     await snapshot('reader-tutor.png');
+    key('Escape', {isComposing:true}, $('#ai-input'));
+    assert('ai_composing_escape_keeps_drawer_open', app.aiDrawer.isOpen);
     key('Escape');
+    assert('ai_close_returns_to_opener', document.activeElement === $('#btn-reader-ai'));
+    key('Escape');
+    assert('reader_escape_closes_lookup', !app.views.reader.lookupState && document.activeElement === $('#reader-paper'));
+    $('#btn-toggle-shelf').click();
+    key('Escape', {}, $('#btn-toggle-shelf'));
+    assert('reader_escape_returns_to_shelf_toggle', $('.reader-shelf').inert && document.activeElement === $('#btn-toggle-shelf'));
 
     await app.switchTab('lexicon');
     await sleep(140);
@@ -393,6 +435,11 @@
       !lexRows[0].querySelector('.lex-row-meaning.is-masked') && !!lexRows[1].querySelector('.lex-row-meaning.is-masked'));
     mask.click();
     await snapshot('lexicon-list.png');
+    const staleListen = app.views.lexicon.listen($('#lex-listen-btn'));
+    await Promise.all([staleListen, app.switchTab('reader')]);
+    assert('listen_fetch_does_not_follow_navigation', !$('#kotoba-listen-dialog'));
+    await app.switchTab('lexicon');
+    $('#lex-listen-btn').dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
     $('#lex-listen-btn').click();
     await eventually('listen_player_opens_card_view', () => !!$('#kotoba-listen-dialog[open]') && !!$('#listen-card-surface'));
     assert('rim_chibi_open_icon_loaded', $('#listen-eye-btn img')?.getAttribute('src') === 'assets/rim-open.png');
@@ -401,8 +448,17 @@
     assert('rim_chibi_cover_icon_toggles', $('#listen-eye-btn img')?.getAttribute('src') === 'assets/rim-cover.png' && !!$('.rim-peek-sticker'));
     await snapshot('listen-player-masked.png');
     $('#listen-eye-btn').click();
-    $('#kotoba-listen-dialog [data-view="list"]').click();
+    const listSegment = $('#kotoba-listen-dialog [data-view="list"]');
+    listSegment.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
+    listSegment.focus();
+    listSegment.click();
+    assert('listen_pointer_focus_has_no_ring', getComputedStyle(listSegment).outlineStyle === 'none');
     await eventually('listen_player_list_view', () => document.querySelectorAll('.listen-track').length >= 2);
+    const listenList = $('#listen-playlist'), listenRow = listenList.firstElementChild;
+    const transport = $('#listen-play-btn'), scrollBody = listenList.parentElement;
+    $('#listen-next-btn').click();
+    assert('listen_track_change_preserves_nodes', $('#listen-playlist') === listenList &&
+      listenList.firstElementChild === listenRow && scrollBody === listenList.parentElement && transport === $('#listen-play-btn'));
     $('#listen-settings-btn').click();
     assert('listen_player_settings_drawer', !!$('.listen-settings-drawer'));
     $('#listen-close-btn').click();
@@ -427,8 +483,16 @@
     assert('analytics_heatmap_20_weeks', document.querySelectorAll('.heatmap-grid .hm-cell').length === 140 &&
       !!$('.heatmap-legend'));
     assert('analytics_forecast_14_days', app.views.analytics.data?.forecast.length === 14);
-    assert('analytics_deck_mastery_and_settings_entry', !!$('.deck-prog-row') && !!$('#btn-provider-settings') && !$('#pane-analytics .settings-form'));
+    const settingsEntry = $('#app-sidebar [data-tab=settings]');
+    assert('analytics_deck_mastery_and_settings_entry', !!$('.deck-prog-row') && visible(settingsEntry) &&
+      !$('#btn-provider-settings') && !$('#pane-analytics .settings-form') && !$('#window-title').textContent);
     await snapshot('analytics.png');
+    settingsEntry.click();
+    await eventually('sidebar_settings_from_analytics', () => app.activeTab === 'settings' && visible($('#pref-theme')));
+    await app.switchTab('analytics');
+    key(',', {metaKey:true});
+    await eventually('settings_shortcut_from_analytics', () => app.activeTab === 'settings' && visible($('#pref-theme')));
+    await app.switchTab('analytics');
 
     const editSetting = (control, value) => {
       control.value = value;
@@ -454,14 +518,19 @@
     assert('usage_guide_opens_importer', !!$('#import-center[open]'));
     $('#import-center').close();
     assert('existing_custom_new_limit', $('#pref-dailyNewLimit').value === '37' &&
-      !$('#pane-settings [data-limit=dailyNewLimit][aria-pressed=true]'));
+      $('[data-limit=dailyNewLimit]').value === '');
     const reviewLimit = $('#pref-dailyReviewLimit');
+    reviewLimit.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
     reviewLimit.focus();
+    assert('numeric_pointer_focus_uses_border', getComputedStyle(reviewLimit).outlineStyle === 'none');
+
     editSetting(reviewLimit, '237');
     await eventually('custom_review_limit_persisted', async () => (await callNative('bootstrap')).settings.dailyReviewLimit === '237');
     assert('settings_keeps_focus_and_custom_limit', reviewLimit === document.activeElement && reviewLimit.value === '237' &&
-      !$('#pane-settings [data-limit=dailyReviewLimit][aria-pressed=true]'));
-    $('#pane-settings [data-limit=dailyReviewLimit][value="300"]').click();
+      $('[data-limit=dailyReviewLimit]').value === '');
+    const preset = $('select[data-limit=dailyReviewLimit]');
+    assert('compact_limit_picker_offers_300', visible(preset) && [...preset.options].some(o => o.value === '300'));
+    editSetting(preset, '300');
     await eventually('review_limit_preset_persisted', async () => (await callNative('bootstrap')).settings.dailyReviewLimit === '300' &&
       reviewLimit.value === '300');
     editSetting($('#pref-readerFontSize'), '21');
@@ -553,6 +622,8 @@
     key('3', { metaKey: true });
     await eventually('reader_uses_settings_size', () => app.activeTab === 'reader' &&
       $('#reader-paper')?.style.getPropertyValue('--reader-fs') === '21px');
+    $('#toolbar-actions .reader-type summary').click();
+    assert('reader_type_menu_exposes_font_controls', ['dec','inc','style'].every(id => visible($('#btn-font-' + id))));
     $('#btn-font-inc').click();
     await eventually('reader_control_persists_size', async () => (await callNative('bootstrap')).settings.readerFontSize === '23');
     app.toggleShortcuts(true);
@@ -582,6 +653,12 @@
     assert('bootstrap_restores_rim_selection', document.documentElement.dataset.theme === 'rim' && $('#pref-theme').value === 'rim');
     await app.switchTab('study');
     app.views.study.reveal();
+    async function checkThemeRow(theme) {
+      key('k', {metaKey:true});
+      await eventually(theme + '_selected_command_contrast', () => meetsRowContrast($('.palette-item.active'), $('.palette-item.active span')));
+      key('k', {metaKey:true});
+    }
+    await checkThemeRow('rim');
     await snapshot('study-rim.png');
     $('#btn-theme-toggle').click();
     await eventually('sidebar_returns_rim_to_dark', async () => document.documentElement.dataset.theme === 'dark' &&
@@ -589,6 +666,7 @@
     key('l', { metaKey: true, shiftKey: true });
     await eventually('study_light_appearance', () => document.documentElement.dataset.theme === 'paper');
     await sleep(1200);
+    await checkThemeRow('paper');
     await snapshot('study-light.png');
     await app.toggleTheme();
     assert('light_returns_to_dark', document.documentElement.dataset.theme === 'dark' &&
@@ -604,9 +682,13 @@
     key('ArrowDown', {}, $('#palette-input'));
     assert('spotlight_preserves_result_nodes', resultRow.isConnected);
     key('ArrowUp', {}, $('#palette-input'));
-    assert('spotlight_active_and_inert', $('#app').inert && getComputedStyle($('.palette-item.active')).backgroundColor === 'rgb(10, 132, 255)');
+    assert('spotlight_active_and_inert', $('#app').inert && meetsRowContrast($('.palette-item.active'), $('.palette-item.active .tag-deck')));
+    assert('palette_allows_phrase_spaces', key(' ', {}, $('#palette-input')));
+    assert('palette_uses_deck_title', $('.palette-item.active .tag-deck').textContent ===
+      app.state.decks.find(d => d.id === app.palette.items[app.palette.selectedIndex].card.deckId)?.title);
     await snapshot('palette.png');
-    app.palette.close();
+    key('1', {metaKey:true}, $('#palette-input'));
+    assert('palette_tab_shortcut_dismisses_first', !app.palette.isOpen && !$('#app').inert && app.activeTab === 'study');
 
     // A separate fixture deck exercises a full exam without changing the two-item screenshot.
     const fullExam = [
@@ -715,7 +797,7 @@
     const transfer=new DataTransfer();
     transfer.items.add(new File(['meaning,word,reading\r\n开始,begin,/bɪˈɡɪn/\r\n参加,take part,/teɪk pɑːrt/'],'Mapped.csv',{type:'text/csv'}));
     transfer.items.add(new File(['unused'], 'Second.csv', {type:'text/csv'}));
-    $('.deck-content').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+    $('#import-center[open] .deck-content').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
     await eventually('csv_drop_column_preview',()=>!!$('#map-preview'));
     assert('multiple_structured_files_name_first', $('#import-center .deck-status').textContent.includes('Mapped.csv'));
     assert('csv_header_fields_mapped', $('[data-col="0"]').value === 'meaning' && $('[data-col="1"]').value === 'word');
@@ -732,7 +814,19 @@
     assert('desktop_archive_destination_label', $('#record-home').textContent === '前往词书架');
     $('#record-home').click();
     await eventually('desktop_recent_archive',()=>app.activeTab==='bookshelf' && !!$('#open-bookshelf[aria-current=page]'));
-    await eventually('desktop_bookshelf_mastery',()=>!!$('#pane-bookshelf .mastery-track'));
+    await eventually('desktop_bookshelf_summary', () => visible($('#pane-bookshelf [data-open]')) && !$('#pane-bookshelf .mastery-track'));
+    await snapshot('bookshelf.png');
+    $('#pane-bookshelf [data-open]').dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
+    $('#pane-bookshelf [data-open]').click();
+    await eventually('desktop_bookshelf_mastery', () => visible($('.detail-head .mastery-track')) && visible($('.detail-head .mastery-legend')));
+    const cover = rect($('.detail-head .book-cover'));
+    assert('deck_detail_square_art', cover?.width >= 100 && Math.abs(cover.width - cover.height) <= 1);
+    await snapshot('deck-detail.png');
+    $('#detail-menu').click();
+    const deckMenu = $('dialog.deck-options-sheet[open]');
+    assert('deck_options_fit_compact_menu', visible(deckMenu) && rect(deckMenu).width <= 300 && deckMenu.querySelectorAll('[data-op]').length === 6);
+    await snapshot('deck-menu.png');
+    deckMenu.close();
     const {sessions} = await callNative('listStudySessions',{deckId:imported.id});
     assert('desktop_saved_word_snapshot',sessions.length===1 && sessions[0].items[0].status==='miss');
     await app.selectDeck('qa-en');
@@ -758,6 +852,12 @@
       (await callNative('bootstrap')).settings.activeDeckId === 'p1');
     assert('again_requeues_updated_card', study.queue.map(c => c.id).join() === 'p1-b,p1-a' &&
       study.queue[1].reps === 1 && study.roundPosition === 2);
+    const beforeRepeat = [study.roundId, study.currentCard.id, study.roundItems.length];
+    key('1', {metaKey:true});
+    $('.nav-tab[data-tab=study]').click();
+    assert('same_tab_preserves_partial_round', beforeRepeat.join() ===
+      [study.roundId, study.currentCard?.id, study.roundItems.length].join() &&
+      !(await callNative('listStudySessions',{deckId:'p1'})).sessions.length);
     await grade(3);
     await grade(1);
     const p1Round = study.roundId;
@@ -768,6 +868,11 @@
     assert('retest_archives_one_final_result_per_word', study.saved?.id === p1Round && study.saved.totalCount === 2 &&
       study.saved.correctCount === 2 && new Set(study.saved.items.map(i => i.cardId)).size === 2);
     $('dialog.session-sheet[open]').close();
+    assert('finished_queue_falls_back_to_toolbar', visible(queueToggle) && !$('#dock-queue-btn'));
+    queueToggle.click();
+    assert('finished_queue_toolbar_opens', !queue.inert);
+    key('.', {metaKey:true});
+    assert('finished_queue_shortcut_closes', queue.inert);
     await callNative('rateCard',{cardId:english.id, rating:3});
     await study.undo();
     assert('archived_undo_reopens_matching_scope', study.currentCard?.id === 'p1-a' && study.currentCard.reps === 2 &&
@@ -790,7 +895,8 @@
     const resumed = (await callNative('getDictationProgress',{deckId:'p1',drillType:'word'})).progress;
     assert('quit_flush_writes_dictation_draft', resumed.draft === 'be' && resumed.order.join() === 'p1-b');
     await callNative('updateCardMeta',{cardId:'p1-a',suspended:false});
-    await app.switchTab('dictation');
+    // The fixture changed directly through native RPC. Explicitly reload its queue.
+    await app.switchTab('dictation', null, {reload:true});
     $('[data-drill="mock"]').click();
     const focusInput = document.querySelectorAll('.mock-input')[1];
     focusInput.focus();
@@ -846,6 +952,17 @@
       return !lex.editing && card.examples[0].kanji === 'new sentence' && !card.examples[0].audio && !card.examples[0].audioUrl;
     });
     await app.switchTab('bookshelf');
+    const shelfPane = $('#pane-bookshelf');
+    const shelfTrigger = $('[data-open="p3"]');
+    shelfTrigger.scrollIntoView({block:'nearest'});
+    const shelfOffset = shelfPane.scrollTop;
+    shelfTrigger.click();
+    await eventually('deck_detail_opens', () => !!$('#shelf-listen') && app.shelf.detailId === 'p3');
+    const pendingListen = app.shelf.listen(app.shelf.deck);
+    await app.shelf.back();
+    await pendingListen;
+    assert('bookshelf_back_restores_scroll_and_focus', shelfPane.scrollTop === shelfOffset &&
+      document.activeElement === $('[data-open="p3"]') && !$('#kotoba-listen-dialog'));
     for (const scope of ['all','starred','mistakes-today','qa-en']) {
       await app.setBook(scope);
       await app.shelf.patch('p3', {pinned:scope === 'starred'});
@@ -872,21 +989,35 @@
     await app.switchTab('reader');
     const reader = app.views.reader;
     await reader.openBook(tempBook.id); await reader.setChapter(1);
+    assert('multi_chapter_toolbar', visible($('#btn-prev-ch')) && visible($('#reader-ch-select')) && visible($('#btn-next-ch')));
     const paper = $('#reader-paper');
     paper.scrollTop = 120; paper.dispatchEvent(new Event('scroll'));
+    await app.flushBeforeQuit();
+    const quitBook = (await callNative('getBook',{bookId:tempBook.id})).book;
+    assert('quit_flush_writes_reading_position', quitBook.readingChapter === 1 && quitBook.readingScroll === 120);
+    paper.dispatchEvent(new Event('scroll'));
     const nextBook = reader.books.find(b=>b.id!==tempBook.id);
     await reader.openBook(nextBook.id); await sleep(300);
     const oldBook = (await callNative('getBook',{bookId:tempBook.id})).book;
     assert('scroll_saved_to_original_book', oldBook.readingChapter === 1 && oldBook.readingScroll === 120 &&
       (await callNative('getBook',{bookId:nextBook.id})).book.readingScroll === nextBook.readingScroll);
     if ($('.reader-shelf').inert) $('#btn-toggle-shelf').click();
-    $('#btn-paste-text').click();
+    function openPaste() {
+      $('.reader-add summary').click();
+      assert('reader_import_menu_all_options', ['import-file','paste-text','ocr-clip','import-folder'].every(id => visible($('#btn-' + id))));
+      $('#btn-paste-text').click();
+      return $('#paste-text-modal');
+    }
+    const firstPaste = openPaste();
     key('Escape',{},$('#paste-body-input'));
-    assert('escape_closes_paste_from_textarea', !$('#paste-text-modal'));
-    $('#btn-paste-text').click(); $('#paste-title-input').click();
+    assert('paste_escape_immediately_inert', firstPaste.inert);
+    await eventually('escape_closes_paste_from_textarea', () => !$('#paste-text-modal'));
+    const secondPaste = openPaste();
+    $('#paste-title-input').click();
     assert('paste_card_click_keeps_open', !!$('#paste-text-modal'));
     $('#paste-text-modal').click();
-    assert('backdrop_closes_paste', !$('#paste-text-modal'));
+    assert('paste_backdrop_immediately_inert', secondPaste.inert);
+    await eventually('backdrop_closes_paste', () => !$('#paste-text-modal'));
     const deleteButton = () => $(`.shelf-del-btn[data-del-book="${tempBook.id}"]`);
     deleteButton().click();
     const confirm = () => $('dialog.deck-sheet[open]');

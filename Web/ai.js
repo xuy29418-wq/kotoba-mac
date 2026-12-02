@@ -23,6 +23,7 @@ export class AiDrawer {
     this.contextTitle = '双语解析助手';
     this.originMeta = null;
     this.messages = [];
+    this.openRequest = 0;
     this.extractRequestSeq = 0;
     this.mount();
   }
@@ -88,6 +89,7 @@ export class AiDrawer {
 
     const input = root.querySelector('#ai-input');
     input.addEventListener('keydown', (e) => {
+      if (isImeComposing(e)) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         if (this.isExtractModalOpen) this.closeExtractModal();
@@ -95,7 +97,6 @@ export class AiDrawer {
         return;
       }
       if (e.key === 'Enter' && !e.shiftKey) {
-        if (isImeComposing(e)) return;
         e.preventDefault();
         this.sendFromInput();
       }
@@ -108,7 +109,7 @@ export class AiDrawer {
     });
   }
 
-  async openForCard(card) {
+  async openForCard(card, opener, question) {
     if (!card) return;
     this.chatId = `card:${card.id}`;
     this.contextTitle = `${card.word}${card.reading ? `（${card.reading}）` : ''}`;
@@ -123,16 +124,18 @@ export class AiDrawer {
       { label: '词源与助记', prompt: `请拆解「${card.word}（${card.reading}）」的构词逻辑或记忆窍门，并给一个地道短句。` },
       { label: '常见变形/接续', prompt: `请列出「${card.word}」在实际阅读或听力中最容易认错的活用变形与接续用法。` },
     ]);
-    await this.loadHistoryAndShow();
-    if (this.messages.length === 0) {
+    const request = ++this.openRequest;
+    const chatId = this.chatId;
+    await this.loadHistoryAndShow(request, chatId, opener);
+    if (this.isCurrent(request, chatId) && !this.busy && (question || !this.messages.length)) {
       await this.ask({
-        task: 'explain_card',
-        question: `请精炼讲解「${card.word}（${card.reading}）」的核心语感、易混近义词区别、高频搭配与助记技巧。`,
+        task: question ? 'chat' : 'explain_card',
+        question: question || `请精炼讲解「${card.word}（${card.reading}）」的核心语感、易混近义词区别、高频搭配与助记技巧。`,
       });
     }
   }
 
-  async openForReading({ book, chapterIndex, selectedText, paragraphText, autoPrompt }) {
+  async openForReading({ book, chapterIndex, selectedText, paragraphText, autoPrompt }, opener) {
     const bookId = book?.id || 'reading';
     this.chatId = `book:${bookId}`;
     this.contextTitle = book?.title ? `伴读 · ${book.title}` : '阅读语境解析';
@@ -151,8 +154,10 @@ export class AiDrawer {
         : { label: '拆解长难句结构', prompt: '请帮我拆解这一段的句子主干、助词语法点和敬语/口语细节。' },
       { label: '提取本段重点 N2 词', prompt: '请挑出这段文字里最值得背诵的 5 个核心词汇与惯用搭配并简要说明。' },
     ]);
-    await this.loadHistoryAndShow();
-    if (autoPrompt) {
+    const request = ++this.openRequest;
+    const chatId = this.chatId;
+    await this.loadHistoryAndShow(request, chatId, opener);
+    if (autoPrompt && this.isCurrent(request, chatId)) {
       await this.ask({ task: focusTerm ? 'lookup' : 'chat', question: autoPrompt });
     }
   }
@@ -170,33 +175,38 @@ export class AiDrawer {
     });
   }
 
-  async loadHistoryAndShow() {
+  isCurrent(request, chatId) {
+    return this.isOpen && this.openRequest === request && this.chatId === chatId;
+  }
+
+  async loadHistoryAndShow(request, chatId, opener) {
+    if (opener || !this.isOpen) this.opener = opener || document.activeElement;
     this.el.querySelector('#ai-drawer-title').textContent = this.contextTitle;
     this.el.inert = false;
     this.el.classList.add('open');
     this.isOpen = true;
-    if (iosShell) this.el.querySelector('#ai-input')?.focus({preventScroll:true});
-    const request = this.historyRequest = Symbol();
-    try {
-      const res = await rpc('getChat', { chatId: this.chatId });
-      if (request !== this.historyRequest) return;
-      this.messages = Array.isArray(res?.messages) ? res.messages : [];
-    } catch (_) {
-      if (request !== this.historyRequest) return;
-      this.messages = [];
-    }
+    this.busy = false;
+    this.setBusyUi(false);
+    this.messages = [];
     this.renderMessages();
-    if (!iosShell) this.el.querySelector('#ai-input')?.focus({preventScroll:true});
+    this.history = rpc('getChat', {chatId}).catch(() => null);
+    this.el.querySelector('#ai-input').focus({preventScroll:true});
+    const res = await this.history;
+    if (!this.isCurrent(request, chatId)) return;
+    this.history = null;
+    this.messages = Array.isArray(res?.messages) ? res.messages : [];
+    this.renderMessages();
   }
 
   close() {
-    this.historyRequest = null;
+    if (!this.isOpen) return;
+    this.openRequest++;
+    this.history = null;
     this.isOpen = false;
-    if (this.el.contains(document.activeElement)) {
-      document.activeElement.blur();
-    }
     this.el.inert = true;
     this.el.classList.remove('open');
+    if (this.opener?.isConnected) this.opener.focus({preventScroll:true});
+    this.opener = null;
   }
 
   async clearHistory() {
@@ -217,9 +227,12 @@ export class AiDrawer {
   }
 
   async ask({ task = 'chat', question }) {
-    if (!question || this.busy) return;
+    if (!question || this.busy || !this.isOpen) return;
+    const request = this.openRequest;
     this.busy = true;
     const reqChatId = this.chatId;
+    if (this.history) await this.history;
+    if (!this.isCurrent(request, reqChatId)) return;
     const reqContext = this.contextText;
     const historySnapshot = this.messages.slice(-8).map((m) => ({ role: m.role, content: m.content }));
     this.messages.push({ role: 'user', content: question, at: Date.now() });
@@ -234,12 +247,12 @@ export class AiDrawer {
         history: historySnapshot,
       });
       const reply = res?.text || '（无返回内容）';
-      if (this.chatId === reqChatId) {
+      if (this.isCurrent(request, reqChatId)) {
         this.messages.push({ role: 'assistant', content: reply, at: Date.now() });
         this.renderMessages({ animateLast: true });
       }
     } catch (err) {
-      if (this.chatId === reqChatId) {
+      if (this.isCurrent(request, reqChatId)) {
         this.messages.push({
           role: 'assistant',
           content: `请求未完成：${err.message || err}`,
@@ -249,8 +262,10 @@ export class AiDrawer {
         this.renderMessages({ animateLast: true });
       }
     } finally {
-      this.busy = false;
-      this.setBusyUi(false);
+      if (this.isCurrent(request, reqChatId)) {
+        this.busy = false;
+        this.setBusyUi(false);
+      }
     }
   }
 

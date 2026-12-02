@@ -50,3 +50,7 @@
 #setup-feedback:empty { display: none; }
 .setup-foot { gap: 12px; padding: 12px 24px; border-top: .5px solid var(--hairline); }
 .setup-foot .btn-primary { margin-inline-start: auto; }
+
+html:not(.platform-ios) #kotoba-setup {
+  background: var(--sheet-material); border-radius: 16px; box-shadow: var(--shadow-modal);
+}

@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = (os.environ.get("KOTOBA_VERSION") or (ROOT / "VERSION").read_text(encoding="utf-8")).strip().lstrip("v") or "1.2.2"
+VERSION = (os.environ.get("KOTOBA_VERSION") or (ROOT / "VERSION").read_text(encoding="utf-8")).strip().lstrip("v") or "1.2.3"
 NAME = f"Kotoba-v{VERSION}-macOS.dmg"
 
 def run(*args):

@@ -1,5 +1,5 @@
 import { dictationKeys, iosShell, rpc, showToast, stopAudio } from './bridge.js';
-import { icon, publishToolbar } from './chrome.js';
+import { icon, publishToolbar, snapshotSegThumb, animateSegThumb } from './chrome.js';
 import { openAnki, openImporter, sheet } from './decks.js';
 import { escapeHtml } from './japanese.js';
 import { MODES } from './study.js';
@@ -66,9 +66,9 @@ function limit(key, label, choices) {
   const labelHtml = `<label for="pref-${key}">${label}</label>`;
   if (iosShell) return row(labelHtml, input);
   return row(labelHtml, `<div class="pref-limit">
-    <div class="pref-pills" role="group" aria-label="${label}快捷档位">${choices.map(n =>
-      `<button type="button" data-limit="${key}" value="${n}">${n}</button>`).join('')}</div>
-    ${input}</div>`);
+    ${input}<select data-limit="${key}" aria-label="${label}预设">
+      <option value="" disabled>预设</option>${choices.map(n => `<option value="${n}">${n}</option>`).join('')}
+    </select></div>`);
 }
 function providerPanel(section) {
   const glyph = icon(section === 'chat' ? 'tutor' : 'dictation');
@@ -85,7 +85,7 @@ function providerPanel(section) {
     </form></div>`;
 }
 function providerCenter() {
-  return `<div class="provider-tabs" role="group" aria-label="提供商能力">
+  return `<div class="provider-tabs" data-segment role="group" aria-label="提供商能力">
     <button type="button" data-capability="chat" aria-controls="pref-chat" aria-pressed="true">对话模型（AI 导师 / 制卡）</button>
     <button type="button" data-capability="tts" aria-controls="pref-tts" aria-pressed="false">文字转语音（TTS 日英朗读）</button>
   </div>${providerPanel('chat')}${providerPanel('tts')}`;
@@ -182,8 +182,8 @@ export class SettingsView {
       if (key === 'readerFontSize') control.oninput = () => this.preview(control.value);
     });
     this.container.querySelector('.pref-rim-badge')?.addEventListener('click', () => this.app.savePreference('theme', 'rim'));
-    this.container.querySelectorAll('[data-limit]').forEach(button => {
-      button.onclick = () => this.app.savePreference(button.dataset.limit, button.value);
+    this.container.querySelectorAll('[data-limit]').forEach(picker => {
+      picker.onchange = () => this.app.savePreference(picker.dataset.limit, picker.value);
     });
   }
 
@@ -194,10 +194,8 @@ export class SettingsView {
     if (key === 'theme') this.container.querySelector('.pref-rim-badge')?.setAttribute('aria-pressed', String(value === 'rim'));
     if (control.type === 'checkbox') control.checked = value === 'true';
     else if (control.value !== value) control.value = value;
-    if (control.type === 'number') {
-      this.container.querySelectorAll(`[data-limit="${key}"]`).forEach(button =>
-        button.setAttribute('aria-pressed', String(button.value === value)));
-    }
+    const picker = this.container.querySelector(`[data-limit="${key}"]`);
+    if (picker) picker.value = [...picker.options].some(option => option.value === value) ? value : '';
     if (key === 'readerFontSize' || key === 'readerSerif') this.preview(this.app.state.settings.readerFontSize);
   }
 
@@ -239,11 +237,14 @@ export class SettingsView {
   }
 
   selectCapability(section) {
+    const seg = this.container.querySelector('.provider-tabs');
+    const thumb = !iosShell && snapshotSegThumb(seg);
     for (const tab of this.container.querySelectorAll('[data-capability]')) {
       const selected = tab.dataset.capability === section;
       tab.setAttribute('aria-pressed', String(selected));
       this.container.querySelector('#' + tab.getAttribute('aria-controls')).hidden = !selected;
     }
+    animateSegThumb(seg, thumb);
   }
 
   bindProvider(section, status) {
@@ -415,12 +416,12 @@ export class SettingsView {
   bindStorage() {
     const restore = this.container.querySelector('#btn-restore-backup');
     if (restore) restore.onclick = () => {
-      const {d, body, action} = sheet('恢复完整备份？');
+      const {body, action} = sheet('恢复完整备份？');
       body.innerHTML = '<p>恢复会覆盖当前词库与学习记录。系统将先在数据目录保留一份还原前快照。</p><div class="deck-buttons"><button class="btn btn-secondary" data-cancel>取消</button><button class="btn btn-primary" data-confirm>选择备份并恢复</button></div>';
-      action('[data-cancel]', () => d.close());
-      action('[data-confirm]', async () => {
+      action('[data-cancel]', (dismiss) => dismiss());
+      action('[data-confirm]', async (dismiss) => {
         const res = await rpc('restoreBackup');
-        d.close();
+        dismiss();
         if (!res.restored) return;
         await this.app.bootstrapData({restored:true});
         const {decks, cards, revlog} = res.counts;

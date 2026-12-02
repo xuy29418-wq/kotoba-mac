@@ -3,6 +3,8 @@ import { escapeHtml as esc } from './japanese.js';
 import { language } from './language.js';
 import { presentSheet } from './phone.js';
 
+import { closeWithMotion } from './chrome.js';
+
 export function sheet(title) {
   const d = document.createElement('dialog');
   d.className = 'deck-sheet';
@@ -10,11 +12,16 @@ export function sheet(title) {
   d.innerHTML = iosShell
     ? `<button type="button" class="sheet-grabber" aria-label="关闭"><i></i></button><header><h2 tabindex="-1" autofocus>${esc(title)}</h2></header><section class="deck-content"></section><output class="deck-status" role="status"></output>`
     : `<header><h2>${esc(title)}</h2><button type="button" class="glass round" aria-label="关闭">×</button></header><section class="deck-content"></section><output class="deck-status" role="status"></output>`;
-  d.querySelector('button').onclick = () => d.close();
+  const dismiss = e => closeWithMotion(d, e, () => d.close());
+  d.querySelector('button').onclick = dismiss;
+  if (!iosShell) d.addEventListener('cancel', e => {
+    e.preventDefault();
+    dismiss(e);
+  });
   d.addEventListener('click', e => {
     if (e.target !== d) return;
     const r = d.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dismiss(e);
   });
   d.onclose = () => d.remove();
   document.body.append(d);
@@ -25,8 +32,9 @@ export function sheet(title) {
   function action(selector, run) {
     find(selector).onclick = async e => {
       const button = e.currentTarget;
+      if (d.inert) return;
       button.disabled = true;
-      try { await run(); } catch (err) { status(err.message || String(err)); }
+      try { await run(() => dismiss(e)); } catch (err) { status(err.message || String(err)); }
       finally { button.disabled = false; }
     };
   }
@@ -47,26 +55,26 @@ function values(find) {
   return {title:find('#deck-name').value.trim(),groupName:find('#deck-group').value.trim(),lang:find('#deck-lang').value};
 }
 export function phoneDeckEditor(app, deck) {
-  const {d, body, find, action} = sheet(deck ? '编辑词书' : '新建空词书');
+  const {body, find, action} = sheet(deck ? '编辑词书' : '新建空词书');
   body.innerHTML = fields() + '<button class="book-primary" id="deck-save">保存</button>';
   if (deck) {
     find('#deck-name').value = deck.title;
     find('#deck-group').value = deck.groupName;
     find('#deck-lang').value = deck.lang;
   }
-  action('#deck-save', async () => {
+  action('#deck-save', async (dismiss) => {
     if (deck) await app.shelf.patch(deck.id, values(find));
     else {
       const {deckId} = await rpc('saveDeck', values(find));
       await app.refreshSummary();
       await app.shelf.open(deckId);
     }
-    d.close();
+    dismiss();
   });
 }
 
 export function manageDecks(app) {
-  const { d, find, body, action, status } = sheet('管理词书');
+  const { find, body, action, status } = sheet('管理词书');
   body.innerHTML = `<label>词书<select id="deck-id"><option value="">新建词书…</option>${deckOptions(app)}</select></label>
     ${fields()}<div class="deck-buttons"><button class="btn btn-ghost" id="deck-delete">删除词书</button><button class="btn btn-secondary" id="deck-export">导出 JSON</button><button class="btn btn-primary" id="deck-save">保存</button></div>`;
   const select = find('#deck-id');
@@ -84,14 +92,14 @@ export function manageDecks(app) {
   select.value = app.state.decks.some(x => x.id === app.state.settings.activeDeckId) ? app.state.settings.activeDeckId : '';
   select.onchange = update;
   update();
-  action('#deck-save', async () => {
+  action('#deck-save', async (dismiss) => {
     const {deckId} = await rpc('saveDeck',{ id:select.value, ...values(find) });
-    d.close(); await app.refreshSummary(); await app.selectDeck(deckId);
+    dismiss(); await app.refreshSummary(); await app.selectDeck(deckId);
   });
   action('#deck-export', async () => {
     if ((await rpc('exportDeck', {id:select.value}))?.saved) showToast('词书已导出', 'success');
   });
-  action('#deck-delete', async () => {
+  action('#deck-delete', async (dismiss) => {
     const b = find('#deck-delete');
     const deck = app.state.decks.find(item => item.id === select.value);
     if (!deck) return;
@@ -102,22 +110,22 @@ export function manageDecks(app) {
       return;
     }
     await rpc('deleteDeck',{id:deck.id});
-    d.close(); await app.bootstrapData();
+    dismiss(); await app.bootstrapData();
   });
 }
 
 export function openAnki(app) {
-  const {d, body, status, action} = sheet('从 Anki 导入');
+  const {body, status, action} = sheet('从 Anki 导入');
   rpc('listAnki').then(({decks}) => {
     body.innerHTML = decks.length ? decks.map((v,i) => `<label class="anki-row"><input type="checkbox" data-idx="${i}">${esc(v.profile)} · ${esc(v.title)}</label>`).join('') +
       '<button id="anki-import" class="btn btn-primary">导入所选牌组</button>' : '<p>未找到本机 Anki 牌组。也可在「结构化文件」中选择 .apkg。</p>';
-    if (decks.length) action('#anki-import', async () => {
+    if (decks.length) action('#anki-import', async (dismiss) => {
       const selected = [...body.querySelectorAll(':checked')].map(e => decks[Number(e.dataset.idx)]);
       if (!selected.length) return status('请勾选牌组');
       for (const profile of new Set(selected.map(v => v.profile))) {
         await rpc('syncAnki',{profile,ids:selected.filter(v => v.profile === profile).map(v => v.id)});
       }
-      d.close(); await app.bootstrapData();
+      dismiss(); await app.bootstrapData();
     });
   }).catch(e => status(e.message));
 }
@@ -295,7 +303,7 @@ export function openImporter(app) {
       d.querySelector(':scope > .preview-pagination')?.remove();
       status(''); body.innerHTML=`<h3>已导入 ${result.saved} 个词</h3><div class="deck-buttons"><button id="start-dict" class="btn btn-secondary">开始听写</button><button id="start-study" class="btn btn-primary">开始刷词</button></div>`;
       await app.refreshSummary();
-      for(const [id,view] of [['#start-study','study'],['#start-dict','dictation']]) action(id,async()=>{d.close();await app.selectDeck(result.deckId);await app.switchTab(view);});
+      for(const [id,view] of [['#start-study','study'],['#start-dict','dictation']]) action(id,async(dismiss)=>{dismiss();await app.selectDeck(result.deckId);await app.switchTab(view);});
     });
   }
   showInputs();

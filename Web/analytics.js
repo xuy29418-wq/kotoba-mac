@@ -74,7 +74,7 @@ export class AnalyticsView {
   render() {
     const st = this.getState();
     const d = this.data || {};
-    const decks = st.decks || [];
+    const decks = (st.decks || []).filter(deck => !deck.archived);
     const settings = st.settings || {};
     const settingsButton = `<button id="btn-provider-settings" class="btn btn-ghost">${icon('settings')} 打开偏好设置</button>`;
     const today = st.todayStats || {};
@@ -98,11 +98,10 @@ export class AnalyticsView {
           <h3>未来两周到期预测</h3><div class="chart-well">${this.renderForecast(d.forecast || [])}</div>
         </details>
       </div>` : `
-      <div data-toolbar="modes" class="action-group">${settingsButton}</div>
       <div class="analytics-scroll">
         <div class="row-between"><h1 class="document-title" id="analytics-summary">学习统计</h1>
         </div>
-        <div class="kpi-grid bento">
+        <div class="kpi-grid">
           <div class="kpi-card">
             <span class="kpi-label">今日复习次数</span>
             <strong class="kpi-val">${today.reviewedCount || 0}</strong>
@@ -126,31 +125,31 @@ export class AnalyticsView {
         </div>
 
         <div class="analytics-two-col">
-          <section class="panel-card bento">
+          <section class="analytics-section">
             <div class="panel-head">
               <h3>学习活动</h3>
               <span class="muted-hint">近 20 周</span>
             </div>
-            <div class="chart-well">${this.renderHeatmap(d.heatmap || [])}</div>
+            ${this.renderHeatmap(d.heatmap || [])}
           </section>
 
-          <section class="panel-card bento">
+          <section class="analytics-section">
             <div class="panel-head">
               <h3>到期预测</h3>
               <span class="muted-hint">未来 14 天</span>
             </div>
-            <div class="chart-well">${this.renderForecast(d.forecast || [])}</div>
+            <div class="forecast-plot">${this.renderForecast(d.forecast || [])}</div>
           </section>
         </div>
 
-        <section class="panel-card bento"><div class="panel-head"><h3>全部学习存档</h3></div><div class="session-list"></div></section>
-        <section class="panel-card bento">
+        <section class="analytics-section"><div class="panel-head"><h3>全部学习存档</h3></div><div class="session-list"></div></section>
+        <section class="analytics-section">
           <div class="panel-head">
             <h3>词书掌握进度</h3>
             <span class="muted-hint">${decks.length} 本</span>
           </div>
           <div class="deck-progress-list">
-            ${decks.filter(dk => !dk.archived).map((dk) => {
+            ${decks.map((dk) => {
               const total = Math.max(1, dk.total || 0);
               const pMaster = Math.round(((dk.masteredCount || 0) / total) * 100);
               const pLearn = Math.round((((dk.total - dk.newCount - (dk.masteredCount || 0)) || 0) / total) * 100);

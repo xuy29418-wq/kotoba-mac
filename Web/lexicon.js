@@ -551,16 +551,20 @@ export class LexiconView {
   }
 
   async listen(listenBtn) {
-    if (!iosShell) clearTimeout(this.debounceTimer);
     const navigation = window.__kotobaApp?.navigation;
     const token = ++this.listenRequest;
     const filters = this.currentSearchFilters();
+    const isCurrent = () => {
+      const current = this.currentSearchFilters();
+      return token === this.listenRequest && navigation === window.__kotobaApp?.navigation &&
+        window.__kotobaApp?.activeTab === 'lexicon' && Object.keys(filters).every(key => filters[key] === current[key]);
+    };
     const deckTitle = this.getState().decks.find(d => d.id === this.deckFilter)?.title || '词库听学';
     const startId = this.selectedCard?.id || null;
     if (listenBtn) listenBtn.disabled = true;
     try {
       const allCards = await fetchListenCards(filters);
-      if (token !== this.listenRequest || (iosShell && navigation !== window.__kotobaApp?.navigation)) return;
+      if (!isCurrent()) return;
       openListenPlayer({
         cards: allCards,
         title: deckTitle,
@@ -582,7 +586,7 @@ export class LexiconView {
         },
       });
     } catch (err) {
-      if (token === this.listenRequest) showToast(`加载听学列表失败：${err.message || err}`, 'error');
+      if (isCurrent()) showToast(`加载听学列表失败：${err.message || err}`, 'error');
     } finally {
       if (token === this.listenRequest && listenBtn?.isConnected) listenBtn.disabled = !this.cards.length;
     }
@@ -604,7 +608,7 @@ export class LexiconView {
   bindInspectorEvents() {
     const c = this.selectedCard;
     this.container.querySelector('#lex-play-word')?.addEventListener('click', () => playCardAudio(c));
-    this.container.querySelector('#lex-ai-btn')?.addEventListener('click', () => this.aiDrawer.openForCard(c));
+    this.container.querySelector('#lex-ai-btn')?.addEventListener('click', e => this.aiDrawer.openForCard(c, e.currentTarget));
     this.container.querySelector('#lex-edit-btn')?.addEventListener('click', () => {
       this.editing = true;
       this.render();

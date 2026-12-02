@@ -1,6 +1,6 @@
 // MOJiTest-inspired Listen-Study (听学) audio loop player — card & list views, masking, and timer.
 import { iosShell, rpc, stopAudio, playCardAudio, showToast } from './bridge.js';
-import { icon, prefersReducedMotion } from './chrome.js';
+import { icon, closeWithMotion, snapshotSegThumb, animateSegThumb } from './chrome.js';
 import { ICON_SPEAKER, escapeHtml, renderFurigana } from './japanese.js';
 import { phonetics, exampleText } from './language.js';
 import { presentSheet } from './phone.js';
@@ -68,16 +68,6 @@ function estimateQueuedSpeechMs(segments) {
   return Math.min(35000, Math.round(total));
 }
 
-function captureFocusSelector(dialog) {
-  const el = document.activeElement;
-  if (!el || !dialog.contains(el)) return null;
-  if (el.id) return `#${el.id}`;
-  for (const attr of ['data-view', 'data-interval', 'data-repeat', 'data-timer', 'data-track-play']) {
-    if (el.hasAttribute(attr)) return `[${attr}="${el.getAttribute(attr)}"]`;
-  }
-  return null;
-}
-
 export function openListenPlayer({ cards = [], title = '听学连播', startId = null, onCardUpdated = null } = {}) {
   if (!cards.length) {
     showToast('当前列表没有可听学的词条', 'info');
@@ -118,6 +108,8 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
 
   function clearWait() {
     clearTimeout(state.pauseTimer);
+    state.resolveWait?.(false);
+    state.resolveWait = null;
     state.pauseTimer = null;
   }
 
@@ -135,10 +127,21 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     if (!quiet && dialog.isConnected) render();
   }
 
-  function cleanup() {
+  function releaseAudio() {
+    if (activeCleanup !== cleanup) return;
+    window.removeEventListener('kotoba-playback-change', syncWave);
     clearClock();
-    stopPlayback({ quiet: true });
-    if (activeCleanup === cleanup) activeCleanup = null;
+    stopPlayback({quiet:true});
+    activeCleanup = null;
+  }
+
+  function dismiss(event) {
+    releaseAudio();
+    closeWithMotion(dialog, event, cleanup);
+  }
+
+  function cleanup() {
+    releaseAudio();
     if (dialog.open) dialog.close();
     dialog.remove();
   }
@@ -147,7 +150,9 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
   function wait(ms, token) {
     return new Promise(resolve => {
       clearWait();
+      state.resolveWait = resolve;
       state.pauseTimer = setTimeout(() => {
+        state.resolveWait = null;
         state.pauseTimer = null;
         resolve(token === state.runToken && state.playing && dialog.open);
       }, ms);
@@ -162,6 +167,8 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     const ex = state.withExample ? firstExample(card) : null;
     if (ex) items.push({ ...ex, lang: card.lang });
 
+    speakingCard = card;
+    speakingItems = items;
     const queuedSegments = [];
     const ok = await window.KotobaSetup.playSequence(items, {
       waitEnded: true,
@@ -194,12 +201,12 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
       if (state.pos + 1 < state.order.length) {
         state.pos += 1;
         state.peekRevealed = false;
-        render({ preserveScroll: true });
+        render();
       } else if (state.loop) {
         if (state.shuffled) state.order = shuffleIndices(state.cards.length, -1);
         state.pos = 0;
         state.peekRevealed = false;
-        render({ preserveScroll: true });
+        render();
       } else {
         stopPlayback();
         showToast('本组词条已听学完毕', 'success');
@@ -255,91 +262,96 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     render();
   }
 
-  function renderCardBody(card) {
-    const ex = firstExample(card);
-    const hideAnswer = state.masked && !state.peekRevealed;
+  function cardSurface() {
     return `
-      <article class="listen-card ${state.playing ? 'is-playing' : ''}" id="listen-card-surface">
+      <article class="listen-card" id="listen-card-surface">
         <div class="listen-card-top">
-          <div class="listen-card-badges">
-            ${card.pos ? `<span class="tag-subtle">${escapeHtml(card.pos)}</span>` : ''}
-            <span class="listen-index-pill">${state.pos + 1} / ${state.order.length}</span>
-          </div>
+          <div class="listen-card-badges"><span class="tag-subtle"></span><span class="listen-index-pill"></span></div>
           ${iosShell ? '' : `<div class="listen-card-tools">
-            <button type="button" class="btn btn-ghost btn-xs rim-mask-btn ${state.masked ? 'is-on' : ''}" id="listen-eye-btn" title="切换遮眼自测 (H)">
-              <img class="rim-chibi-ico" src="assets/${state.masked ? 'rim-cover.png' : 'rim-open.png'}" alt="" />
-              <span>${state.masked ? '遮罩中' : '遮眼自测'}</span>
+            <button type="button" class="btn btn-ghost btn-xs rim-mask-btn" id="listen-eye-btn" title="切换遮眼自测 (H)">
+              <img class="rim-chibi-ico" alt="" /><span></span>
             </button>
-            <button type="button" class="btn btn-ghost btn-xs" id="listen-star-btn" title="收藏星标">
-              ${card.starred ? '★ 已星标' : '☆ 星标'}
-            </button>
+            <button type="button" class="btn btn-ghost btn-xs" id="listen-star-btn" title="收藏星标"></button>
           </div>`}
         </div>
-
         <div class="listen-hero-block">
-          <h2 class="listen-word ${card.lang !== 'en' ? 'jp-serif' : ''}" lang="${escapeHtml(card.lang || 'ja')}">
-            ${!hideAnswer && card.furigana?.includes('[') ? renderFurigana(card.furigana) : escapeHtml(card.word)}
-          </h2>
+          <h2 class="listen-word"></h2>
           <div class="listen-phonetics-row">
-            <div class="listen-phonetics ${hideAnswer ? 'is-masked' : ''}" ${hideAnswer ? 'aria-hidden="true"' : ''}>
-              ${phonetics(card)}
-            </div>
-            <button type="button" class="listen-replay-btn" id="listen-replay-word" title="重播发音 (R)" aria-label="重播发音">
-              ${ICON_SPEAKER}
-            </button>
+            <div class="listen-phonetics"></div>
+            <button type="button" class="listen-replay-btn" id="listen-replay-word" title="重播发音 (R)" aria-label="重播发音">${ICON_SPEAKER}</button>
           </div>
         </div>
-
-        <div class="listen-cutline" aria-hidden="true"></div>
-
-        <div class="listen-answer-zone ${hideAnswer ? 'is-masked' : ''}" id="listen-answer-zone"
-          ${state.masked ? `role="button" tabindex="0" aria-label="${hideAnswer ? '显露当前词条释义' : '重新遮住当前词条释义'}"` : ''}
-          title="${hideAnswer ? '点击显露当前释义' : ''}">
-          <div class="listen-meaning" ${hideAnswer ? 'aria-hidden="true"' : ''}>${escapeHtml(card.meaning || '暂无释义')}</div>
-          ${ex ? `
-            <div class="listen-example" ${hideAnswer ? 'aria-hidden="true"' : ''}>
-              <div class="listen-example-jp">${exampleText(card, ex)}</div>
-              ${ex.meaning ? `<div class="listen-example-zh">${escapeHtml(ex.meaning)}</div>` : ''}
-            </div>
-          ` : ''}
-          ${hideAnswer ? '<span class="listen-peek-hint"><img class="rim-peek-sticker" src="assets/rim-cover.png" alt="" /><span>' + (iosShell ? '轻点显露当前释义' : '点击此处或按 H 显露当前释义') + '</span></span>' : ''}
+        ${iosShell ? '<div class="listen-cutline" aria-hidden="true"></div>' : ''}
+        <div class="listen-answer-zone" id="listen-answer-zone">
+          <div class="listen-meaning"></div><div class="listen-example"></div>
+          <span class="listen-peek-hint" hidden><img class="rim-peek-sticker" src="assets/rim-cover.png" alt="" />
+            <span>${iosShell ? '轻点显露当前释义' : '点击此处或按 H 显露当前释义'}</span>
+          </span>
         </div>
-      </article>
-    `;
+      </article>`;
   }
 
-  function renderListBody() {
-    return `
-      <div class="listen-playlist" id="listen-playlist">
-        ${state.order.map((cardIdx, pos) => {
-          const c = state.cards[cardIdx];
-          const active = pos === state.pos;
-          const hideAnswer = state.masked && !(active && state.peekRevealed);
-          return `
-            <div class="listen-track ${active ? 'active' : ''}" data-pos="${pos}">
-              <div class="listen-track-main">
-                <span class="listen-track-num">${active && state.playing ? '<span class="wave-bars"><i></i><i></i><i></i></span>' : pos + 1}</span>
-                <div class="listen-track-text">
-                  <div class="listen-track-head">
-                    <strong class="${c.lang !== 'en' ? 'jp-serif' : ''}">${escapeHtml(c.word)}</strong>
-                    ${c.reading ? `<span class="lex-pipe" aria-hidden="true">|</span><span class="listen-track-reading ${hideAnswer ? 'is-masked' : ''}" ${hideAnswer ? 'aria-hidden="true"' : ''}>${escapeHtml(c.reading)}</span>` : ''}
-                    ${c.pitch ? `<span class="pitch-mini">${escapeHtml(c.pitch)}</span>` : ''}
-                  </div>
-                  <div class="listen-track-meaning ${hideAnswer ? 'is-masked' : ''}" ${hideAnswer ? 'aria-hidden="true"' : ''}>
-                    ${c.pos ? `<span class="lex-pos">[${escapeHtml(c.pos)}]</span> ` : ''}${escapeHtml(c.meaning)}
-                  </div>
-                </div>
-              </div>
-              <button type="button" class="lex-row-audio" data-track-play="${pos}" aria-label="播放 ${escapeHtml(c.word)}">${ICON_SPEAKER}</button>
-            </div>
-          `;
-        }).join('')}
+  // Shell controls live for the session, including the lazily mounted queue.
+  const elements = new Map();
+  function find(selector) {
+    if (!elements.has(selector)) {
+      const node = dialog.querySelector(selector);
+      if (node) elements.set(selector, node);
+      return node;
+    }
+    return elements.get(selector);
+  }
+  const masked = () => state.masked && !state.peekRevealed;
+
+  function updateCard(card) {
+    const hidden = masked();
+    const word = find('.listen-word');
+    word.classList.toggle('jp-serif', card.lang !== 'en');
+    word.lang = card.lang || 'ja';
+    word.innerHTML = !hidden && card.furigana?.includes('[') ? renderFurigana(card.furigana) : escapeHtml(card.word);
+    find('.listen-phonetics').innerHTML = phonetics(card);
+    find('.listen-card-badges .tag-subtle').hidden = !card.pos;
+    find('.listen-card-badges .tag-subtle').textContent = card.pos || '';
+    find('.listen-index-pill').textContent = `${state.pos + 1} / ${state.order.length}`;
+    find('.listen-meaning').textContent = card.meaning || '暂无释义';
+    const ex = firstExample(card);
+    const example = find('.listen-example');
+    example.hidden = !ex;
+    example.innerHTML = ex ? `<div class="listen-example-jp">${exampleText(card, ex)}</div>
+      ${ex.meaning ? `<div class="listen-example-zh">${escapeHtml(ex.meaning)}</div>` : ''}` : '';
+    const answer = find('#listen-answer-zone');
+    answer.classList.toggle('is-masked', hidden);
+    if (state.masked) {
+      answer.setAttribute('role', 'button');
+      answer.tabIndex = 0;
+      answer.setAttribute('aria-label', hidden ? '显露当前词条释义' : '重新遮住当前词条释义');
+    } else {
+      for (const attr of ['role', 'tabindex', 'aria-label']) answer.removeAttribute(attr);
+    }
+    find('.listen-peek-hint').hidden = !hidden;
+    find('.listen-phonetics').classList.toggle('is-masked', hidden);
+    for (const el of [find('.listen-phonetics'), find('.listen-meaning'), example]) el.setAttribute('aria-hidden', String(hidden));
+  }
+
+  function trackMarkup(cardIdx, pos) {
+    const c = state.cards[cardIdx];
+    return `<div class="listen-track" data-pos="${pos}">
+      <div class="listen-track-main">
+        <span class="listen-track-num">${pos + 1}</span>
+        <div class="listen-track-text">
+          <div class="listen-track-head">
+            <strong class="${c.lang !== 'en' ? 'jp-serif' : ''}">${escapeHtml(c.word)}</strong>
+            ${c.reading ? `<span class="lex-pipe" aria-hidden="true">|</span><span class="listen-track-reading">${escapeHtml(c.reading)}</span>` : ''}
+            ${c.pitch ? `<span class="pitch-mini">${escapeHtml(c.pitch)}</span>` : ''}
+          </div>
+          <div class="listen-track-meaning">${c.pos ? `<span class="lex-pos">[${escapeHtml(c.pos)}]</span> ` : ''}${escapeHtml(c.meaning)}</div>
+        </div>
       </div>
-    `;
+      <button type="button" class="lex-row-audio" data-track-play="${pos}" aria-label="播放 ${escapeHtml(c.word)}">${ICON_SPEAKER}</button>
+    </div>`;
   }
 
   function renderSettingsBar() {
-    if (!iosShell && !state.showSettings) return '';
     return `
       <div class="listen-settings-drawer" ${state.showSettings ? '' : 'inert'}>
         <div class="listen-set-row">
@@ -366,45 +378,35 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
     `;
   }
 
-  function render({ scrollActive = false, preserveScroll = !scrollActive } = {}) {
-    const focusSel = captureFocusSelector(dialog);
-    const prevBody = dialog.querySelector('.listen-body');
-    const prevScroll = prevBody ? prevBody.scrollTop : 0;
-
-    const card = current();
-    const remain = state.timerEndsAt ? Math.max(0, state.timerEndsAt - Date.now()) : 0;
-    const orderControls = `<button type="button" class="btn btn-ghost btn-xs listen-ctl-pill ${state.shuffled ? 'is-on' : ''}" aria-pressed="${state.shuffled}" id="listen-order-btn" title="切换顺序/乱序">
+  const orderControls = `<button type="button" class="btn btn-ghost btn-xs listen-ctl-pill ${state.shuffled ? 'is-on' : ''}" aria-pressed="${state.shuffled}" id="listen-order-btn" title="切换顺序/乱序">
           ${state.shuffled ? '乱序' : '顺序'}
         </button>
         <button type="button" class="btn btn-ghost btn-xs listen-ctl-pill ${state.loop ? 'is-on' : ''}" aria-pressed="${state.loop}" id="listen-loop-btn" title="切换列表循环">
           ${state.loop ? '循环' : '单轮'}
         </button>`;
-    dialog.innerHTML = `
+  dialog.innerHTML = `
       ${iosShell ? '<button type="button" class="sheet-grabber" id="listen-close-btn" aria-label="关闭"><i></i></button>' : ''}
       <header class="listen-head">
         <div class="listen-head-title">
           <img class="rim-head-avatar ${state.playing ? 'is-playing' : ''}" src="assets/rim-listen.png" alt="" />
           <h3 id="listen-heading"${iosShell ? ' tabindex="-1" autofocus' : ''}>${escapeHtml(title)}</h3>
-          ${remain > 0 ? `<span class="listen-timer-badge" id="listen-timer-badge">${formatClock(remain)}</span>` : ''}
+          <span class="listen-timer-badge" id="listen-timer-badge" hidden></span>
         </div>
         ${iosShell ? `<div class="listen-head-tools">
           <button type="button" id="listen-eye-btn" aria-label="遮眼自测" aria-pressed="${state.masked}">${icon('eye')}</button>
-          <button type="button" id="listen-star-btn" aria-label="重点星标" aria-pressed="${Boolean(card.starred)}">${icon('star')}</button>
-        </div>` : `<div class="listen-view-seg" role="group" aria-label="听学视图">
+          <button type="button" id="listen-star-btn" aria-label="重点星标" aria-pressed="false">${icon('star')}</button>
+        </div>` : `<div class="listen-view-seg" id="listen-view-seg" data-segment role="group" aria-label="听学视图">
           <button type="button" data-view="card" aria-pressed="${state.view === 'card'}">卡片</button>
           <button type="button" data-view="list" aria-pressed="${state.view === 'list'}">列表</button>
         </div>`}
         ${iosShell ? '' : '<button type="button" class="btn btn-ghost btn-xs" id="listen-close-btn" title="关闭 (Esc)" aria-label="关闭">✕</button>'}
       </header>
 
-      ${iosShell ? '<div class="listen-content">' : ''}
-      <div class="listen-body" data-view-mode="${state.view}">
-        ${iosShell && state.view === 'list' ? `<div class="listen-queue-head"><h4>队列</h4>${orderControls}</div>` : ''}
-        ${state.view === 'card' ? renderCardBody(card) : renderListBody()}
+      <div class="listen-content">
+        <div class="listen-body" data-view-mode="card">${cardSurface()}</div>
+        <div class="listen-body" data-view-mode="list" inert aria-hidden="true"></div>
+        ${renderSettingsBar()}
       </div>
-
-      ${renderSettingsBar()}
-      ${iosShell ? '</div>' : ''}
 
       <footer class="listen-controls">
         ${iosShell ? '' : orderControls}
@@ -424,134 +426,193 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
       </footer>
     `;
 
-    dialog.querySelector('#listen-close-btn').onclick = () => dialog.close();
-    for (const btn of dialog.querySelectorAll('[data-view]')) {
-      btn.onclick = () => {
-        const switchingToList = btn.dataset.view === 'list' && state.view !== 'list';
-        state.view = btn.dataset.view;
-        render({ scrollActive: switchingToList });
-      };
-    }
-    dialog.querySelector('#listen-queue-btn')?.addEventListener('click', () => {
-      state.view = state.view === 'card' ? 'list' : 'card';
-      render({scrollActive:state.view === 'list'});
-    });
-    dialog.querySelector('#listen-play-btn').onclick = togglePlay;
-    dialog.querySelector('#listen-prev-btn').onclick = () => jumpTo(state.pos - 1);
-    dialog.querySelector('#listen-next-btn').onclick = () => jumpTo(state.pos + 1);
-    dialog.querySelector('#listen-order-btn')?.addEventListener('click', () => {
-      const curIdx = state.order[state.pos];
-      state.shuffled = !state.shuffled;
-      if (state.shuffled) {
-        state.order = shuffleIndices(state.cards.length, curIdx);
-        state.pos = 0;
-      } else {
-        state.order = state.cards.map((_, i) => i);
-        state.pos = curIdx;
-      }
-      render({ scrollActive: state.view === 'list' });
-    });
-    dialog.querySelector('#listen-loop-btn')?.addEventListener('click', () => { state.loop = !state.loop; render({ preserveScroll: true }); });
-    dialog.querySelector('#listen-settings-btn').onclick = event => {
-      state.showSettings = !state.showSettings;
-      if (!iosShell) return render({preserveScroll:true});
-      event.currentTarget.setAttribute('aria-expanded', String(state.showSettings));
-      dialog.querySelector('.listen-settings-drawer').inert = !state.showSettings;
-    };
+  const cardBody = find('[data-view-mode="card"]');
+  const listBody = find('[data-view-mode="list"]');
+  let list, renderedOrder, renderedPos, renderedMask, renderedCard, renderedPeek;
+  let renderedPlaying;
+  let speakingCard;
+  let speakingItems = [];
 
-    const eyeBtn = dialog.querySelector('#listen-eye-btn');
-    if (eyeBtn) eyeBtn.onclick = () => { state.masked = !state.masked; state.peekRevealed = false; render({ preserveScroll: true }); };
-    const answerZone = dialog.querySelector('#listen-answer-zone');
-    if (answerZone) {
-      const togglePeek = () => {
-        if (state.masked) { state.peekRevealed = !state.peekRevealed; render({ preserveScroll: true }); }
-      };
-      answerZone.onclick = togglePeek;
-      answerZone.onkeydown = (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); togglePeek(); }
-      };
-    }
-    const replayBtn = dialog.querySelector('#listen-replay-word');
-    if (replayBtn) replayBtn.onclick = replayCurrent;
-    const starBtn = dialog.querySelector('#listen-star-btn');
-    if (starBtn) starBtn.onclick = async () => {
-      const c = current();
-      const prev = c.starred;
-      c.starred = prev ? 0 : 1;
-      try {
-        await rpc('updateCardMeta', { cardId: c.id, starred: Boolean(c.starred) });
-        onCardUpdated?.(c);
-      } catch (err) {
-        c.starred = prev;
-        showToast(`星标更新失败：${err.message || err}`, 'error');
-      }
-      if (dialog.isConnected) render({ preserveScroll: true });
-    };
-
-    for (const row of dialog.querySelectorAll('.listen-track[data-pos]')) {
-      row.onclick = (e) => {
-        if (e.target.closest('[data-track-play]')) return;
-        const pos = Number(row.dataset.pos);
-        if (pos === state.pos && state.masked) {
-          state.peekRevealed = !state.peekRevealed;
-          render({ preserveScroll: true });
-          return;
-        }
-        jumpTo(pos, state.playing);
-      };
-    }
-    for (const btn of dialog.querySelectorAll('[data-track-play]')) {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const pos = Number(btn.dataset.trackPlay);
-        state.pos = pos;
-        state.peekRevealed = false;
-        if (state.playing) {
-          void runLoop();
-        } else {
-          render({ preserveScroll: true });
-          void playCardAudio(current());
-        }
-      };
-    }
-    for (const btn of dialog.querySelectorAll('[data-interval]')) {
-      btn.onclick = () => { state.intervalMs = Number(btn.dataset.interval); render({ preserveScroll: true }); };
-    }
-    for (const btn of dialog.querySelectorAll('[data-repeat]')) {
-      btn.onclick = () => { state.repeats = Number(btn.dataset.repeat); render({ preserveScroll: true }); };
-    }
-    const exBtn = dialog.querySelector('#listen-toggle-ex');
-    if (exBtn) exBtn.onclick = () => { state.withExample = !state.withExample; render({ preserveScroll: true }); };
-    for (const btn of dialog.querySelectorAll('[data-timer]')) {
-      btn.onclick = () => setTimer(Number(btn.dataset.timer));
-    }
-
-    const nextBody = dialog.querySelector('.listen-body');
-    if (nextBody && preserveScroll) {
-      nextBody.scrollTop = prevScroll;
-    } else if (state.view === 'list' && scrollActive) {
-      dialog.querySelector('.listen-track.active')?.scrollIntoView({ block: 'nearest' });
-    }
-    if (iosShell && prevBody && prevBody.dataset.viewMode !== state.view && !prefersReducedMotion()) {
-      prevBody.inert = true;
-      prevBody.setAttribute('aria-hidden', 'true');
-      prevBody.classList.add('listen-outgoing');
-      for (const node of prevBody.querySelectorAll('[id]')) node.removeAttribute('id');
-      nextBody.after(prevBody);
-      prevBody.scrollTop = prevScroll;
-      nextBody.classList.add('listen-incoming');
-      // Re-rendering also removes the outgoing copy immediately on another tap.
-      const remove = () => prevBody.remove();
-      prevBody.addEventListener('animationend', remove, {once:true});
-      prevBody.addEventListener('animationcancel', remove, {once:true});
-    }
-    if (focusSel) {
-      dialog.querySelector(focusSel)?.focus({ preventScroll: true });
-    }
+  function syncWave() {
+    const num = list?.children[state.pos]?.querySelector('.listen-track-num');
+    if (!num) return;
+    const playing = window.KotobaSetup.getPlayingItem();
+    const speaking = playing && (playing === current() || speakingCard === current() && speakingItems.includes(playing));
+    if (Boolean(num.firstElementChild) === Boolean(speaking)) return;
+    if (speaking) num.innerHTML = '<span class="wave-bars"><i></i><i></i><i></i></span>';
+    else num.textContent = state.pos + 1;
   }
+
+  function updateRow(pos) {
+    const row = list.children[pos];
+    if (!row) return;
+    const active = pos === state.pos;
+    row.classList.toggle('active', active);
+    const hidden = state.masked && !(active && state.peekRevealed);
+    for (const el of row.querySelectorAll('.listen-track-reading, .listen-track-meaning')) {
+      el.classList.toggle('is-masked', hidden);
+      el.setAttribute('aria-hidden', String(hidden));
+    }
+    if (!active && row.querySelector('.wave-bars')) row.querySelector('.listen-track-num').textContent = pos + 1;
+  }
+
+  function render({scrollActive = false} = {}) {
+    const card = current();
+    const cardChanged = card !== renderedCard || state.pos !== renderedPos || state.masked !== renderedMask || state.peekRevealed !== renderedPeek;
+    if (cardChanged) updateCard(card);
+
+    if (!list && state.view === 'list') {
+      listBody.innerHTML = (iosShell ? `<div class="listen-queue-head"><h4>队列</h4>${orderControls}</div>` : '') +
+        '<div class="listen-playlist" id="listen-playlist"></div>';
+      list = find('#listen-playlist');
+    }
+    if (list) {
+      const newOrder = renderedOrder !== state.order;
+      if (newOrder) list.innerHTML = state.order.map(trackMarkup).join('');
+      if (state.masked !== renderedMask || newOrder && state.masked) {
+        for (let i = 0; i < list.childElementCount; i++) updateRow(i);
+      } else if (renderedPos !== undefined && renderedPos !== state.pos) updateRow(renderedPos);
+      updateRow(state.pos);
+      renderedOrder = state.order;
+      syncWave();
+    }
+    renderedCard = card;
+    renderedPos = state.pos;
+    renderedMask = state.masked;
+    renderedPeek = state.peekRevealed;
+    for (const body of [cardBody, listBody]) {
+      body.inert = body.dataset.viewMode !== state.view;
+      body.setAttribute('aria-hidden', String(body.inert));
+    }
+    if (scrollActive) list?.children[state.pos]?.scrollIntoView({block:'nearest'});
+
+    for (const btn of find('.listen-head').querySelectorAll('[data-view]')) btn.setAttribute('aria-pressed', String(btn.dataset.view === state.view));
+    find('#listen-queue-btn')?.setAttribute('aria-pressed', String(state.view === 'list'));
+    const play = find('#listen-play-btn');
+    if (renderedPlaying !== state.playing) {
+      play.innerHTML = icon(state.playing ? 'pause' : 'play');
+      play.classList.toggle('is-playing', state.playing);
+      play.setAttribute('aria-label', state.playing ? '暂停' : '播放');
+      find('.rim-head-avatar').classList.toggle('is-playing', state.playing);
+      find('#listen-card-surface').classList.toggle('is-playing', state.playing);
+      renderedPlaying = state.playing;
+    }
+    const eye = find('#listen-eye-btn'), star = find('#listen-star-btn');
+    eye.setAttribute('aria-pressed', String(state.masked));
+    star.setAttribute('aria-pressed', String(Boolean(card.starred)));
+    if (!iosShell) {
+      eye.classList.toggle('is-on', state.masked);
+      const image = eye.querySelector('img');
+      const src = `assets/${state.masked ? 'rim-cover.png' : 'rim-open.png'}`;
+      if (image.getAttribute('src') !== src) image.setAttribute('src', src);
+      eye.querySelector('span').textContent = state.masked ? '遮罩中' : '遮眼自测';
+      star.textContent = card.starred ? '★ 已星标' : '☆ 星标';
+    }
+    for (const [selector, value, label] of [
+      ['#listen-order-btn', state.shuffled, state.shuffled ? '乱序' : '顺序'],
+      ['#listen-loop-btn', state.loop, state.loop ? '循环' : '单轮'],
+      ['#listen-toggle-ex', state.withExample, state.withExample ? '✓ 连读例句' : '仅读单词'],
+    ]) {
+      const button = find(selector);
+      if (!button) continue;
+      button.setAttribute('aria-pressed', String(value));
+      button.classList.toggle('is-on', value);
+      button.textContent = label;
+    }
+    const settings = find('#listen-settings-btn');
+    settings.setAttribute('aria-expanded', String(state.showSettings));
+    if (!iosShell) settings.textContent = `设置 · ${state.intervalMs / 1000}s`;
+    find('.listen-settings-drawer').inert = !state.showSettings;
+    for (const [attr, value] of [['interval', state.intervalMs], ['repeat', state.repeats], ['timer', state.timerMin]]) {
+      for (const btn of find('.listen-settings-drawer').querySelectorAll(`[data-${attr}]`)) btn.setAttribute('aria-pressed', String(Number(btn.dataset[attr]) === value));
+    }
+    const badge = find('#listen-timer-badge');
+    badge.hidden = !state.timerEndsAt;
+    if (state.timerEndsAt) badge.textContent = formatClock(state.timerEndsAt - Date.now());
+  }
+
+  function changeView(view) {
+    if (view === state.view) return;
+    const seg = find('.listen-view-seg');
+    const thumb = snapshotSegThumb(seg);
+    state.view = view;
+    render({scrollActive:view === 'list'});
+    animateSegThumb(seg, thumb);
+  }
+
+  async function toggleStar() {
+    const card = current();
+    const previous = card.starred;
+    card.starred = previous ? 0 : 1;
+    try {
+      await rpc('updateCardMeta', {cardId:card.id, starred:Boolean(card.starred)});
+      onCardUpdated?.(card);
+    } catch (err) {
+      card.starred = previous;
+      showToast(`星标更新失败：${err.message || err}`, 'error');
+    }
+    if (dialog.open && !dialog.inert) render();
+  }
+
+  listBody.addEventListener('click', e => {
+    const row = e.target.closest('[data-pos]');
+    if (!row || listBody.inert || dialog.inert) return;
+    const pos = Number(row.dataset.pos);
+    if (e.target.closest('[data-track-play]')) {
+      if (state.playing) jumpTo(pos);
+      else { jumpTo(pos); replayCurrent(); }
+    } else if (pos === state.pos && state.masked) {
+      state.peekRevealed = !state.peekRevealed;
+      render();
+    } else jumpTo(pos);
+  });
+  dialog.addEventListener('click', e => {
+    if (dialog.inert) return;
+    const button = e.target.closest('button, #listen-answer-zone');
+    if (!button) return;
+    const {view, interval, repeat, timer} = button.dataset;
+    if (view) return changeView(view);
+    if (interval) state.intervalMs = Number(interval);
+    else if (repeat) state.repeats = Number(repeat);
+    else if (timer) return setTimer(Number(timer));
+    else switch (button.id) {
+      case 'listen-close-btn': return dismiss(e);
+      case 'listen-queue-btn': return changeView(state.view === 'card' ? 'list' : 'card');
+      case 'listen-play-btn': return togglePlay();
+      case 'listen-prev-btn': return jumpTo(state.pos - 1);
+      case 'listen-next-btn': return jumpTo(state.pos + 1);
+      case 'listen-replay-word': return replayCurrent();
+      case 'listen-star-btn': return void toggleStar();
+      case 'listen-eye-btn': state.masked = !state.masked; state.peekRevealed = false; break;
+      case 'listen-answer-zone':
+        if (!state.masked) return;
+        state.peekRevealed = !state.peekRevealed;
+        break;
+      case 'listen-settings-btn': state.showSettings = !state.showSettings; break;
+      case 'listen-loop-btn': state.loop = !state.loop; break;
+      case 'listen-toggle-ex': state.withExample = !state.withExample; break;
+      case 'listen-order-btn': {
+        const index = state.order[state.pos];
+        state.shuffled = !state.shuffled;
+        state.order = state.shuffled ? shuffleIndices(state.cards.length, index) : state.cards.map((_, i) => i);
+        state.pos = state.shuffled ? 0 : index;
+        return render({scrollActive:state.view === 'list'});
+      }
+      default: return;
+    }
+    render();
+  });
+  window.addEventListener('kotoba-playback-change', syncWave);
+  if (!iosShell) dialog.addEventListener('cancel', e => { e.preventDefault(); dismiss(e); });
 
   dialog.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    if (dialog.inert) return;
+    if (e.target.id === 'listen-answer-zone' && ['Enter', ' '].includes(e.key)) {
+      e.preventDefault();
+      e.target.click();
+      return;
+    }
     const activeTag = document.activeElement?.tagName;
     if (e.key === ' ') {
       if (activeTag === 'BUTTON' || document.activeElement?.id === 'listen-answer-zone') return;
@@ -564,14 +625,14 @@ export function openListenPlayer({ cards = [], title = '听学连播', startId =
       e.preventDefault();
       if (state.masked) state.peekRevealed = !state.peekRevealed;
       else { state.masked = true; state.peekRevealed = false; }
-      render({ preserveScroll: true });
+      render();
     }
     else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); replayCurrent(); }
   });
   dialog.addEventListener('click', (e) => {
     if (e.target !== dialog) return;
     const r = dialog.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dismiss(e);
   });
   dialog.addEventListener('close', cleanup, { once: true });
 

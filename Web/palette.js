@@ -1,14 +1,15 @@
 import { backPreview } from './phone.js';
 // Raycast-style Global Command Palette (⌘K): instant 7,800+ lexicon search + quick actions.
 
-import { iosShell, rpc, isImeComposing, playCardAudio } from './bridge.js';
+import { iosShell, rpc, isImeComposing, playCardAudio, stopAudio } from './bridge.js';
 import { ICON_SEARCH, escapeHtml } from './japanese.js';
 import { phonetics } from './language.js';
-import { prefersReducedMotion } from './chrome.js';
+import { closeWithMotion, cancelCloseMotion } from './chrome.js';
 
 export class CommandPalette {
-  constructor({ getActions, onInspectCard }) {
+  constructor({ getActions, getDeckTitle, onInspectCard }) {
     this.getActions = getActions;
+    this.getDeckTitle = getDeckTitle;
     this.onInspectCard = onInspectCard;
     this.isOpen = false;
     this.items = [];
@@ -34,7 +35,7 @@ export class CommandPalette {
         <div class="palette-foot">
           <span><kbd>↑↓</kbd> 选择</span>
           <span><kbd>↵</kbd> 执行 / 查看词条</span>
-          <span><kbd>Space</kbd> 试听发音</span>
+          <span><kbd>Alt+Space</kbd> 试听发音</span>
         </div>
       </div>
     `;
@@ -44,7 +45,7 @@ export class CommandPalette {
     this.listEl = el.querySelector('#palette-list');
 
     el.addEventListener('click', (e) => {
-      if (e.target === el) this.close();
+      if (e.target === el) this.close(e);
     });
 
     el.querySelector('#palette-close')?.addEventListener('click', () => this.close());
@@ -54,11 +55,12 @@ export class CommandPalette {
     });
 
     this.input.addEventListener('keydown', async (e) => {
+      clearTimeout(this.hoverTimer);
       if (isImeComposing(e)) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        this.close();
+        this.close(e);
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (this.items.length) {
@@ -71,8 +73,9 @@ export class CommandPalette {
           this.selectedIndex = (this.selectedIndex - 1 + this.items.length) % this.items.length;
           this.updateActiveRow();
         }
-      } else if (!iosShell && e.key === ' ' && this.items[this.selectedIndex]?.type === 'card') {
+      } else if (!iosShell && e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'Space' || e.key === ' ') && this.items[this.selectedIndex]?.type === 'card') {
         e.preventDefault();
+        this.previewing = true;
         playCardAudio(this.items[this.selectedIndex].card);
       } else if (e.key === 'Enter') {
         e.preventDefault();
@@ -86,14 +89,15 @@ export class CommandPalette {
     });
   }
 
-  toggle() {
-    if (this.isOpen) this.close();
+  toggle(event) {
+    if (this.isOpen) this.close(event);
     else this.open();
   }
 
   open(initialQuery = '') {
+    cancelCloseMotion(this.el);
     this.invalidateResults();
-    this.previousFocus = document.activeElement;
+    if (!this.isOpen && !this.previousFocus) this.previousFocus = document.activeElement;
     this.isOpen = true;
     this.syncSearchKeyboard();
     this.el.inert = false;
@@ -107,16 +111,25 @@ export class CommandPalette {
     this.input.select();
   }
 
-  close() {
-    this.invalidateResults();
+  close(event) {
+    if (!this.isOpen && !this.el.classList.contains('is-closing')) return;
     this.isOpen = false;
+    if (this.previewing) stopAudio();
+    this.previewing = false;
+    clearTimeout(this.hoverTimer);
+    clearTimeout(this.debounceTimer);
+    this.searchSeq++;
     this.syncSearchKeyboard();
-    this.el.inert = true;
-    this.el.classList.add('hidden');
-    const appEl = document.getElementById('app');
-    const sm = document.getElementById('shortcuts-modal');
-    if (appEl && (!sm || sm.classList.contains('hidden'))) appEl.inert = false;
-    this.previousFocus?.focus({ preventScroll: true });
+    closeWithMotion(this.el, event, () => {
+      this.el.classList.add('hidden');
+      const app = document.getElementById('app');
+      const shortcuts = document.getElementById('shortcuts-modal');
+      if (!shortcuts || shortcuts.classList.contains('hidden')) {
+        if (app) app.inert = false;
+        this.previousFocus?.focus({preventScroll:true});
+      }
+      this.previousFocus = null;
+    });
   }
 
   syncSearchKeyboard() {
@@ -126,6 +139,7 @@ export class CommandPalette {
   }
 
   invalidateResults() {
+    clearTimeout(this.hoverTimer);
     clearTimeout(this.debounceTimer);
     this.searchSeq++;
     this.results = null;
@@ -188,7 +202,7 @@ export class CommandPalette {
             </div>
             <div class="palette-item-right">
               <span class="palette-meaning">${escapeHtml(c.meaning)}</span>
-              <span class="tag-deck">${escapeHtml(c.deckId)}</span>
+              <span class="tag-deck">${escapeHtml(this.getDeckTitle?.(c.deckId) || '未知词书')}</span>
             </div>
           </${rowTag}>
         `;
@@ -208,10 +222,14 @@ export class CommandPalette {
     }).join('');
 
     this.listEl.querySelectorAll('.palette-item').forEach((row) => {
-      row.addEventListener('mouseenter', () => {
-        this.selectedIndex = Number(row.dataset.idx);
-        this.listEl.querySelectorAll('.palette-item').forEach((r, i) => r.classList.toggle('active', i === this.selectedIndex));
+      row.addEventListener('pointermove', () => {
+        clearTimeout(this.hoverTimer);
+        this.hoverTimer = setTimeout(() => {
+          this.selectedIndex = Number(row.dataset.idx);
+          this.updateActiveRow(false);
+        }, 80);
       });
+      row.addEventListener('pointerleave', () => clearTimeout(this.hoverTimer));
       row.addEventListener('click', () => this.activate(Number(row.dataset.idx)));
     });
 
@@ -219,19 +237,19 @@ export class CommandPalette {
     activeRow?.scrollIntoView({ block: 'nearest' });
   }
 
-  updateActiveRow() {
+  updateActiveRow(scroll = true) {
     let activeRow = null;
     this.listEl.querySelectorAll('.palette-item').forEach((r, i) => {
       const isAct = i === this.selectedIndex;
       r.classList.toggle('active', isAct);
       if (isAct) activeRow = r;
     });
-    activeRow?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    if (scroll) activeRow?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   }
 
   async activate(idx) {
     const item = this.items[idx];
-    if (!item) return;
+    if (!this.isOpen || !item) return;
     if (item.type === 'action') {
       this.close();
       item.action.run?.();

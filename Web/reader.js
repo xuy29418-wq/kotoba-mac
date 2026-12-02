@@ -3,7 +3,7 @@ import { sheet } from './decks.js';
 import { phonetics } from './language.js';
 // ⌘3 Immersion Reader & Bookshelf — EPUB/PDF/DOCX/MD/OCR + Instant JLPT/macOS Lookup + AI Companion.
 
-import { icon, publishToolbar } from './chrome.js';
+import { closeWithMotion, icon, publishToolbar } from './chrome.js';
 import { iosShell, windowsShell, rpc, playCardAudio, showToast } from './bridge.js';
 import { ICON_SPEAKER, escapeHtml, renderPitchDiagram } from './japanese.js';
 
@@ -188,7 +188,22 @@ export class ReaderView {
     if (this.pasteModalOpen) {
       if (e.key !== 'Escape') return false;
       e.preventDefault();
-      this.closePaste();
+      this.closePaste(e);
+      return true;
+    }
+    if (e.key === 'Escape') {
+      const menu = !iosShell && document.querySelector('.reader-disclosure[open]');
+      if (menu) {
+        menu.open = false;
+        menu.querySelector('summary').focus();
+      } else if (this.lookupState) {
+        this.closeLookup();
+        this.container.querySelector('#reader-paper')?.focus({preventScroll:true});
+      } else if (!this.shelfCollapsed) {
+        this.setShelfCollapsed(true);
+        this.shelfToggle?.focus({preventScroll:true});
+      } else return false;
+      e.preventDefault();
       return true;
     }
     const tag = document.activeElement?.tagName;
@@ -217,14 +232,14 @@ export class ReaderView {
     this.shelfToggle?.setAttribute('aria-expanded', String(!collapsed));
   }
 
-  closePaste() {
+  closePaste(event) {
+    const modal = this.container.querySelector('#paste-text-modal');
     this.pasteModalOpen = false;
     if (iosShell) {
-      const modal = this.container.querySelector('#paste-text-modal');
       modal.inert = true;
       modal.classList.add('hidden');
-    } else this.render();
-    this.container.querySelector(iosShell ? '.reader-add summary' : '#btn-paste-text')?.focus({preventScroll:true});
+    } else closeWithMotion(modal, event, () => modal.remove());
+    this.container.querySelector('.reader-add summary')?.focus({preventScroll:true});
   }
 
   renderLookupDock() {
@@ -272,7 +287,7 @@ export class ReaderView {
               <div class="local-hit-card" data-hit="${i}">
                 <div class="row-between">
                   <strong>${escapeHtml(m.word)}</strong>
-                  <span class="tag-deck">${escapeHtml(m.deckId)}</span>
+                  <span class="tag-deck">${escapeHtml(this.getState().decks.find(deck => deck.id === m.deckId)?.title || '未知词书')}</span>
                 </div>
                 <div class="hit-pitch-row">
                   ${phonetics(m)}
@@ -319,14 +334,14 @@ export class ReaderView {
         if (hit) playCardAudio(hit);
       });
     });
-    dock.querySelector('#lookup-ask-ai-btn')?.addEventListener('click', () => {
+    dock.querySelector('#lookup-ask-ai-btn')?.addEventListener('click', e => {
       this.aiDrawer.openForReading({
         book: this.activeBook,
         chapterIndex: this.chapterIdx,
         selectedText: st.text,
         paragraphText: st.sentence,
         autoPrompt: `请解释「${st.text}」在这句话（${st.sentence}）中的原形、读音和本句含义；英语请讲词根、搭配与近义辨析。`,
-      });
+      }, e.currentTarget);
     });
     dock.querySelector('#qc-save-btn')?.addEventListener('click', async () => {
       const word = dock.querySelector('#qc-word').value.trim();
@@ -373,7 +388,7 @@ export class ReaderView {
     const chapters = book?.chapters || [];
     const currentChapter = chapters[this.chapterIdx] || null;
 
-    const chapterControls = chapters.length ? `
+    const chapterControls = chapters.length > 1 ? `
               <button id="btn-prev-ch" title="上一章 [" ${this.chapterIdx <= 0 ? 'disabled' : ''}>‹</button>
               <select id="reader-ch-select" aria-label="当前章节">
                 ${chapters.map((ch, idx) => `<option value="${idx}" ${idx === this.chapterIdx ? 'selected' : ''}>${escapeHtml(ch.title || `第 ${idx + 1} 节`)}</option>`).join('')}
@@ -392,7 +407,8 @@ export class ReaderView {
             ${chapterControls}
           </div>
           <div class="action-group" data-toolbar="actions">
-            ${fontControls}
+            <details class="reader-disclosure reader-type"><summary aria-label="阅读排版">Aa</summary>
+              <div class="reader-menu">${fontControls}</div></details>
             <button id="btn-reader-ai" title="AI 伴读">${icon('tutor')}</button>
           </div>`;
     this.container.innerHTML = `
@@ -404,22 +420,21 @@ export class ReaderView {
             ${iosShell ? `<details class="phone-menu reader-add"><summary>＋ 添加读物</summary>
               <button id="btn-import-file">从文件导入</button><button id="btn-paste-text">粘贴文本</button>
               <button id="btn-ocr-clip">剪贴板图片 OCR</button><button id="btn-import-folder">导入 Markdown 目录</button>
-            </details>` : `<div class="row-gap-xs">
-              <button class="btn btn-primary btn-xs" id="btn-import-file" title="导入 EPUB/PDF/DOCX/TXT/MD/图片OCR">＋ 导入</button>
-              <button class="btn btn-ghost btn-xs" id="btn-paste-text" title="直接粘贴文章">粘贴</button>
-              <button class="btn btn-ghost btn-xs" id="btn-ocr-clip" title="剪贴板截图 OCR">OCR</button>
-            </div>`}
+            </details>` : `<details class="reader-disclosure reader-add"><summary>＋ 添加读物</summary>
+              <div class="reader-menu"><button id="btn-import-file" title="EPUB / PDF / DOCX / TXT / Markdown / 图片">导入文件</button>
+              <button id="btn-paste-text">粘贴文本</button><button id="btn-ocr-clip">剪贴板 OCR</button>
+              <button id="btn-import-folder">导入 Markdown 目录 (Obsidian)</button></div>
+            </details>`}
           </div>
           ${iosShell && chapters.length > 1 ? `<div class="reader-chapters">${chapterControls}</div>` : ''}
-          ${iosShell ? '' : '<div class="shelf-sub-actions"><button class="btn-link" id="btn-import-folder">导入 Markdown 目录 (Obsidian)</button></div>'}
           <div class="shelf-list">
             ${this.books.map((b) => `
-              <div class="shelf-item ${book?.id === b.id ? 'active' : ''}" data-book-id="${escapeHtml(b.id)}" ${book?.id === b.id ? 'aria-current="true"' : ''}>
-                <div class="shelf-item-title">${escapeHtml(b.title)}</div>
-                <div class="shelf-item-meta">
-                  <span>${escapeHtml((b.format || 'txt').toUpperCase())} · ${b.chapterCount ?? b.chapters?.length ?? 1} 节</span>
-                  ${b.id && !String(b.id).startsWith('seed-') ? `<button class="shelf-del-btn" data-del-book="${escapeHtml(b.id)}" title="移除书籍">✕</button>` : ''}
-                </div>
+              <div class="shelf-item ${book?.id === b.id ? 'active' : ''}">
+                <button type="button" class="shelf-select" data-book-id="${escapeHtml(b.id)}" ${book?.id === b.id ? 'aria-current="true"' : ''}>
+                  <span class="shelf-item-title">${escapeHtml(b.title)}</span>
+                  <span class="shelf-item-meta">${escapeHtml((b.format || 'txt').toUpperCase())} · ${b.chapterCount ?? b.chapters?.length ?? 1} 节</span>
+                </button>
+                ${b.id && !String(b.id).startsWith('seed-') ? `<button class="shelf-del-btn" data-del-book="${escapeHtml(b.id)}" title="移除书籍">✕</button>` : ''}
               </div>
             `).join('')}
           </div>
@@ -427,7 +442,7 @@ export class ReaderView {
 
         <section class="reader-main">
           ${controls}
-          <div class="reader-paper ${this.useSerif ? 'jp-serif' : 'jp-sans'}" id="reader-paper" style="--reader-fs:${this.fontSize}px">
+          <div class="reader-paper ${this.useSerif ? 'jp-serif' : 'jp-sans'}" id="reader-paper" tabindex="-1" style="--reader-fs:${this.fontSize}px">
             ${!currentChapter ? `
               <div class="empty-inline">${iosShell ? '轻点「书架」选择或导入读物。' : '从左侧选择读物，或导入 EPUB / PDF / TXT / 截图开始沉浸阅读。'}</div>
             ` : `
@@ -525,7 +540,7 @@ export class ReaderView {
       this.setChapter(Number(e.target.value));
     });
 
-    this.container.querySelector('#btn-reader-ai')?.addEventListener('click', () => {
+    this.container.querySelector('#btn-reader-ai')?.addEventListener('click', e => {
       const ch = this.activeBook?.chapters?.[this.chapterIdx];
       const paraText = (ch?.paragraphs || []).slice(0, 12).join('\n');
       this.aiDrawer.openForReading({
@@ -533,12 +548,11 @@ export class ReaderView {
         chapterIndex: this.chapterIdx,
         selectedText: '',
         paragraphText: paraText,
-      });
+      }, e.currentTarget);
     });
 
-    this.container.querySelectorAll('.shelf-item[data-book-id]').forEach((el) => {
-      el.addEventListener('click', (e) => {
-        if (e.target.closest('.shelf-del-btn')) return;
+    this.container.querySelectorAll('.shelf-select[data-book-id]').forEach((el) => {
+      el.addEventListener('click', () => {
         this.setShelfCollapsed(true);
         this.openBook(el.dataset.bookId);
       });
@@ -548,12 +562,12 @@ export class ReaderView {
         e.stopPropagation();
         const id = btn.dataset.delBook;
         const title = this.books.find(b => b.id === id)?.title || '该读物';
-        const { d, body, action } = sheet('移除《' + title + '》？');
+        const { body, action } = sheet('移除《' + title + '》？');
         body.innerHTML = '<p>将移除这本读物、伴读聊天记录和库内副本。已收藏的生词会保留。</p><div class="deck-buttons"><button class="btn btn-secondary" data-cancel>取消</button><button class="btn btn-primary" data-confirm>确认移除</button></div>';
-        action('[data-cancel]', () => d.close());
-        action('[data-confirm]', async () => {
+        action('[data-cancel]', (dismiss) => dismiss());
+        action('[data-confirm]', async (dismiss) => {
           await rpc('deleteBook', { bookId: id });
-          d.close();
+          dismiss();
           if (this.activeBook?.id === id) this.activeBook = null;
           await this.loadBooks();
           showToast('已从书架移除（已收藏单词保留）', 'info');
@@ -605,10 +619,10 @@ export class ReaderView {
       const modal = this.container.querySelector('#paste-text-modal');
       modal.onclick = e => {
         if (e.target === modal && !modal.querySelector('#paste-title-input').value &&
-            !modal.querySelector('#paste-body-input').value) this.closePaste();
+            !modal.querySelector('#paste-body-input').value) this.closePaste(e);
       };
-      this.container.querySelector('#paste-close-btn')?.addEventListener('click', () => this.closePaste());
-      this.container.querySelector('#paste-cancel-btn').onclick = () => this.closePaste();
+      this.container.querySelector('#paste-close-btn')?.addEventListener('click', e => this.closePaste(e));
+      this.container.querySelector('#paste-cancel-btn').onclick = e => this.closePaste(e);
       this.container.querySelector('#paste-save-btn')?.addEventListener('click', async () => {
         const title = this.container.querySelector('#paste-title-input').value.trim() || '未命名日文笔记';
         const text = this.container.querySelector('#paste-body-input').value.trim();

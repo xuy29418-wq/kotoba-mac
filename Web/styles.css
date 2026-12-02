@@ -1862,9 +1862,9 @@ html:not(.platform-ios)[data-theme="dark"] {
   --bg-card: #272729;
   --sheet: rgba(43,44,48,.78);
   --accent: #2c8cff;
-  --icon-tint: var(--accent);
+  --icon-tint: #0a84ff;
   --glass-material: linear-gradient(180deg, #fafcff26, #dee8f713 56%, #f0f5ff1a);
-  --active-row: #0a84ff;
+  --active-row: #0066cc;
   --active-ink: #ffffff;
   --cta: #ffffff;
   --cta-ink: #111111;
@@ -1876,7 +1876,7 @@ html:not(.platform-ios)[data-theme="paper"] {
   --icon-tint: var(--accent);
   --glass-material: linear-gradient(180deg, #ffffffdb, #ffffffa8);
   --glass-shadow: inset 0 1px 0 #fffffff5, inset 0 0 0 .5px #ffffff75, 0 1px 2px #18243312;
-  --active-row: #007aff;
+  --active-row: #0066cc;
   --active-ink: #ffffff;
   --cta: #1d1d1f;
   --cta-ink: #ffffff;
@@ -1892,7 +1892,10 @@ html:not(.platform-ios)[data-theme="rim"] {
 html:not(.platform-ios) body { font-family: var(--font-text); }
 html:not(.platform-ios) .btn-primary { color: var(--cta-ink); background: var(--cta); }
 html:not(.platform-ios) .view-pane .btn-primary kbd { color: inherit; background: transparent; }
-html:not(.platform-ios,.platform-windows) .sidebar-closed .topbar { padding-left: 80px; }
+/* The workspace grows as the sidebar closes. Keep toolbar hit targets past the window buttons throughout. */
+html:not(.platform-ios,.platform-windows) .topbar {
+  padding-left: max(14px, calc(var(--window-buttons-end, 80px) - 100vw + 100%));
+}
 html.platform-windows[data-theme="dark"] { --bg-sidebar: rgba(38,38,40,.58); }
 html.platform-windows[data-theme="paper"] { --bg-sidebar: rgba(245,245,247,.72); }
 html.platform-windows .sidebar-closed .topbar { padding-left: 14px; }
@@ -2172,7 +2175,12 @@ html:not(.platform-ios) .liquid-dock :is(.dock-cta, .btn-reveal-wide) {
 html:not(.platform-ios) .liquid-dock .btn-reveal-wide { min-width: 190px; }
 html:not(.platform-ios) .liquid-dock .dock-cta kbd { color: inherit; background: transparent; border: 0; }
 html:not(.platform-ios) .dock-center .retype-inline-input { flex: 1; max-width: 225px; }
-html:not(.platform-ios) .study-stage-center :is(.flashcard,.dictation-stage-card,.mock-quiz-card) { padding-bottom: 104px; }
+html:not(.platform-ios) .study-stage-center :is(.flashcard,.dictation-stage-card,.mock-quiz-card) { padding-bottom: 116px; }
+html:not(.platform-ios) .study-shell:has(.liquid-dock) .study-stage-center {
+  /* Keep scrolling, selection and hit testing above the floating controls. */
+  margin-bottom: 76px;
+  scroll-padding-block-end: 12px;
+}
 html:not(.platform-ios) .rate-again.is-primary-choice { background: var(--c-again-bg); }
 html .example-item {
   position: relative;
@@ -2232,8 +2240,11 @@ html:not(.platform-ios) .palette-item.active :is(span,kbd,rt),
 html:not(.platform-ios) .lex-row.active :is(.lex-word,.lex-reading,.lex-row-meaning,.lex-pos,.lex-row-audio,.pitch-mini,.lex-pipe,.star-mark) {
   color: var(--active-ink);
 }
-html:not(.platform-ios) .lex-row.active .lex-pipe { opacity: .72; }
-html:not(.platform-ios) .lex-row.active .lex-row-audio:hover { background: rgba(255, 255, 255, .18); }
+html:not(.platform-ios) .lex-row.active .lex-pipe { opacity: 1; }
+html:not(.platform-ios) .palette-item.active :is(.palette-cmd-badge,.tag-subtle,.tag-deck,kbd),
+html:not(.platform-ios) .lex-row.active :is(.lex-pos,.lex-row-audio),
+html:not(.platform-ios) .example-item.is-playing-ex .tag-subtle { background: transparent; }
+html:not(.platform-ios) .lex-row.active .lex-row-audio:hover { background: color-mix(in srgb, var(--active-ink) 7%, transparent); }
 html .example-item.is-playing-ex .kw-hl { background: transparent; }
 html:not(.platform-ios) .reader-layout {
   display: grid;
@@ -2293,24 +2304,14 @@ html:not(.platform-ios) .ai-drawer.open {
   transform: translateX(0);
   transition: transform 0.34s var(--ease-fluid), opacity 0.22s var(--ease-fluid), visibility 0s linear 0s;
 }
-html:not(.platform-ios).theme-transitioning,
-html:not(.platform-ios).theme-transitioning #app-sidebar,
-html:not(.platform-ios).theme-transitioning #app-queue,
-html:not(.platform-ios).theme-transitioning .topbar,
-html:not(.platform-ios).theme-transitioning .view-stage,
-html:not(.platform-ios).theme-transitioning .bento,
-html:not(.platform-ios).theme-transitioning .kpi-card,
-html:not(.platform-ios).theme-transitioning .chart-well,
-html:not(.platform-ios).theme-transitioning .settings-form,
-html:not(.platform-ios).theme-transitioning .glass,
-html:not(.platform-ios).theme-transitioning .mode-seg,
-html:not(.platform-ios).theme-transitioning .action-group,
-html:not(.platform-ios).theme-transitioning #workspace,
-html:not(.platform-ios).theme-transitioning .liquid-dock,
-html:not(.platform-ios).theme-transitioning .reader-shelf,
-html:not(.platform-ios).theme-transitioning .reader-lookup-col,
-html:not(.platform-ios).theme-transitioning .lexicon-left {
-  transition: background-color 0.26s var(--ease-fluid), color 0.22s var(--ease-fluid), border-color 0.26s var(--ease-fluid) !important;
+/* Geometry and visibility transitions on interactive surfaces take precedence. */
+@layer theme {
+  html:not(.platform-ios).theme-transitioning,
+  html:not(.platform-ios).theme-transitioning :is(#app-sidebar, #app-queue, .topbar, .view-stage, .bento,
+    .kpi-card, .chart-well, .settings-form, .glass, .mode-seg, .action-group, #workspace, .liquid-dock,
+    .reader-shelf, .reader-lookup-col, .lexicon-left) {
+    transition: background-color .26s, color .22s, border-color .26s, fill .22s, stroke .22s;
+  }
 }
 @keyframes paneEnter {
   from { opacity: 0; transform: translate3d(0,5px,0); }
@@ -2588,13 +2589,11 @@ html:not(.platform-ios) *::after { animation-duration: .01ms !important; transit
 .pref-document :is(input, textarea, button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pref-document input { accent-color: var(--accent); }
 .pref-document select option { background: var(--bg-card); color: var(--fg-primary); }
-.pref-limit, .pref-pills, .pref-size, .pref-buttons { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.pref-limit, .pref-size, .pref-buttons { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .pref-limit, .pref-buttons { justify-content: flex-end; }
 .pref-limit { gap: 10px; }
 .pref-limit input { width: 82px; text-align: center; font-variant-numeric: tabular-nums; }
-.pref-pills button { font: inherit; font-size: 11px; min-width: 29px; padding: 3px 7px; color: var(--fg-secondary); cursor: pointer;
-  background: transparent; border: .5px solid var(--hairline); border-radius: 99px; }
-.pref-pills button:hover, .pref-pills button[aria-pressed=true], .pref-anchors button[aria-current] {
+.pref-anchors button[aria-current] {
   background: var(--segment); color: var(--fg-primary); box-shadow: var(--shadow-thumb); }
 .pref-anchors { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .pref-anchors button { flex: none; white-space: nowrap; }
@@ -2676,9 +2675,6 @@ html:not(.platform-ios) *::after { animation-duration: .01ms !important; transit
 }
 .pref-path { display: grid; justify-items: end; gap: 8px; min-width: 0; }
 .pref-path code { color: var(--fg-secondary); font-size: 12px; overflow-wrap: anywhere; text-align: end; user-select: all; }
-@container (max-width: 625px) {
-  .pref-row:has(.pref-limit) { align-items: flex-start; flex-direction: column; }
-}
 @media (max-width: 640px) {
   .pref-document { padding: 18px 16px 28px; }
   .pref-card { padding-inline: 14px; }
@@ -2686,7 +2682,6 @@ html:not(.platform-ios) *::after { animation-duration: .01ms !important; transit
   .pref-limit { justify-content: flex-start; }
   .pref-path { justify-items: start; }
   .pref-path code { text-align: start; }
-  .pref-pills button { min-height: 32px; }
 }
 
 /* === MOJiTest-Inspired Lexicon Workbench, Listen-Study Player & In-Context Practice === */
@@ -3023,3 +3018,126 @@ html:not([data-theme="rim"]) :is(.rim-chibi-ico, .rim-chibi-mini, .rim-peek-stic
   box-shadow: inset 0 -2px 0 var(--primary);
 }
 [data-theme="rim"] .action-group button[aria-pressed=true] .symbol { fill: var(--crimson); stroke: var(--crimson); }
+
+html:not(.platform-ios,.desktop-keyboard-nav) :is(button, summary, select, input, textarea, [role="button"], a):focus,
+html:not(.platform-ios,.desktop-keyboard-nav) .apple-switch input:focus + .apple-slider {
+  outline: none;
+}
+.reader-shelf .shelf-item { display: flex; align-items: center; }
+.shelf-select {
+  flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit;
+  font: inherit; text-align: start; cursor: pointer;
+}
+.shelf-select .shelf-item-title { display: block; }
+.shelf-item:focus-within .shelf-del-btn { opacity: 1; }
+
+[data-segment] { position: relative; }
+[data-segment] button { position: relative; z-index: 1; }
+[data-segment].is-sliding button[aria-pressed=true] { background: transparent; box-shadow: none; }
+.provider-tabs .seg-thumb { border-radius: 9px; }
+
+.listen-content { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.listen-body { opacity: 1; visibility: visible; transition: opacity 160ms ease, visibility 0s; }
+.listen-body[inert] {
+  position: absolute; inset: 0; opacity: 0; visibility: hidden; pointer-events: none;
+  transition-delay: 0s, 160ms;
+}
+html:not(.platform-ios) .listen-settings-drawer {
+  flex: none; max-height: min(220px, 30vh); overflow-y: auto;
+  transition: max-height 170ms ease, padding-block 170ms ease, opacity 160ms ease, visibility 0s;
+}
+html:not(.platform-ios) .listen-settings-drawer[inert] {
+  max-height: 0; padding-block: 0; border-width: 0; opacity: 0; visibility: hidden;
+  transition-delay: 0s, 0s, 0s, 170ms;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.platform-ios) :is(#cmd-palette, #shortcuts-modal, #paste-text-modal).is-closing,
+  html:not(.platform-ios) dialog:is(.deck-sheet, .listen-sheet).is-closing::backdrop {
+    animation: backdropIn 170ms ease reverse both;
+  }
+  html:not(.platform-ios) :is(#cmd-palette, #shortcuts-modal, #paste-text-modal).is-closing :is(.palette-box, .modal-card),
+  html:not(.platform-ios) dialog:is(.deck-sheet, .listen-sheet).is-closing {
+    animation: sheetExit 170ms ease-out both;
+  }
+  @keyframes sheetExit { to { opacity: 0; transform: translateY(5px) scale(.99); } }
+  .desktop-shelf-enter { animation: desktopFadeUpIn 180ms var(--ease-fluid); }
+  .desktop-shelf-return { animation: backdropIn 170ms ease; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .listen-body, html:not(.platform-ios) .listen-settings-drawer { transition: none; }
+}
+
+/* Desktop chrome follows the available entry points in the current workspace. */
+html:not(.platform-ios) #app:not(.sidebar-closed) #btn-cmd-palette { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.platform-ios) .sidebar-closed #btn-cmd-palette { animation: backdropIn 160ms ease; }
+}
+html:not(.platform-ios) :is(input:not([type=checkbox],[type=range],[type=radio]),textarea):focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--icon-tint) 58%, var(--border-strong));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--icon-tint) 25%, transparent);
+}
+html.desktop-keyboard-nav:not(.platform-ios) :is(button,summary,select,a,[role=button]):focus-visible {
+  outline: 2px solid var(--icon-tint); outline-offset: 2px;
+}
+html:not(.platform-ios) .analytics-scroll { gap: 24px; }
+html:not(.platform-ios) .kpi-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 0; padding: 0; }
+html:not(.platform-ios) .kpi-card { padding: 0 12px; border-radius: 0; background: transparent; }
+html:not(.platform-ios) .kpi-card:first-child { padding-left: 0; }
+html:not(.platform-ios) .kpi-card + .kpi-card { border-left: .5px solid var(--hairline); }
+html:not(.platform-ios) .analytics-section { min-width: 0; padding-top: 19px; border-top: .5px solid var(--hairline); }
+html:not(.platform-ios) .analytics-section h3 { font-size: 18px; letter-spacing: -.025em; }
+html:not(.platform-ios) .analytics-two-col { grid-template-columns: repeat(auto-fit,minmax(min(100%,310px),1fr)); gap: 24px; }
+html:not(.platform-ios) .forecast-plot { position: relative; }
+html:not(.platform-ios) .forecast-bars { grid-template-columns: repeat(14,minmax(0,1fr)); }
+html:not(.platform-ios) .deck-prog-row { background: transparent; border-radius: 0; }
+html:not(.platform-ios) .deck-prog-row:hover { background: var(--bg-hover); }
+html:not(.platform-ios) .pref-card { border: 0; border-radius: 12px; background: var(--bg-subtle); box-shadow: none; }
+
+html:not(.platform-ios) .book-page .shelf-list { gap: 0; }
+html:not(.platform-ios) .shelf-card { border: 0; background: transparent; border-radius: 0; }
+html:not(.platform-ios) .shelf-main { border-radius: 8px; padding: 10px 4px; }
+html:not(.platform-ios) .shelf-main:hover { background: var(--bg-hover); }
+html:not(.platform-ios) .shelf-title { margin: 0; }
+html:not(.platform-ios) .shelf-title .active-book { color: var(--icon-tint); }
+html:not(.platform-ios) .shelf-title h2 { margin: 0 0 4px; }
+html:not(.platform-ios) .book-cover {
+  width: 54px; height: auto; aspect-ratio: 1; border-radius: 8px;
+  background: linear-gradient(145deg,var(--cover-start),var(--cover-end));
+}
+html:not(.platform-ios) .detail-head {
+  display: flex; align-items: center; gap: clamp(18px,3vw,40px); padding: 18px 0;
+  background: transparent; border: 0; border-radius: 0; box-shadow: none;
+}
+html:not(.platform-ios) .detail-head .book-cover { width: clamp(110px,14vw,168px); }
+html:not(.platform-ios) .detail-head .book-cover i { font-size: clamp(52px,7vw,84px); }
+html:not(.platform-ios) .detail-summary { flex: 1; min-width: 0; }
+html:not(.platform-ios) .detail-actions { flex-wrap: wrap; }
+html:not(.platform-ios) .archive-row { position: relative; border-bottom: 0; }
+html:not(.platform-ios) .archive-row + .archive-row::before {
+  content: ""; position: absolute; inset: 0 1px auto 48px; border-top: .5px solid var(--hairline);
+}
+html:not(.platform-ios) .listen-sheet { background: var(--sheet-material); box-shadow: var(--shadow-modal); border-radius: 16px;
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+html:not(.platform-ios) .listen-card, html:not(.platform-ios) .listen-example {
+  border: 0; background: transparent; border-radius: 0;
+}
+html:not(.platform-ios) .listen-card { padding: 4px 10px 12px; }
+html:not(.platform-ios) .listen-example { padding: 8px 0 0; text-align: center; }
+
+html:not(.platform-ios) .reader-disclosure { position: relative; font-size: 13px; }
+html:not(.platform-ios) .reader-disclosure summary {
+  list-style: none; cursor: pointer; padding: 5px 9px; color: var(--fg-primary); border-radius: 99px;
+}
+html:not(.platform-ios) .reader-disclosure summary::-webkit-details-marker { display: none; }
+html:not(.platform-ios) .reader-disclosure summary:hover { background: var(--bg-hover); }
+html:not(.platform-ios) .reader-menu {
+  position: absolute; z-index: 2; top: calc(100% + 6px); right: 0; display: flex; width: max-content;
+  padding: 5px; border: .5px solid var(--glass-rim); border-radius: 10px; color: var(--fg-primary);
+  background: var(--bg-card); box-shadow: var(--shadow-modal);
+}
+html:not(.platform-ios) .reader-add .reader-menu { flex-direction: column; }
+html:not(.platform-ios) .reader-menu button {
+  padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; text-align: left; color: inherit; cursor: pointer;
+}
+html:not(.platform-ios) .reader-menu button:hover { background: var(--bg-hover); }

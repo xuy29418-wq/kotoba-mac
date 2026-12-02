@@ -1039,7 +1039,7 @@ export class StudyView {
         `<button class="dock-icon-btn" id="dock-ai-btn" title="AI 助教 A">${icon('tutor')}</button>${queueControl(modifierLabel)}`
       ));
       shell.querySelector('#dock-play-btn').onclick = () => playCardAudio(this.currentCard);
-      shell.querySelector('#dock-ai-btn').onclick = () => this.aiDrawer.openForCard(this.currentCard);
+      shell.querySelector('#dock-ai-btn').onclick = e => this.aiDrawer.openForCard(this.currentCard, e.currentTarget);
     }
     const center = shell.querySelector('.dock-center');
     center.innerHTML = content;
@@ -1099,8 +1099,7 @@ export class StudyView {
     });
     this.container.querySelector('#btn-ai-context')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.aiDrawer.openForCard(card);
-      this.aiDrawer.ask({ question: `请为「${card.word}」造 2 个自然地道的语境例句，附带中文翻译和用法提示。` });
+      this.aiDrawer.openForCard(card, e.currentTarget, `请为「${card.word}」造 2 个自然地道的语境例句，附带中文翻译和用法提示。`);
     });
     this.container.querySelectorAll('[data-choice-idx]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
@@ -1143,7 +1142,7 @@ export class StudyView {
 
     this.container.querySelector('#btn-play-word')?.addEventListener('click', () => playCardAudio(card));
     this.container.querySelector('#btn-star-card')?.addEventListener('click', () => this.toggleStar());
-    this.container.querySelector('#btn-ai-card')?.addEventListener('click', () => this.aiDrawer.openForCard(card));
+    this.container.querySelector('#btn-ai-card')?.addEventListener('click', e => this.aiDrawer.openForCard(card, e.currentTarget));
 
     const exList = Array.isArray(card.examples) ? card.examples : [];
     const regularExamples = exList.filter((e) => e.type !== '関' && e.type !== '変');

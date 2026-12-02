@@ -740,8 +740,7 @@ export class DictationView {
     const isConjMode = this.drillType === 'conjugation';
     const maxHint = isConjMode && card?.lang !== 'en' ? 2 : 3;
 
-    this.container.innerHTML = `
-      <div class="study-shell dictation-shell">
+    const content = `
         <div class="mode-seg" data-toolbar="modes" aria-label="听写模式">
           ${[['word','原形听写'], ['conjugation',iosShell || this.allFetched[0]?.lang === 'en' ? '词形变化' : '变形听写'], ['mock','10词模拟考']].map(([id, label]) =>
             `<button class="seg-btn ${this.drillType === id ? 'active' : ''}" aria-pressed="${this.drillType === id}" data-drill="${id}">${label}</button>`).join('')}
@@ -784,7 +783,7 @@ export class DictationView {
             </div>
           ` : `
             <article class="dictation-stage-card ${this.checked ? 'is-checked' : ''}">
-              ${iosShell && !this.checked ? '' : `<h1 class="document-title">${this.checked ? '听写核对' : isConjMode ? (card.lang === 'en' ? '词形变化' : '活用变形') : '原形听写'}</h1>`}
+              ${this.checked ? '<h1 class="document-title">听写核对</h1>' : ''}
               ${!this.checked ? `
                 <div class="dict-listen-center">
                   ${isConjMode && targetConj ? `
@@ -796,7 +795,7 @@ export class DictationView {
                       </div>
                       <div class="conj-target-banner">
                         <span>${card.lang === "en" ? "请输入词形" : "请用日语输入法打出"}</span>
-                        <strong class="conj-target-label"${iosShell ? ' role="heading" aria-level="1"' : ''}>「${escapeHtml(targetConj.label)}」</strong>
+                        <strong class="conj-target-label" role="heading" aria-level="1">「${escapeHtml(targetConj.label)}」</strong>
                         <button class="btn-link" id="dict-reroll-conj" title="切换该词的另一种变形">换一变形</button>
                       </div>
                     </div>
@@ -910,8 +909,17 @@ export class DictationView {
             </article>
           `}
         </div>
-      </div>
     `;
+    let shell = this.container.querySelector('.dictation-shell');
+    if (!shell) {
+      shell = document.createElement('div');
+      shell.className = 'study-shell dictation-shell';
+      this.container.replaceChildren(shell);
+    }
+    for (const child of [...shell.children]) {
+      if (iosShell || !child.matches('.study-dock')) child.remove();
+    }
+    shell.insertAdjacentHTML('afterbegin', content);
 
     if (iosShell) this.mountPhoneDock();
     else this.mountDesktopDock();
@@ -924,13 +932,20 @@ export class DictationView {
     const shell = this.container.querySelector('.dictation-shell');
     const mock = this.drillType === 'mock';
     const card = mock ? this.mockItems[this.mockFocusIdx] : this.currentCard;
-    if (!card || (!mock && this.saved)) return;
+    if (!card || (!mock && this.saved)) {
+      shell.querySelector('.study-dock')?.remove();
+      return;
+    }
     const word = `<button class="dock-icon-btn" id="dock-dict-play" title="重听单词 ${dictationKeys.word}">${icon('play')}</button>`;
     const sentence = `<button class="dock-icon-btn" id="dock-dict-sent" title="播放例句 ${dictationKeys.sentence}">${ICON_SPEAKER}</button>`;
-    shell.insertAdjacentHTML('beforeend', floatingDock(word + sentence, '', queueControl(modifierLabel)));
+    if (!shell.querySelector('.study-dock')) {
+      shell.insertAdjacentHTML('beforeend', floatingDock(word + sentence, '', queueControl(modifierLabel)));
+    }
     const dock = shell.querySelector('.liquid-dock');
     const [left, right] = dock.querySelectorAll('.dock-side');
     const center = dock.querySelector('.dock-center');
+    center.replaceChildren();
+    for (const old of dock.querySelectorAll('.dock-text-btn')) old.remove();
     // Move the form's actual controls so grading, IME and archive retries share their bindings.
     for (const [id, slot, cls] of [
       ['dict-hint-btn', left, 'dock-text-btn'], ['dict-giveup-btn', right, 'dock-text-btn'],
@@ -1000,9 +1015,9 @@ export class DictationView {
       if (this.drillType === 'mock') playCardAudio(this.mockItems[this.mockFocusIdx]);
       else this.triggerWordAudio();
     });
-    this.container.querySelector('#dict-toolbar-ai')?.addEventListener('click', () => {
+    this.container.querySelector('#dict-toolbar-ai')?.addEventListener('click', e => {
       const card = this.drillType === 'mock' ? this.mockItems[this.mockFocusIdx] : this.currentCard;
-      if (card) this.aiDrawer.openForCard(card);
+      if (card) this.aiDrawer.openForCard(card, e.currentTarget);
     });
     this.container.querySelector('#dict-always-meaning')?.addEventListener('change', e => {
       this.savePreference('dictationAlwaysMeaning', e.target.checked);

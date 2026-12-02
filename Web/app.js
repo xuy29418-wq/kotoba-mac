@@ -7,7 +7,7 @@ import { lengthHint } from './language.js';
 
 import { modifierLabel, dictationKeys, formatShortcut, windowsShell, iosShell, commandKey, rpc, stopAudio, isImeComposing, showToast } from './bridge.js';
 import { ICON_SEARCH, escapeHtml } from './japanese.js';
-import { deckCoverStyle, icon, snapshotSegThumb, animateSegThumb, bindGlassSheen } from './chrome.js';
+import { deckCoverStyle, icon, snapshotSegThumb, animateSegThumb, bindGlassSheen, closeWithMotion, cancelCloseMotion } from './chrome.js';
 import { AiDrawer } from './ai.js';
 import { CommandPalette } from './palette.js';
 import { StudyView } from './study.js';
@@ -95,7 +95,7 @@ class KotobaApp {
           <div class="group-label"><span>资料库</span></div>
           ${TABS.slice(3).map(t => `<button class="nav-tab side-row" data-tab="${t.id}" title="${t.label} ${modifierLabel}${t.key}">
             ${icon(t.id)}<span>${t.label}</span></button>`).join('')}
-          <button class="nav-tab side-row" id="open-bookshelf" data-tab="bookshelf">${icon('lexicon')}<span>词书架与学习存档</span></button>
+          <button class="nav-tab side-row" id="open-bookshelf" data-tab="bookshelf">${icon('bookshelf')}<span>词书架与学习存档</span></button>
           <div id="dynamic-scopes"></div>
           <div class="group-label">
             <span>词书列表</span>
@@ -175,6 +175,7 @@ class KotobaApp {
 
     this.palette = new CommandPalette({
       getActions: () => this.buildPaletteActions(),
+      getDeckTitle: id => this.state.decks.find(deck => deck.id === id)?.title,
       onInspectCard: async (card, search) => {
         await this.switchTab('lexicon', card, {search});
         return this.activeTab === 'lexicon' && this.views.lexicon.selectedCard?.id === card.id;
@@ -271,7 +272,7 @@ class KotobaApp {
       this.renderDeckSelector();
       this.renderHeaderMeta();
 
-      await this.switchTab(this.activeTab);
+      await this.switchTab(this.activeTab, null, {reload:true});
       if (!iosShell) await window.KotobaSetup.maybeOpen(data.wasEmpty, this.state.providers);
     } catch (err) {
       document.getElementById('pane-study').innerHTML = `<div class="empty-stage">初始化失败：${escapeHtml(err.message || err)}</div>`;
@@ -288,15 +289,25 @@ class KotobaApp {
     } catch (_) {}
   }
 
-  toggleShortcuts(force) {
-    const m = document.getElementById('shortcuts-modal');
-    if (!m) return;
-    const show = typeof force === 'boolean' ? force : m.classList.contains('hidden');
-    if (show) this.shortcutFocus = document.activeElement;
-    m.classList.toggle('hidden', !show);
-    $('app').inert = show;
-    if (show) $('shortcuts-close-btn').focus();
-    else this.shortcutFocus?.focus({ preventScroll: true });
+  toggleShortcuts(show, event) {
+    const modal = $('shortcuts-modal');
+    if (show) {
+      cancelCloseMotion(modal);
+      this.shortcutFocus ??= document.activeElement;
+      modal.inert = false;
+      modal.classList.remove('hidden');
+      $('app').inert = true;
+      $('shortcuts-close-btn').focus();
+    } else {
+      closeWithMotion(modal, event, () => {
+        modal.classList.add('hidden');
+        if (!this.palette.isOpen) {
+          $('app').inert = false;
+          this.shortcutFocus?.focus({preventScroll:true});
+        }
+        this.shortcutFocus = null;
+      });
+    }
   }
 
   applyTheme() {
@@ -351,7 +362,7 @@ class KotobaApp {
   openSettings() {
     if (document.querySelector('dialog[open], #extract-modal:not(.hidden), .view-pane:not(.hidden-pane) .modal-backdrop:not(.hidden)')) return;
     if (!$('shortcuts-modal').classList.contains('hidden')) this.toggleShortcuts(false);
-    if (this.palette.isOpen) this.palette.close();
+    this.palette.close();
     if (this.aiDrawer.isOpen) this.aiDrawer.close();
     if (this.activeTab !== 'settings') return this.switchTab('settings');
   }
@@ -380,7 +391,9 @@ class KotobaApp {
       groups.get(d.groupName).push(d);
     }
     const sections = iosShell ? [...groups, ['学习范围', Object.entries(COLLECTIONS).map(([id,title]) => ({id,title}))]] : [...groups];
-    $('dynamic-decks').innerHTML = sections.map(([group, items]) => `<details open class="deck-group">
+    const deckList = $('dynamic-decks');
+    const collapsed = new Set([...deckList.querySelectorAll('details:not([open])')].map(el => el.dataset.group));
+    deckList.innerHTML = sections.map(([group, items]) => `<details data-group="${escapeHtml(group)}" ${collapsed.has(String(group)) ? '' : 'open'} class="deck-group">
       <summary class="group-label">${escapeHtml(group)}${icon('chevron')}</summary>${items.map(d => `
       <button class="side-row deck-row ${d.id === settings.activeDeckId ? 'selected' : ''}" data-deck="${escapeHtml(d.id)}" aria-pressed="${d.id === settings.activeDeckId}">
         ${d.lang ? `<b class="deck-cover" style="${deckCoverStyle(d.id)}">${d.lang === 'en' ? 'EN' : 'JP'}</b>` : icon(COLLECTION_ICONS[d.id] || 'deck')}
@@ -424,7 +437,6 @@ class KotobaApp {
     queue.classList.toggle('collapsed', !queueVisible);
     if (openingQueue) presentSheet(queue);
     $('app-queue').inert = !queueVisible;
-    $('queue-toggle').hidden = !this.hasQueue;
     $('queue-toggle').setAttribute('aria-expanded', String(queueVisible));
     $('queue-toggle').title = (queueVisible ? '折叠' : '展开') + '队列 ' + modifierLabel + '.';
     $('queue-toggle').setAttribute('aria-label', $('queue-toggle').title);
@@ -435,6 +447,7 @@ class KotobaApp {
     const button = this.views[this.activeTab].container.querySelector('[data-dock-queue]');
     const previous = $('dock-queue-btn');
     if (previous && previous !== button) previous.removeAttribute('id');
+    $('queue-toggle').hidden = !this.hasQueue || (!iosShell && Boolean(button));
     if (!button) return;
     button.id = 'dock-queue-btn';
     button.classList.toggle('is-active', visible);
@@ -490,13 +503,13 @@ class KotobaApp {
     lexicon.deckFilter = id;
     lexicon.query = '';
     lexicon.stateFilter = 'all';
-    return this.switchTab('lexicon');
+    return this.switchTab('lexicon', null, {reload:true});
   }
 
   async deckHome(id) {
     if (this.state.decks.some(d => d.id === id && !d.archived)) await this.setBook(id);
     else await this.ensureBook();
-    await this.switchTab('home');
+    await this.switchTab('home', null, {reload:true});
   }
 
   async startRetry(session,cards) {
@@ -507,7 +520,7 @@ class KotobaApp {
 
   async flushBeforeQuit() {
     const {study, dictation} = this.views;
-    await Promise.all([study.finish(false), dictation.flush()]);
+    await Promise.all([study.finish(false), dictation.flush(), this.views.reader.flushScroll?.()]);
   }
 
   get practiceBusy() {
@@ -530,7 +543,7 @@ class KotobaApp {
     let target = this.hasQueue || this.activeTab === 'lexicon' ? this.activeTab : 'study';
     // The phone's end-of-round shortcut starts its mistakes round inside the focus view.
     if (iosShell && !(this.activeTab === 'study' && id === 'mistakes-today')) target = 'home';
-    await Promise.all([saving, this.switchTab(target)]);
+    await Promise.all([saving, this.switchTab(target, null, {reload:true})]);
   }
 
   async newWord() {
@@ -543,13 +556,14 @@ class KotobaApp {
     const deck = this.state.decks.find(d => d.id === id);
     const view = this.views?.[this.activeTab];
     const title = deck?.title || COLLECTIONS[id] || id;
-    $('window-title').textContent = this.hasQueue ? title : PANES.find(t => t.id === this.activeTab).label;
+    const bodyHasTitle = !iosShell && ['analytics', 'settings'].includes(this.activeTab);
+    $('window-title').textContent = bodyHasTitle ? '' : this.hasQueue ? title : PANES.find(t => t.id === this.activeTab).label;
     let subtitle = this.activeTab === 'settings' ? '应用与服务' : '学习记录';
     if (this.hasQueue) subtitle = `${this.deckTotals?.[id] || 0} 词 · 今日已学 ${this.state.todayStats.reviewedCount || 0}`;
     if (this.activeTab === 'reader') subtitle = view?.activeBook?.title || '我的书架';
     if (this.activeTab === 'lexicon') subtitle = `${view?.total || 0} 个词条`;
     if (iosShell && this.activeTab === 'home') subtitle = '';
-    $('window-subtitle').textContent = subtitle;
+    $('window-subtitle').textContent = bodyHasTitle ? '' : subtitle;
     if (iosShell) {
       updateStudyAccessory(this.activeTab, deck);
       syncPhoneChrome(this);
@@ -678,8 +692,12 @@ class KotobaApp {
     if (this.hasQueue) return this.popTo(this.focusReturn);
   }
 
-  async switchTab(tabId, payload = null, {back = false, search, returnSearch, coverReturn = false} = {}) {
+  async switchTab(tabId, payload = null, {back = false, search, returnSearch, coverReturn = false, reload = false} = {}) {
     if (!this.views[tabId]) return;
+    if (tabId === this.activeTab && payload == null && !reload && !back && !search && returnSearch == null && !coverReturn) {
+      if (document.activeElement?.closest('#app-sidebar')) $('view-stage').focus({preventScroll:true});
+      return;
+    }
     const leavingFocus = this.hasQueue;
     const enteringFocus = tabId === 'study' || tabId === 'dictation';
     if (this.practiceBusy && (!iosShell || leavingFocus)) return;
@@ -830,9 +848,9 @@ class KotobaApp {
     }));
 
     const extra = { badge: '刷词', title: '立即加练 20 个新词', shortcut: '+', keywords: 'extra new bonus', run: async () => {
-      await this.switchTab('study');
+      if (this.practiceBusy) return;
       this.views.study.extraNew += 20;
-      await this.views.study.loadQueue();
+      await this.switchTab('study', null, {reload:true});
     } };
     const preferences = { badge: '设置', title: iosShell ? '偏好设置' : '前往：偏好设置', shortcut: modifierLabel + ',', keywords: 'settings preferences', run: () => this.openSettings() };
     const appearance = { badge: '外观', title: iosShell ? '切换外观' : '切换石墨深色 / 瓷白浅色', shortcut: formatShortcut('⌘⇧L'), keywords: 'theme dark light paper', run: () => this.toggleTheme() };
@@ -900,11 +918,24 @@ class KotobaApp {
       this.resetPhoneNav = bindPhoneShell(this);
     }
     for (const bar of iosShell ? [] : document.querySelectorAll('[data-drag-region]')) {
-      for (const [event, method] of [['mousedown', 'dragWindow'], ['dblclick', 'toggleZoom']]) {
-        bar.addEventListener(event, e => {
-          if (e.button === 0 && !e.target.closest('button, select, input, a, summary')) rpc(method).catch(() => {});
-        });
-      }
+      const isTitlebar = e => e.button === 0 && !e.target.closest('button, select, input, a, summary');
+      bar.addEventListener('dblclick', e => {
+        if (isTitlebar(e)) void rpc('toggleZoom').catch(() => {});
+      });
+      bar.addEventListener('mousedown', down => {
+        if (!isTitlebar(down)) return;
+        if (windowsShell) { void rpc('dragWindow').catch(() => {}); return; }
+        const gesture = new AbortController();
+        const end = () => gesture.abort();
+        window.addEventListener('mouseup', end, {signal:gesture.signal});
+        window.addEventListener('blur', end, {signal:gesture.signal});
+        window.addEventListener('mousemove', move => {
+          if (!(move.buttons & 1)) return end();
+          if (Math.hypot(move.screenX - down.screenX, move.screenY - down.screenY) < 3) return;
+          end();
+          void rpc('dragWindow').catch(() => {});
+        }, {signal:gesture.signal});
+      });
     }
     const toggleSidebar = () => {
       this.sidebarOpen = !this.sidebarOpen;
@@ -912,10 +943,11 @@ class KotobaApp {
       $(this.sidebarOpen ? (iosShell ? 'sidebar-close' : 'view-stage') : 'sidebar-expand').focus({ preventScroll: true });
     };
     $('sidebar-close').onclick = $('sidebar-expand').onclick = toggleSidebar;
-    $('queue-toggle').onclick = () => {
+    const toggleQueue = () => {
       this.queueOpen = !this.queueOpen;
       this.updateLayout();
     };
+    $('queue-toggle').onclick = toggleQueue;
     if (!iosShell) {
       $('sidebar-search-btn').onclick = () => this.palette.open();
       $('queue-close').onclick = () => {
@@ -925,12 +957,15 @@ class KotobaApp {
       };
       document.addEventListener('click', event => {
         const reader = this.views.reader;
+        for (const menu of document.querySelectorAll('.reader-disclosure[open]')) {
+          if (!menu.contains(event.target)) menu.open = false;
+        }
         if (this.activeTab === 'reader' && !reader.shelfCollapsed && !reader.pasteModalOpen &&
             !event.target.closest('.reader-shelf, #btn-toggle-shelf, dialog, .modal-backdrop')) {
           reader.setShelfCollapsed(true);
         }
         if (event.target.closest('#dock-queue-btn')) {
-          $('queue-toggle').click();
+          toggleQueue();
         } else if (this.queueOpen && !event.target.closest('#app-queue, #queue-toggle')) {
           this.queueOpen = false;
           this.updateLayout();
@@ -959,15 +994,46 @@ class KotobaApp {
     });
     document.getElementById('btn-theme-toggle')?.addEventListener('click', () => this.toggleTheme());
     document.getElementById('btn-cmd-palette')?.addEventListener('click', () => this.palette.open());
-    document.getElementById('shortcuts-close-btn')?.addEventListener('click', () => this.toggleShortcuts(false));
+    document.getElementById('shortcuts-close-btn')?.addEventListener('click', e => this.toggleShortcuts(false, e));
     document.getElementById('shortcuts-modal')?.addEventListener('click', (e) => {
-      if (e.target.id === 'shortcuts-modal') this.toggleShortcuts(false);
+      if (e.target.id === 'shortcuts-modal') this.toggleShortcuts(false, e);
     });
 
+    if (!iosShell) {
+      const root = document.documentElement;
+      window.addEventListener('keydown', e => {
+        if (['Tab', 'Enter', ' ', 'Escape', 'Home', 'End'].includes(e.key) || e.key.startsWith('Arrow') || commandKey(e)) {
+          root.classList.add('desktop-keyboard-nav');
+        }
+      }, true);
+      window.addEventListener('pointerdown', () => root.classList.remove('desktop-keyboard-nav'), true);
+    }
+    window.addEventListener('pagehide', () => this.views.reader.flushScroll());
     window.addEventListener('kotoba-open-settings', () => this.openSettings());
     window.addEventListener('keydown', (e) => {
       if (isImeComposing(e) || document.querySelector('dialog[open]')) return;
 
+      if (this.palette.isOpen) {
+        if (commandKey(e) && !e.altKey && !e.shiftKey) {
+          if (e.key === ',') { e.preventDefault(); this.openSettings(); }
+          else if (/^[1-5]$/.test(e.key)) {
+            e.preventDefault();
+            this.palette.close();
+            this.switchTab(TABS[Number(e.key) - 1].id);
+          } else if (e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            this.palette.toggle(e);
+          }
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          this.palette.close(e);
+        }
+        return;
+      }
+      if (e.key === 'Escape' && document.querySelector('.modal-backdrop.is-closing')) {
+        e.preventDefault();
+        return;
+      }
       if (this.aiDrawer.isExtractModalOpen) {
         if (e.key === 'Escape') { e.preventDefault(); this.aiDrawer.closeExtractModal(); }
         return;
@@ -982,18 +1048,18 @@ class KotobaApp {
         return;
       }
       const sm = document.getElementById('shortcuts-modal');
-      if (sm && !sm.classList.contains('hidden')) {
+      if (sm && !sm.inert && !sm.classList.contains('hidden')) {
         if (e.key === 'Tab') { e.preventDefault(); $('shortcuts-close-btn').focus(); }
         if (e.key === 'Escape' || e.key === '?') {
           e.preventDefault();
-          this.toggleShortcuts(false);
+          this.toggleShortcuts(false, e);
         }
         return;
       }
 
       if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const tag = document.activeElement?.tagName;
-        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && !this.palette.isOpen) {
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
           e.preventDefault();
           this.toggleShortcuts(true);
           return;
@@ -1002,11 +1068,11 @@ class KotobaApp {
 
       if (commandKey(e) && !e.altKey && !(e.ctrlKey && e.metaKey)) {
         const k = e.key.toLowerCase();
-        if (!this.palette.isOpen && !e.shiftKey) {
+        if (!e.shiftKey) {
           if (k === '\\' || (k === '.' && this.hasQueue) || k === 'n') {
             e.preventDefault();
             if (k === '\\') toggleSidebar();
-            else if (k === '.') $('queue-toggle').click();
+            else if (k === '.') toggleQueue();
             else this.newWord();
             return;
           }
@@ -1029,8 +1095,6 @@ class KotobaApp {
         }
       }
 
-      if (this.palette.isOpen) return;
-
       if (e.key === 'Escape' && this.aiDrawer.isOpen) {
         e.preventDefault();
         this.aiDrawer.close();
@@ -1043,6 +1107,7 @@ class KotobaApp {
         return;
       }
       if ([' ', 'Enter'].includes(e.key) && e.target.closest?.('#queue-list button')) return;
+      if (!this.aiDrawer.isOpen && this.activeTab === 'reader' && e.key === 'Escape' && this.views.reader.handleKeydown(e)) return;
       if (this.aiDrawer.isOpen || e.target.closest?.('header button, nav button, footer button, summary, select')) return;
       const activeView = this.views[this.activeTab];
       activeView?.handleKeydown?.(e);

@@ -20,3 +20,22 @@
 .preview-scroll :is(th,td){padding:5px;border-bottom:1px solid #8883}.preview-scroll td input:not([type=checkbox]){width:100%}
 .preview-scroll th{white-space:nowrap}.hint-skeleton{font:17px ui-monospace,monospace;letter-spacing:.05em}
 .deck-sheet [hidden]{display:none!important}
+
+html:not(.platform-ios) .deck-sheet {
+  background: var(--sheet-material); border: .5px solid var(--glass-rim);
+  border-radius: 16px; box-shadow: var(--shadow-modal);
+}
+html:not(.platform-ios) .deck-options-sheet { width: min(300px,85vw); padding: 16px; }
+html:not(.platform-ios) .deck-options-sheet:not(.confirming) {
+  position: fixed; inset: var(--menu-top,8px) var(--menu-right,8px) auto auto;
+  margin: 0; width: min(224px,85vw); padding: 10px;
+}
+html:not(.platform-ios) .deck-options-sheet header h2 { overflow-wrap: anywhere; font-size: 15px; }
+html:not(.platform-ios) .deck-options-sheet .deck-content { margin-top: 8px; }
+html:not(.platform-ios) .deck-options-sheet .deck-status:empty { display: none; }
+html:not(.platform-ios) .deck-menu-list button { border: 0; border-radius: 6px; padding: 7px 8px; font-size: 13px; }
+html:not(.platform-ios) .deck-menu-list button:hover { background: var(--bg-hover); }
+
+html:not(.platform-ios) .deck-options-sheet:not(.confirming)::backdrop {
+  background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none;
+}

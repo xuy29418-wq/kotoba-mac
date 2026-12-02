@@ -3,8 +3,21 @@ import ScreenCaptureKit
 import UniformTypeIdentifiers
 import WebKit
 
+// Keep the initiating event for WebKit titlebar drags until the button is released.
+final class KotobaWindow: NSWindow {
+    private(set) var dragStart: NSEvent?
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown: dragStart = event
+        case .leftMouseUp: dragStart = nil
+        default: break
+        }
+        super.sendEvent(event)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
-    var window: NSWindow!, web: WKWebView!
+    var window: KotobaWindow!, web: WKWebView!
     let resources = Bundle.main.resourceURL!
     var store: Database!, library: LibraryRPC!
     private lazy var staging = (qaDirectory ?? FileManager.default.temporaryDirectory)
@@ -53,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")
         if #available(macOS 13.3, *) { web.isInspectable = true }
-        window = NSWindow(
+        window = KotobaWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 840),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
@@ -136,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('kotoba-open-settings'))")
     }
     @objc func about() {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.2"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.3"
         let a = NSAlert()
         a.messageText = "Kotoba \(version)"
         a.informativeText = "本地书库、划词收藏、日英伴读与听写。学习数据保存在 Application Support/Kotoba。"
@@ -265,10 +278,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
             try await library.export(url, deckID: a.str("id"))
             return ["saved":true]
         case "dragWindow":
-            if let event = NSApp.currentEvent { window.performDrag(with: event) }
+            if let event = window.dragStart { window.performDrag(with: event) }
             return ["ok": true]
         case "toggleZoom":
-            window.performZoom(nil)
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": window.miniaturize(nil)
+            case "None": break
+            default: window.performZoom(nil)
+            }
             return ["ok": true]
         case "setAppearance":
             let paper = a.str("theme") == "paper"
@@ -352,7 +369,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         default: return try await library.dispatch(method, a)
         }
     }
+    private func updateWindowButtonInset() {
+        let rightEdge = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
+            .filter { !$0.isHiddenOrHasHiddenAncestor }
+            .map { $0.convert($0.bounds, to: web).maxX }
+            .max() ?? 0
+        let inset = Int(ceil(rightEdge)) + 12
+        web.evaluateJavaScript("document.documentElement.style.setProperty('--window-buttons-end', '\(inset)px')")
+    }
+    func windowDidEnterFullScreen(_ notification: Notification) { updateWindowButtonInset() }
+    func windowDidExitFullScreen(_ notification: Notification) { updateWindowButtonInset() }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        updateWindowButtonInset()
         guard qaDirectory != nil else { return }
         if let script = try? String(contentsOf: resources.appendingPathComponent("qa.js"), encoding: .utf8) {
             web.evaluateJavaScript(script)

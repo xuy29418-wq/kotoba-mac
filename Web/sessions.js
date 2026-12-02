@@ -83,22 +83,22 @@ export function showSession(app, session, fresh = false, parentDialog) {
     words.addEventListener('scroll', fade, {passive:true});
     d.addEventListener('close', () => size.disconnect(), {once:true});
   }
-  if (canUndo) action('[data-undo]', async () => {
+  if (canUndo) action('[data-undo]', async (dismiss) => {
     await study.undo();
-    if (!study.saved) d.close();
+    if (!study.saved) dismiss();
   });
-  action('#record-home', async () => {
-    d.close();
+  action('#record-home', async (dismiss) => {
+    dismiss();
     parentDialog?.close();
     if (iosShell) await app.deckHome(session.deckId);
     else await app.switchTab('bookshelf');
   });
-  if (missed.length) action('#retry-missed', async () => {
+  if (missed.length) action('#retry-missed', async (dismiss) => {
     const ids = [...new Set(missed.map(i => i.cardId))];
     const cards = await practiceCardsById(session.deckId, ids);
     if (!d.open) return;
     if (!cards.length) throw Error('这些词条已挂起或移出词书，原始作答仍保存在这里');
-    d.close();
+    dismiss();
     parentDialog?.close();
     await app.startRetry(session, cards);
   });
